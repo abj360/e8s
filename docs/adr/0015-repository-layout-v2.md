@@ -719,13 +719,14 @@ that never replaces a name, and creates files in place only where no such rename
 - **A taken name** is reported as taken, as a refused link is: the temp file is removed and
   `place_or_check` compares the file already there, so an identical blob, record, manifest or
   layout file is accepted and the loser of a slot gets `ConflictError`.
-- **What is now impossible** with links or renames: a file under its final name that is empty or
-  cut short. A reader never waits for such a writer, and a writer that stops leaves only a temp
-  file beside the name. Such a temp file blocks nothing: the retry lands at once, with no
-  `CORRUPT` and no wait for `gc`. The case recorded as a known limitation on 2026-11-27 (an empty
-  blob or record blocking every retry for a day) and the torn layout file, manifest and slot no
-  longer occur in these modes; `tests/property/test_storage_crash.py` checks every stop of every
-  scenario for both crash kinds in all three modes.
+- **What is impossible, per mode.** In link mode and in rename mode, no file under its final
+  name is ever empty or cut short: a reader never waits for such a writer, and a writer that
+  stops leaves only a temp file beside the name, which blocks nothing, so the retry lands at once,
+  with no `CORRUPT` and no wait for `gc`. In those two modes the case recorded as a known
+  limitation on 2026-11-27 (an empty blob or record blocking every retry for a day) and the torn
+  layout file, manifest and slot no longer occur. In create mode all of them still occur, as
+  before. `tests/property/test_storage_crash.py` checks every stop of every scenario for both
+  crash kinds in all three modes.
 - **Temp files outside `tmp/`.** A temp file a renaming writer left sits in the root, a show
   folder, `log/`, `records/` or `objects/`. `read_layout` reads a root holding only `tmp/`,
   `assets/` and temp files as an empty layout-2 root; `fsck` reports each such file as
@@ -736,10 +737,24 @@ that never replaces a name, and creates files in place only where no such rename
   `CORRUPT` for a file still torn after them, the `fsck` repair of a torn layout file, manifest
   or last slot, and `gc` of a torn blob or record a day later. The rereads also stay for every
   file an older release, or a stopped in-place writer, left behind.
-- **Limits.** The Windows path is covered by fakes only, not on a Windows file system. A Linux
-  file system without `RENAME_NOREPLACE` (some network and FUSE mounts) falls to the in-place
-  create. The upgrade's blob copy still renames after a lookup where links fail, and the asset
-  store keeps its own in-place fallback.
+- **Limits (2026-11-28).** Which mode a volume gets is decided by the probe, not by its name:
+  - macOS exFAT, and any volume where `renamex_np` refuses `RENAME_EXCL` with `ENOTSUP`, probes
+    to create mode, so the empty blob or record that blocks a retry until `gc`, and the torn
+    layout file, manifest and slot, still occur there. macOS FAT32 (msdos) accepts
+    `RENAME_EXCL` and gets rename mode.
+  - A Linux C library without a `renameat2` symbol (glibc before 2.28, some other libcs), and a
+    Linux file system without `RENAME_NOREPLACE` (some network and FUSE mounts), fall to create
+    mode too.
+  - An unexpected errno from the rename probe, such as `EPERM` from a seccomp profile that
+    forbids `renameat2`, fails the commit closed with `StorageError` (code `IO`) instead of
+    falling through to create mode; only `ENOSYS`, `EINVAL`, `ENOTSUP` and `EOPNOTSUPP` fall
+    through.
+  - The Windows path is covered by fakes only, not on a Windows file system.
+  - Three moves keep their earlier no-link fallbacks: `gc`'s set-aside and put-back of a record
+    or blob (`move_new`: a link, else a rename after a lookup finds the name free), the
+    upgrade's blob copy (the same `move_new`), and the asset store's own in-place create.
+    Moving `move_new` onto the exclusive rename would make `durable_io` import the module that
+    imports it, and changes `gc`'s put-back semantics, so it is left for a later task.
 - **Numbers.** A first commit makes 37 write calls with renames, against 29 with links and 32
   created in place (the crash test's count, which includes the probes); a later commit makes 34,
   26 and 27. The crash test runs 24 exhaustive cases (4 scenarios, 3 modes, 2 crash kinds) in
