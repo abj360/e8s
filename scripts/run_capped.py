@@ -9,10 +9,13 @@ bounds a process's private writable memory, heap and anonymous mappings alike, w
 runaway allocation fills; address space that is reserved but never writable does not count, so a
 normal start is not refused. An allocation past the cap fails, as a MemoryError in Python or an
 abort in Rust, and the process exits nonzero instead of exhausting the machine. Only Linux
-enforces the limit; elsewhere the command runs uncapped after a warning.
+enforces the limit. Elsewhere the command runs uncapped after a warning, except under CI (the
+`CI` environment variable is set), where the launcher refuses and exits 1, so a runner on the
+wrong platform never runs a test uncapped.
 
 Contains:
     ENFORCING_PLATFORM: the platform whose kernel enforces the cap
+    CI_VARIABLE: the environment variable that marks a CI run, where running uncapped is refused
     lowest_limit(): picks the cap or a lower limit already in force, whichever is lowest
     cap_memory(): limits this process's private writable memory, where the platform enforces it
     main(): parses the cap and the command, caps this process and runs the command in its place
@@ -25,6 +28,8 @@ import sys
 
 ENFORCING_PLATFORM = "linux"
 COMMAND_SEPARATOR = "--"
+CI_VARIABLE = "CI"
+REFUSED = 1
 
 
 def lowest_limit(limit_bytes: int, soft: int, hard: int, *, unlimited: int) -> int:
@@ -75,8 +80,10 @@ def _positive(text: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     """Caps this process's memory, then runs the command in its place and returns its exit code.
 
-    On POSIX the command replaces this process, so a parent that kills this process kills the
-    command. On Windows, which has no exec, the command runs as a child.
+    Where the platform cannot cap memory, a CI run is refused with exit code 1 and a local run
+    goes ahead uncapped after a warning. On POSIX the command replaces this process, so a parent
+    that kills this process kills the command. On Windows, which has no exec, the command runs as
+    a child.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1] if __doc__ else None)
     parser.add_argument("--bytes", type=_positive, required=True, help="the cap, in bytes")
@@ -86,7 +93,11 @@ def main(argv: list[str] | None = None) -> int:
     if not command:
         parser.error("name the command to run after --")
     if not cap_memory(args.bytes):
-        print(f"W: {sys.platform} does not enforce a memory cap; running uncapped", file=sys.stderr)
+        uncapped = f"{sys.platform} does not enforce a memory cap"
+        if os.environ.get(CI_VARIABLE):
+            print(f"E: {uncapped}; refusing to run uncapped under CI", file=sys.stderr)
+            return REFUSED
+        print(f"W: {uncapped}; running uncapped", file=sys.stderr)
     if sys.platform == "win32":
         return subprocess.run(command, check=False).returncode
     os.execvp(command[0], command)

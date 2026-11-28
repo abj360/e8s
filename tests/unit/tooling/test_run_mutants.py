@@ -35,6 +35,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.run_capped import CI_VARIABLE
 from scripts.run_mutants import (
     CANNOT_RUN,
     LAUNCHER,
@@ -66,6 +67,12 @@ if sys.argv[1] == "export-cicd-stats":
 sys.exit({exit_code})
 """
 PROPERTY_AND_GOLDEN = ("tests/property", "tests/golden")
+
+
+@pytest.fixture(autouse=True)
+def _outside_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Runs each test as a local run: under CI the launcher refuses where it cannot cap memory."""
+    monkeypatch.delenv(CI_VARIABLE, raising=False)
 
 
 def _write_disposition(folder: Path, area: str, stays: list[str]) -> None:

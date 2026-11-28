@@ -11,9 +11,12 @@ Contains:
     test_run_capped_keeps_a_lower_limit_already_in_force: never raises an existing soft limit
     test_lowest_limit_keeps_the_lowest_finite_limit: the cap, the soft or the hard limit
     test_cap_memory_is_off_where_the_kernel_does_not_enforce_it: no limit outside Linux
+    test_run_capped_refuses_to_run_uncapped_under_ci: an `E:` line and exit 1 where it cannot cap
+    test_run_capped_warns_and_runs_uncapped_outside_ci: a `W:` line, then the command
     test_run_capped_refuses_a_missing_command_or_a_cap_below_one_byte: usage errors exit 2
 """
 
+import os
 import subprocess
 import sys
 
@@ -46,14 +49,45 @@ resource.setrlimit(resource.RLIMIT_DATA, ({soft}, resource.RLIM_INFINITY))
 os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
 """
 PRINT_LIMITS = "import resource; print(*resource.getrlimit(resource.RLIMIT_DATA))"
+# Starts the launcher as it runs on a platform that cannot cap memory, whatever the host.
+AS_UNCAPPED_PLATFORM = """
+import runpy, sys
+sys.platform = "darwin"
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+CI_VARIABLE = "CI"
 linux_only = pytest.mark.skipif(
     sys.platform != "linux", reason="only Linux enforces RLIMIT_DATA on allocations"
 )
 
 
+def _environment(*, is_ci: bool) -> dict[str, str]:
+    environment = {key: value for key, value in os.environ.items() if key != CI_VARIABLE}
+    return {**environment, CI_VARIABLE: "true"} if is_ci else environment
+
+
 def _run_capped(script: str, cap: int = CAP_BYTES) -> subprocess.CompletedProcess[str]:
     command = [sys.executable, str(LAUNCHER), "--bytes", str(cap), "--", sys.executable, "-c"]
-    return subprocess.run([*command, script], capture_output=True, encoding="utf-8", check=False)
+    return subprocess.run(
+        [*command, script],
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+        env=_environment(is_ci=False),
+    )
+
+
+def _run_as_uncapped_platform(*, is_ci: bool) -> subprocess.CompletedProcess[str]:
+    child = [sys.executable, "-c", ALLOCATE.format(size=UNDER_CAP_BYTES, code=5)]
+    launch = [str(LAUNCHER), "--bytes", str(CAP_BYTES), "--", *child]
+    return subprocess.run(
+        [sys.executable, "-c", AS_UNCAPPED_PLATFORM, *launch],
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+        env=_environment(is_ci=is_ci),
+    )
 
 
 @linux_only
@@ -104,6 +138,18 @@ def test_lowest_limit_keeps_the_lowest_finite_limit(soft: int, hard: int, expect
 def test_cap_memory_is_off_where_the_kernel_does_not_enforce_it() -> None:
     assert cap_memory(CAP_BYTES, platform="darwin") is False
     assert cap_memory(CAP_BYTES, platform="win32") is False
+
+
+def test_run_capped_refuses_to_run_uncapped_under_ci() -> None:
+    result = _run_as_uncapped_platform(is_ci=True)
+    assert result.returncode == 1
+    assert result.stderr.startswith("E: darwin does not enforce a memory cap")
+
+
+def test_run_capped_warns_and_runs_uncapped_outside_ci() -> None:
+    result = _run_as_uncapped_platform(is_ci=False)
+    assert result.returncode == 5
+    assert result.stderr.startswith("W: darwin does not enforce a memory cap")
 
 
 @pytest.mark.parametrize(
