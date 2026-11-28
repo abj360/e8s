@@ -337,6 +337,7 @@ def test_apply_match_trims_trailing_empty_slots() -> None:
     show, smaller = _ring_without("T4")
     row = line_form("row", [], (0, 14), (2, 14), n=2, set_id="2")
     show = show.replace(forms={"ring": smaller, "row": row})
+    show = with_set(show, show.set("2").replace(forms=("ring", "row")))
     result = match_by_order(["T3"], row, show.set("1"))
     matched = apply_match(show, TID, result)
     assert matched.forms[FormId("ring")].members == ("T1", "T2")

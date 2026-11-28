@@ -42,7 +42,13 @@ Contains:
         unrelated spots into the letters of a text form that lost members
     test_regression_rebuild_rejects_a_text_form_left_short_by_delete_spots: raises
         MEMBER_COUNT_MISMATCH instead of drawing only some of the slots
+    test_regression_rebuild_lists_a_stored_form_its_set_owns_without_listing: lists the rebuilt
+        form, and every other form the set owned, on a set that listed none
+    test_regression_replay_of_a_rebuilt_unlisted_form_equals_head: replays the events of a
+        rebuild of a form the set did not list to the saved head show
 """
+
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -62,12 +68,15 @@ from e8s.core.errors import (
 )
 from e8s.core.ids import SpotId
 from e8s.core.util import approx_equal
+from e8s.show.events import apply_event, events_since
 from e8s.show.models import Show
+from e8s.show.show_io import load_show, save_show
 from tests.fixtures.shows import two_set_show
-from tests.helpers import pin_spot, replaced_form_show, with_curve_rows
+from tests.helpers import open_session, pin_spot, replaced_form_show, with_curve_rows
 
 TID = ("1", "2")
 ROW_SPOTS = ("T1", "T3")
+AT = datetime(2026, 11, 28, tzinfo=UTC)
 
 
 def test_place_puts_members_on_their_slots() -> None:
@@ -384,3 +393,28 @@ def test_regression_rebuild_rejects_a_text_form_left_short_by_delete_spots() -> 
     assert caught.value.code == "MEMBER_COUNT_MISMATCH"
     assert caught.value.context == {"form": "dash", "n": 4, "members": 3}
     assert "edit_text_count" in caught.value.hint
+
+
+def test_regression_rebuild_lists_a_stored_form_its_set_owns_without_listing() -> None:
+    """A set that listed no forms lists the rebuilt form and keeps owning its other forms."""
+    show = two_set_show()
+    row = line_form("row", ["T1", "T2"], (0, 12), (4, 12), set_id="2")
+    other = line_form("arc", ["T3"], (0, 6), (4, 6), set_id="2")
+    rebuilt = rebuild(show.replace(forms={"row": row, "arc": other}), "row").set("2")
+    assert rebuilt.get("T1").form == "row"
+    assert rebuilt.forms == ("arc", "row")
+
+
+def test_regression_replay_of_a_rebuilt_unlisted_form_equals_head() -> None:
+    """Events of a rebuild on a set that listed no forms replay to the saved head show."""
+    _, agent, designer = open_session(two_set_show(), AT)
+    start = designer.revision
+    base = load_show(designer)
+    row = line_form("row", ["T1", "T2", "T3"], (0, 5), (4, 5), set_id="1")
+    save_show(designer, rebuild(base.replace(forms={"row": row}), "row"), AT + timedelta(minutes=1))
+    replayed = base
+    for event in events_since(agent, start):
+        replayed = apply_event(replayed, event)
+    head = load_show(designer)
+    assert replayed.replace(revision=head.revision) == head
+    assert head.set("1").forms == ("row",)

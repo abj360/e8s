@@ -276,15 +276,19 @@ def rebuild(
     are dropped, so they move straight; rows of unmoved members are kept, since a facing
     change does not alter a row's geometry. A locked row of a moved member needs force=True.
     Pinned members stay where they are unless force=True moves them; they keep their pin.
-    A form its set no longer lists (the set was re-placed without it) raises STALE_FORM.
+    A form its set no longer lists (the set was re-placed without it) raises STALE_FORM. A set
+    that listed no forms owned every form stamped with its ID; once a member is placed, it lists
+    them all by ID, so the placements name a form the set lists and replaying the edit's events
+    gives the same set.
     `font_registry` holds a text form's fonts; None means `bundled_fonts()`.
 
     >>> from e8s.choreo.forms import line_form
     >>> from e8s.examples import two_set_show
     >>> show = two_set_show()
     >>> row = line_form("row", ["T1", "T2", "T3", "T4"], (0, 12), (6, 12), set_id="2")
-    >>> rebuild(show.replace(forms={"row": row}), "row").set("2").get("T4").y
-    12.0
+    >>> rebuilt = rebuild(show.replace(forms={"row": row}), "row").set("2")
+    >>> rebuilt.get("T4").y, rebuilt.forms
+    (12.0, ('row',))
     """
     form = _form_of(show.forms, form_id)
     _check_placed(show, form)
@@ -296,7 +300,10 @@ def rebuild(
     ]
     updates = {p.entity: _placement(target.get(p.entity), p) for p in fresh}
     moved = [e for e, p in updates.items() if is_elsewhere(target.get(e), p.x, p.y)]
-    edited = with_set(show, target.with_placements(updates, force=force))
+    placed = target.with_placements(updates, force=force)
+    if fresh and not target.forms:
+        placed = placed.replace(forms=tuple(sorted(forms_of_set(show, form.set))))
+    edited = with_set(show, placed)
     for tid in edited.transition_ids():
         if form.set in tid:
             edited = clear_rows(edited, tid, moved, force=force)
