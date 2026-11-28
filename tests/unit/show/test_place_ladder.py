@@ -10,6 +10,7 @@ the folder; only where every exclusive rename is refused too does it create file
 Contains:
     test_probe_ladder_picks_links_then_renames_then_creates: picks the first way that works and
         leaves nothing in the temp folder
+    test_exclusive_renames_are_probed_once_per_backend: probes on a backend's first commit only
     test_commit_without_hard_links_publishes_every_file_whole: renames the layout file, manifest,
         blobs, record and slot into place, each whole, and creates nothing in place
     test_rename_follows_the_temp_flush_and_precedes_the_folder_flush: keeps the flush order of a
@@ -86,6 +87,27 @@ def test_probe_ladder_picks_links_then_renames_then_creates(
     refuse_exclusive_renames(monkeypatch)
     assert probed_mode(tmp_path, SHOW_ID) is PlaceMode.CREATE
     assert list(tmp_path.iterdir()) == []
+
+
+def test_exclusive_renames_are_probed_once_per_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refuse_hard_links(monkeypatch)
+    probes: list[Path] = []
+    real_rename = exclusive_rename.rename_new
+
+    def rename_new(source: Path, target: Path) -> bool | None:
+        if target.parent.name == "tmp":
+            probes.append(target)
+        return real_rename(source, target)
+
+    monkeypatch.setattr(exclusive_rename, "rename_new", rename_new)
+    landed = _landed(tmp_path, COMMITS)
+    assert len(probes) == 1
+    revision, tree, blobs = _change(landed[-1].id, COMMITS)
+    FileBackend(tmp_path).commit(SHOW_ID, revision, tree, blobs)
+    assert len(probes) == 2
+    assert _temps(tmp_path) == []
 
 
 def test_commit_without_hard_links_publishes_every_file_whole(

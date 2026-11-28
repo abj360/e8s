@@ -22,6 +22,8 @@ Contains:
     test_other_native_failure_raises: raises any other errno as OSError naming both files
     test_windows_rename_reports_a_taken_name: turns FileExistsError into False
     test_windows_rename_retries_a_sharing_violation: retries after each bounded pause and lands
+    test_windows_rename_reports_a_name_taken_during_a_retry: reports False once the held-up
+        rename finds the name taken, renaming nothing
     test_windows_rename_fails_closed_after_every_retry: raises once the pauses run out
     test_windows_rename_raises_other_refusals_at_once: never retries another PermissionError
 """
@@ -284,6 +286,23 @@ def test_windows_rename_retries_a_sharing_violation(
     assert pauses == list(exclusive_rename.SHARING_PAUSES_S[:2])
     assert calls == [(source, target)] * 3
     assert target.read_bytes() == SOURCE_BYTES
+
+
+def test_windows_rename_reports_a_name_taken_during_a_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target = _files(tmp_path)
+    outcomes: list[OSError | None] = [
+        _SharingViolationError(errno.EACCES, "in use"),
+        FileExistsError(errno.EEXIST, "exists"),
+    ]
+    calls = _windows(monkeypatch, outcomes)
+    pauses, sleep = _recorded_sleep()
+    assert exclusive_rename.rename_new(source, target, sleep=sleep) is False
+    assert pauses == [exclusive_rename.SHARING_PAUSES_S[0]]
+    assert len(calls) == 2
+    assert source.read_bytes() == SOURCE_BYTES
+    assert not target.exists()
 
 
 def test_windows_rename_fails_closed_after_every_retry(
