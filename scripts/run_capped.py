@@ -77,14 +77,19 @@ def _positive(text: str) -> int:
     return value
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, platform: str | None = None) -> int:
     """Caps this process's memory, then runs the command in its place and returns its exit code.
 
     Where the platform cannot cap memory, a CI run is refused with exit code 1 and a local run
     goes ahead uncapped after a warning. On POSIX the command replaces this process, so a parent
     that kills this process kills the command. On Windows, which has no exec, the command runs as
     a child.
+
+    Args:
+        argv: The arguments after the program name; the process's own by default.
+        platform: The host, as `sys.platform` names it; the running one by default.
     """
+    host = platform or sys.platform
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1] if __doc__ else None)
     parser.add_argument("--bytes", type=_positive, required=True, help="the cap, in bytes")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="the command to run")
@@ -92,13 +97,13 @@ def main(argv: list[str] | None = None) -> int:
     command = args.command[1:] if args.command[:1] == [COMMAND_SEPARATOR] else args.command
     if not command:
         parser.error("name the command to run after --")
-    if not cap_memory(args.bytes):
-        uncapped = f"{sys.platform} does not enforce a memory cap"
+    if not cap_memory(args.bytes, host):
+        uncapped = f"{host} does not enforce a memory cap"
         if os.environ.get(CI_VARIABLE):
             print(f"E: {uncapped}; refusing to run uncapped under CI", file=sys.stderr)
             return REFUSED
         print(f"W: {uncapped}; running uncapped", file=sys.stderr)
-    if sys.platform == "win32":
+    if host == "win32":
         return subprocess.run(command, check=False).returncode
     os.execvp(command[0], command)
 

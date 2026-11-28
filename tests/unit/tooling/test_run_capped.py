@@ -12,7 +12,8 @@ Contains:
     test_lowest_limit_keeps_the_lowest_finite_limit: the cap, the soft or the hard limit
     test_cap_memory_is_off_where_the_kernel_does_not_enforce_it: no limit outside Linux
     test_run_capped_refuses_to_run_uncapped_under_ci: an `E:` line and exit 1 where it cannot cap
-    test_run_capped_warns_and_runs_uncapped_outside_ci: a `W:` line, then the command
+    test_regression_run_capped_warns_and_runs_uncapped_outside_ci: a `W:` line, then the
+        command, through exec on POSIX and as a child process on Windows
     test_run_capped_refuses_a_missing_command_or_a_cap_below_one_byte: usage errors exit 2
 """
 
@@ -23,7 +24,7 @@ import sys
 import pytest
 
 from scripts.run_capped import cap_memory, lowest_limit
-from scripts.run_mutants import LAUNCHER
+from scripts.run_mutants import LAUNCHER, ROOT
 
 CAP_BYTES = 256 * 1024**2
 OVER_CAP_BYTES = 2 * CAP_BYTES
@@ -49,14 +50,25 @@ resource.setrlimit(resource.RLIMIT_DATA, ({soft}, resource.RLIM_INFINITY))
 os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
 """
 PRINT_LIMITS = "import resource; print(*resource.getrlimit(resource.RLIMIT_DATA))"
-# Starts the launcher as it runs on a platform that cannot cap memory, whatever the host.
+# Runs the launcher as it runs on a platform that cannot cap memory, whatever the host.
 AS_UNCAPPED_PLATFORM = """
-import runpy, sys
-sys.platform = "darwin"
-sys.argv = sys.argv[1:]
-runpy.run_path(sys.argv[0], run_name="__main__")
+import sys
+sys.path.insert(0, {root!r})
+from scripts.run_capped import main
+sys.exit(main(sys.argv[1:], platform={platform!r}))
 """
 CI_VARIABLE = "CI"
+# Faking win32 takes the launcher's subprocess branch, which runs on every host; faking a POSIX
+# platform takes os.execvp, which on Windows starts the command and exits the caller with 0.
+UNCAPPED_PLATFORMS = [
+    "win32",
+    pytest.param(
+        "darwin",
+        marks=pytest.mark.skipif(
+            sys.platform == "win32", reason="Windows exec returns 0 before the command ends"
+        ),
+    ),
+]
 linux_only = pytest.mark.skipif(
     sys.platform != "linux", reason="only Linux enforces RLIMIT_DATA on allocations"
 )
@@ -78,11 +90,11 @@ def _run_capped(script: str, cap: int = CAP_BYTES) -> subprocess.CompletedProces
     )
 
 
-def _run_as_uncapped_platform(*, is_ci: bool) -> subprocess.CompletedProcess[str]:
+def _run_as_uncapped_platform(platform: str, *, is_ci: bool) -> subprocess.CompletedProcess[str]:
     child = [sys.executable, "-c", ALLOCATE.format(size=UNDER_CAP_BYTES, code=5)]
-    launch = [str(LAUNCHER), "--bytes", str(CAP_BYTES), "--", *child]
+    script = AS_UNCAPPED_PLATFORM.format(root=str(ROOT), platform=platform)
     return subprocess.run(
-        [sys.executable, "-c", AS_UNCAPPED_PLATFORM, *launch],
+        [sys.executable, "-c", script, "--bytes", str(CAP_BYTES), "--", *child],
         capture_output=True,
         encoding="utf-8",
         check=False,
@@ -140,16 +152,18 @@ def test_cap_memory_is_off_where_the_kernel_does_not_enforce_it() -> None:
     assert cap_memory(CAP_BYTES, platform="win32") is False
 
 
-def test_run_capped_refuses_to_run_uncapped_under_ci() -> None:
-    result = _run_as_uncapped_platform(is_ci=True)
+@pytest.mark.parametrize("platform", UNCAPPED_PLATFORMS)
+def test_run_capped_refuses_to_run_uncapped_under_ci(platform: str) -> None:
+    result = _run_as_uncapped_platform(platform, is_ci=True)
     assert result.returncode == 1
-    assert result.stderr.startswith("E: darwin does not enforce a memory cap")
+    assert result.stderr.startswith(f"E: {platform} does not enforce a memory cap")
 
 
-def test_run_capped_warns_and_runs_uncapped_outside_ci() -> None:
-    result = _run_as_uncapped_platform(is_ci=False)
+@pytest.mark.parametrize("platform", UNCAPPED_PLATFORMS)
+def test_regression_run_capped_warns_and_runs_uncapped_outside_ci(platform: str) -> None:
+    result = _run_as_uncapped_platform(platform, is_ci=False)
     assert result.returncode == 5
-    assert result.stderr.startswith("W: darwin does not enforce a memory cap")
+    assert result.stderr.startswith(f"W: {platform} does not enforce a memory cap")
 
 
 @pytest.mark.parametrize(
