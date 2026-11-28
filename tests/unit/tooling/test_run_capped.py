@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+
+"""
+test_run_capped.py --- tests the memory-capped launcher the mutation runs start their tests with
+
+Contains:
+    test_run_capped_fails_a_child_that_allocates_past_the_cap: a MemoryError and a nonzero exit,
+        never a success, and the test process lives on
+    test_run_capped_runs_a_child_under_the_cap_to_its_own_exit_code: the cap stays out of the way
+    test_run_capped_caps_every_process_the_command_forks: a forked grandchild is capped too
+    test_cap_memory_is_off_where_the_kernel_does_not_enforce_it: no limit outside Linux
+    test_run_capped_refuses_a_missing_command_or_a_cap_below_one_byte: usage errors exit 2
+"""
+
+import subprocess
+import sys
+
+import pytest
+
+from scripts.run_capped import cap_memory
+from scripts.run_mutants import LAUNCHER
+
+CAP_BYTES = 256 * 1024**2
+OVER_CAP_BYTES = 2 * CAP_BYTES
+UNDER_CAP_BYTES = 16 * 1024**2
+ALLOCATE = "import sys; buffer = bytearray({size}); sys.exit({code})"
+FORK_AND_ALLOCATE = """
+import os, sys
+pid = os.fork()
+if pid == 0:
+    try:
+        bytearray({size})
+    except MemoryError:
+        os._exit(7)
+    os._exit(0)
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+linux_only = pytest.mark.skipif(
+    sys.platform != "linux", reason="only Linux enforces RLIMIT_DATA on allocations"
+)
+
+
+def _run_capped(script: str, cap: int = CAP_BYTES) -> subprocess.CompletedProcess[str]:
+    command = [sys.executable, str(LAUNCHER), "--bytes", str(cap), "--", sys.executable, "-c"]
+    return subprocess.run([*command, script], capture_output=True, encoding="utf-8", check=False)
+
+
+@linux_only
+def test_run_capped_fails_a_child_that_allocates_past_the_cap() -> None:
+    uncapped = subprocess.run(
+        [sys.executable, "-c", ALLOCATE.format(size=OVER_CAP_BYTES, code=0)], check=False
+    )
+    assert uncapped.returncode == 0
+    capped = _run_capped(ALLOCATE.format(size=OVER_CAP_BYTES, code=0))
+    assert capped.returncode != 0
+    assert "MemoryError" in capped.stderr
+
+
+def test_run_capped_runs_a_child_under_the_cap_to_its_own_exit_code() -> None:
+    result = _run_capped(ALLOCATE.format(size=UNDER_CAP_BYTES, code=3))
+    assert result.returncode == 3
+
+
+@linux_only
+def test_run_capped_caps_every_process_the_command_forks() -> None:
+    assert _run_capped(FORK_AND_ALLOCATE.format(size=OVER_CAP_BYTES)).returncode == 7
+    assert _run_capped(FORK_AND_ALLOCATE.format(size=UNDER_CAP_BYTES)).returncode == 0
+
+
+def test_cap_memory_is_off_where_the_kernel_does_not_enforce_it() -> None:
+    assert cap_memory(CAP_BYTES, platform="darwin") is False
+    assert cap_memory(CAP_BYTES, platform="win32") is False
+
+
+@pytest.mark.parametrize(
+    "arguments", [["--bytes", "0", "--", "true"], ["--bytes", "1"], ["--bytes", "1", "--"]]
+)
+def test_run_capped_refuses_a_missing_command_or_a_cap_below_one_byte(
+    arguments: list[str],
+) -> None:
+    result = subprocess.run(
+        [sys.executable, str(LAUNCHER), *arguments],
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert result.returncode == 2

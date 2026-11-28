@@ -8,7 +8,11 @@ library modules that ported packages keep in Python: the `stays` lists of
 tests/unit/rules/ported/*.toml. mutmut reads its settings from the pyproject.toml of the folder
 it runs in, so it runs in a staging folder holding copies of the library and the tests and a
 pyproject.toml whose `[tool.mutmut]` table also names those modules in `only_mutate`; no other
-module is mutated. With no kept module, mutmut does not run. Both records go to
+module is mutated. With no kept module, mutmut does not run. Every test process both tools start
+runs under scripts/run_capped.py with a memory cap, so a mutant that allocates without bound fails
+its tests and counts as detected instead of exhausting the machine: cargo runs each test binary
+through the launcher as its target runner, which leaves cargo-mutants and the builds uncapped,
+and mutmut runs under it whole, so its forked workers inherit the cap. Both records go to
 mutants-summary.json. A score never fails the run; a tool that cannot run does, and so does
 output that cannot be scored, which is recorded with its reason beside the other tool's record.
 
@@ -17,6 +21,9 @@ Contains:
     CANNOT_RUN: the status of a tool that could not run
     NO_KEPT_MODULES: the Python status while no ported package keeps a module
     UNREADABLE: the errors that mark a tool output as one that cannot be scored
+    LAUNCHER: the script that runs a command under a memory cap
+    MEMORY_CAP_BYTES: the private writable memory each test process may hold
+    capped(): prefixes a command with the launcher and the cap
     kept_modules(): lists the library files that ported packages keep in Python
     stage_mutmut(): fills the staging folder mutmut runs in, limited to the kept modules
     rust_score(): reads cargo-mutants' outcome counts into a score record
@@ -71,6 +78,15 @@ PYTHON_COUNTS = (
 SCORE_DIGITS = 4
 # What a missing, unreadable, malformed or incomplete tool output raises while it is scored.
 UNREADABLE = (OSError, ValueError, KeyError, TypeError)
+LAUNCHER = ROOT / "scripts" / "run_capped.py"
+# About 4 times the 0.52 GB peak RSS of the pytest selection mutmut runs (the Rust unit tests
+# peak at 4 MB), and small enough that the nightly runner's 4 mutmut workers at the cap, with
+# their parent, stay under its 11 GB of free memory. Uncapped, core mutants that loop while
+# pushing to a vector, or lift an allocation bound, passed 2 GB within seconds and took the
+# nightly runner down.
+MEMORY_CAP_BYTES = 2 * 1024**3
+# Cargo starts every test binary through the runner of the target matching this cfg: all of them.
+CARGO_RUNNER_KEY = "target.'cfg(all())'.runner"
 
 type Record = dict[str, str | int | float | None]
 
@@ -113,6 +129,11 @@ def stage_mutmut(root: Path, stage: Path, modules: Sequence[str]) -> None:
     (stage / PYPROJECT).write_text(
         settings.replace(MUTMUT_TABLE, MUTMUT_TABLE + only_mutate, 1), encoding="utf-8"
     )
+
+
+def capped(command: Sequence[str]) -> list[str]:
+    """Prefixes a command with the launcher that runs it under MEMORY_CAP_BYTES."""
+    return [sys.executable, str(LAUNCHER), "--bytes", str(MEMORY_CAP_BYTES), "--", *command]
 
 
 def _score(detected: int, tested: int) -> float | None:
@@ -185,6 +206,9 @@ def _read_record(
 def run_rust(cargo_mutants: Sequence[str], root: Path) -> Record:
     """Runs cargo-mutants on e8s-core, with a locked Cargo.lock, and returns its record.
 
+    Cargo runs each test binary under the memory cap, through the launcher as its target runner;
+    cargo-mutants and the builds run uncapped, since linking needs far more memory than a test.
+
     Args:
         cargo_mutants: The command that starts cargo-mutants.
         root: The repository root, where mutants.out is written.
@@ -193,7 +217,15 @@ def run_rust(cargo_mutants: Sequence[str], root: Path) -> Record:
         record: The score record, or a cannot-run record for any other exit code or an
             outcomes file that cannot be scored.
     """
-    command = [*cargo_mutants, "mutants", "--package", CORE_PACKAGE, "--cargo-arg=--locked"]
+    runner = f"{CARGO_RUNNER_KEY}={json.dumps(capped([]))}"
+    command = [
+        *cargo_mutants,
+        "mutants",
+        "--package",
+        CORE_PACKAGE,
+        "--cargo-arg=--locked",
+        f"--cargo-arg=--config={runner}",
+    ]
     exit_code = subprocess.run(command, cwd=root, check=False).returncode
     if exit_code not in CARGO_MUTANTS_SCORED_EXITS:
         return _cannot_run(f"cargo-mutants exited {exit_code}")
@@ -201,7 +233,7 @@ def run_rust(cargo_mutants: Sequence[str], root: Path) -> Record:
 
 
 def run_python(mutmut: Sequence[str], root: Path, ported_root: Path, stage: Path) -> Record:
-    """Runs mutmut over the modules ported packages keep and returns its record.
+    """Runs mutmut under the memory cap over the modules ported packages keep; returns its record.
 
     Args:
         mutmut: The command that starts mutmut.
@@ -226,7 +258,7 @@ def run_python(mutmut: Sequence[str], root: Path, ported_root: Path, stage: Path
     except (OSError, ValueError) as error:
         return _cannot_run(f"cannot stage mutmut: {error!r}")
     for action in ("run", "export-cicd-stats"):
-        exit_code = subprocess.run([*mutmut, action], cwd=stage, check=False).returncode
+        exit_code = subprocess.run(capped([*mutmut, action]), cwd=stage, check=False).returncode
         if exit_code != 0:
             return _cannot_run(f"mutmut {action} exited {exit_code}")
     return _read_record(stage, MUTMUT_STATS, python_score)
