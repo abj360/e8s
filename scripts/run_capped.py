@@ -13,6 +13,7 @@ enforces the limit; elsewhere the command runs uncapped after a warning.
 
 Contains:
     ENFORCING_PLATFORM: the platform whose kernel enforces the cap
+    lowest_limit(): picks the cap or a lower limit already in force, whichever is lowest
     cap_memory(): limits this process's private writable memory, where the platform enforces it
     main(): parses the cap and the command, caps this process and runs the command in its place
 """
@@ -26,11 +27,28 @@ ENFORCING_PLATFORM = "linux"
 COMMAND_SEPARATOR = "--"
 
 
+def lowest_limit(limit_bytes: int, soft: int, hard: int, *, unlimited: int) -> int:
+    """Picks the cap or a lower soft or hard limit already in force, whichever is lowest.
+
+    Args:
+        limit_bytes: The cap asked for.
+        soft: The soft limit in force.
+        hard: The hard limit in force.
+        unlimited: The value that marks a limit as absent.
+
+    Returns:
+        limit: The lowest of the three, leaving out absent limits.
+    """
+    return min([limit_bytes, *(value for value in (soft, hard) if value != unlimited)])
+
+
 def cap_memory(limit_bytes: int, platform: str = sys.platform) -> bool:
     """Limits this process's private writable memory, and that of its future children.
 
+    A lower soft or hard limit already in force is kept: the launcher only ever lowers it.
+
     Args:
-        limit_bytes: The cap; a lower hard limit already in force is kept.
+        limit_bytes: The cap asked for.
         platform: The host, as `sys.platform` names it.
 
     Returns:
@@ -41,8 +59,8 @@ def cap_memory(limit_bytes: int, platform: str = sys.platform) -> bool:
     # Imported here: Windows has no resource module.
     import resource
 
-    _, hard = resource.getrlimit(resource.RLIMIT_DATA)
-    cap = limit_bytes if hard == resource.RLIM_INFINITY else min(limit_bytes, hard)
+    soft, hard = resource.getrlimit(resource.RLIMIT_DATA)
+    cap = lowest_limit(limit_bytes, soft, hard, unlimited=resource.RLIM_INFINITY)
     resource.setrlimit(resource.RLIMIT_DATA, (cap, cap))
     return True
 

@@ -8,6 +8,8 @@ Contains:
         never a success, and the test process lives on
     test_run_capped_runs_a_child_under_the_cap_to_its_own_exit_code: the cap stays out of the way
     test_run_capped_caps_every_process_the_command_forks: a forked grandchild is capped too
+    test_run_capped_keeps_a_lower_limit_already_in_force: never raises an existing soft limit
+    test_lowest_limit_keeps_the_lowest_finite_limit: the cap, the soft or the hard limit
     test_cap_memory_is_off_where_the_kernel_does_not_enforce_it: no limit outside Linux
     test_run_capped_refuses_a_missing_command_or_a_cap_below_one_byte: usage errors exit 2
 """
@@ -17,7 +19,7 @@ import sys
 
 import pytest
 
-from scripts.run_capped import cap_memory
+from scripts.run_capped import cap_memory, lowest_limit
 from scripts.run_mutants import LAUNCHER
 
 CAP_BYTES = 256 * 1024**2
@@ -35,6 +37,15 @@ if pid == 0:
     os._exit(0)
 sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 """
+LOWER_SOFT_BYTES = 128 * 1024**2
+UNLIMITED = -1
+# Lowers the soft limit only, then starts the launcher, whose child prints the limits it got.
+LOWER_THEN_LAUNCH = """
+import os, resource, sys
+resource.setrlimit(resource.RLIMIT_DATA, ({soft}, resource.RLIM_INFINITY))
+os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+"""
+PRINT_LIMITS = "import resource; print(*resource.getrlimit(resource.RLIMIT_DATA))"
 linux_only = pytest.mark.skipif(
     sys.platform != "linux", reason="only Linux enforces RLIMIT_DATA on allocations"
 )
@@ -65,6 +76,29 @@ def test_run_capped_runs_a_child_under_the_cap_to_its_own_exit_code() -> None:
 def test_run_capped_caps_every_process_the_command_forks() -> None:
     assert _run_capped(FORK_AND_ALLOCATE.format(size=OVER_CAP_BYTES)).returncode == 7
     assert _run_capped(FORK_AND_ALLOCATE.format(size=UNDER_CAP_BYTES)).returncode == 0
+
+
+@linux_only
+def test_run_capped_keeps_a_lower_limit_already_in_force() -> None:
+    script = LOWER_THEN_LAUNCH.format(soft=LOWER_SOFT_BYTES)
+    launch = [str(LAUNCHER), "--bytes", str(CAP_BYTES), "--", sys.executable, "-c", PRINT_LIMITS]
+    result = subprocess.run(
+        [sys.executable, "-c", script, *launch], capture_output=True, encoding="utf-8", check=True
+    )
+    assert result.stdout.split() == [str(LOWER_SOFT_BYTES), str(LOWER_SOFT_BYTES)]
+
+
+@pytest.mark.parametrize(
+    ("soft", "hard", "expected"),
+    [
+        (UNLIMITED, UNLIMITED, CAP_BYTES),
+        (LOWER_SOFT_BYTES, UNLIMITED, LOWER_SOFT_BYTES),
+        (UNLIMITED, LOWER_SOFT_BYTES, LOWER_SOFT_BYTES),
+        (OVER_CAP_BYTES, OVER_CAP_BYTES, CAP_BYTES),
+    ],
+)
+def test_lowest_limit_keeps_the_lowest_finite_limit(soft: int, hard: int, expected: int) -> None:
+    assert lowest_limit(CAP_BYTES, soft, hard, unlimited=UNLIMITED) == expected
 
 
 def test_cap_memory_is_off_where_the_kernel_does_not_enforce_it() -> None:
