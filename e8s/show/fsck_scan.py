@@ -59,7 +59,7 @@ class RepositoryScan(NamedTuple):
     Attributes:
         findings: Problems found outside the show folders.
         shows: What checking each show folder found.
-        temps: The temp files reported.
+        temps: The temp files reported in the root and `tmp/`; each show's scan holds its own.
         repairable: A torn layout file a repair may remove, while no show folder exists.
     """
 
@@ -173,10 +173,8 @@ class _RootCheck:
                 self.report(UNKNOWN_FILE, path, "is not a temp file")
 
     def add_show(self, folder: Path) -> None:
-        """Checks one show folder, keeping the temp files it reports with the root's."""
-        show = scan_show(self.root, folder, self.cutoff)
-        self.shows.append(show)
-        self.temps.extend(show.temps)
+        """Checks one show folder; the temp files in it stay with its scan."""
+        self.shows.append(scan_show(self.root, folder, self.cutoff))
 
     def check_shows(self, folder: Path) -> None:
         """Checks each show folder, reporting entries that are not plain show folders."""

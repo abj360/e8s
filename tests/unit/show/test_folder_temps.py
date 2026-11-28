@@ -16,6 +16,8 @@ Contains:
         unknown
     test_gc_removes_old_temp_files_in_every_folder_a_writer_publishes_to: removes them, keeps
         young ones, and leaves every revision loading
+    test_regression_gc_leaves_the_temp_files_of_a_skipped_show: keeps every file of a show with
+        a failing finding, its temp files included, and still cleans a healthy show
 """
 
 from datetime import timedelta
@@ -33,6 +35,7 @@ from e8s.show.layout import CURRENT_LAYOUT, TEMP_DIR, read_layout
 from tests.fixtures.fsck_repos import (
     AT,
     DAY,
+    OTHER_ID,
     SHOW_ID,
     age_by,
     codes,
@@ -114,3 +117,27 @@ def test_gc_removes_old_temp_files_in_every_folder_a_writer_publishes_to(tmp_pat
     assert all(temp.read_bytes() == LEFT for temp in young)
     assert fsck(tmp_path, at=AT).findings == ()
     assert FileBackend(tmp_path).log(SHOW_ID) == landed
+
+
+def test_regression_gc_leaves_the_temp_files_of_a_skipped_show(tmp_path: Path) -> None:
+    landed_revisions(tmp_path, 1)
+    landed_revisions(tmp_path, 1, OTHER_ID)
+    healthy = show_path(tmp_path) / "records" / f"{TEMP_PREFIX}old"
+    skipped = show_path(tmp_path, OTHER_ID) / "records" / f"{TEMP_PREFIX}old"
+    stray = show_path(tmp_path, OTHER_ID) / "records" / "stray.txt"
+    for path in (healthy, skipped, stray):
+        path.write_bytes(LEFT)
+        age_by(path, DAY + SECOND)
+    expected_skipped = (
+        (
+            relative(tmp_path, show_path(tmp_path, OTHER_ID)),
+            "fsck finds UNKNOWN_FILE; run fsck(root)",
+        ),
+    )
+    for confirm in (False, True):
+        report = gc(tmp_path, at=AT, confirm=confirm)
+        assert report.removed == (relative(tmp_path, healthy),)
+        assert report.skipped == expected_skipped
+    assert not healthy.exists()
+    assert skipped.read_bytes() == LEFT
+    assert stray.read_bytes() == LEFT

@@ -224,9 +224,10 @@ def gc(root: Path, *, at: datetime, confirm: bool = False) -> GcReport:
     `at`, so the record and blobs of a commit still in flight, written before its slot lands, are
     kept. A show with any failing finding is left untouched and listed as skipped, and so is a
     show whose head moved while gc ran. Temp files are those in `tmp/` and those a writer that
-    renames files into place left in the root, a show folder or its subfolders. Slots,
-    manifests, the layout file, `assets/` and every entry gc does not understand are never
-    touched, and no link is followed. Running it twice removes nothing the second time.
+    renames files into place left in the root, a show folder or its subfolders; those of a
+    skipped show stay with it. Slots, manifests, the layout file, `assets/` and every entry gc
+    does not understand are never touched, and no link is followed. Running it twice removes
+    nothing the second time.
 
     A record or blob is first moved aside in its own folder, under a `.gc-` name, and removed
     only if it is still the old file it was and no slot landed meanwhile; otherwise it goes back.
@@ -278,11 +279,15 @@ def gc(root: Path, *, at: datetime, confirm: bool = False) -> GcReport:
             for show in healthy
         }
         if not confirm:
-            leftovers = [*scan.temps, *(item for items in candidates.values() for item in items)]
-            return _report(root, leftovers, skipped, dry_run=True)
+            in_shows = (
+                item for show in healthy for item in [*show.temps, *candidates[show.folder]]
+            )
+            return _report(root, [*scan.temps, *in_shows], skipped, dry_run=True)
         for show in healthy:
             from_show, has_moved = _removed_unreached(show, candidates[show.folder], cutoff)
             removed.extend(from_show)
             if has_moved:
                 skipped.append((show.folder, MOVED_REASON))
+            else:
+                removed.extend(_removed_temps(show.temps, cutoff))
         return _report(root, removed, skipped, dry_run=False)
