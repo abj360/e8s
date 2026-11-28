@@ -120,29 +120,22 @@ def _form_issue(show: Show, candidate: Set, p: Placement) -> ValidationIssue | N
     """Reports a placement naming a missing form, a form it is not in, or an unlisted form."""
     if p.form is None:
         return None
+    where = f"set {candidate.id} {p.entity}"
+    item = _placement_item(candidate, p.entity, DRILL, form=p.form)
     form = show.forms.get(p.form)
     if form is None:
-        code, message, hint = (
-            ErrorCode.UNKNOWN_FORM,
-            f"form {p.form} does not exist",
-            "rebuild the form or clear the placement's form",
-        )
-    elif p.entity not in form.members or form.set != candidate.id:
-        code, message, hint = (
-            ErrorCode.NOT_IN_FORM,
-            f"not a member of {p.form} in this set",
-            "add it to the form's members",
-        )
-    elif p.form not in candidate.forms:
-        code, message, hint = (
-            ErrorCode.UNLISTED_FORM,
-            f"set {candidate.id} does not list form {p.form}",
-            "rebuild the form or re-place the set with it, or clear the placement's form",
-        )
-    else:
-        return None
-    item = _placement_item(candidate, p.entity, DRILL, form=p.form)
-    return make_issue(ERROR, code, f"set {candidate.id} {p.entity}", message, hint, item)
+        message = f"form {p.form} does not exist"
+        hint = "rebuild the form or clear the placement's form"
+        return make_issue(ERROR, ErrorCode.UNKNOWN_FORM, where, message, hint, item)
+    if p.entity not in form.members or form.set != candidate.id:
+        message = f"not a member of {p.form} in this set"
+        hint = "add it to the form's members"
+        return make_issue(ERROR, ErrorCode.NOT_IN_FORM, where, message, hint, item)
+    if p.form not in candidate.forms:
+        message = f"set {candidate.id} does not list form {p.form}"
+        hint = "rebuild the form or re-place the set with it, or clear the placement's form"
+        return make_issue(ERROR, ErrorCode.UNLISTED_FORM, where, message, hint, item)
+    return None
 
 
 def _forms(show: Show, candidate: Set) -> list[ValidationIssue]:
