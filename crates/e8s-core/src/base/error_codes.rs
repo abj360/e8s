@@ -199,6 +199,8 @@ pub enum ErrorCode {
     UnknownSheet,
     /// A set, transition, route, named selection or comment anchor names a spot not in the cast.
     UnknownSpot,
+    /// A placement names a stored form of its set that the set does not list in `Set.forms`.
+    UnlistedForm,
     /// The show's dependencies do not pin its sheet reference.
     UnpinnedSheet,
     /// A structural integrity check fails.
@@ -310,6 +312,7 @@ impl ErrorCode {
             Self::UnknownSet => "UNKNOWN_SET",
             Self::UnknownSheet => "UNKNOWN_SHEET",
             Self::UnknownSpot => "UNKNOWN_SPOT",
+            Self::UnlistedForm => "UNLISTED_FORM",
             Self::UnpinnedSheet => "UNPINNED_SHEET",
             Self::Validation => "VALIDATION",
             Self::Version => "VERSION",

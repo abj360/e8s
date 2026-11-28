@@ -210,6 +210,8 @@ class ErrorCode(StrEnum):
     """The show's sheet reference does not resolve in the sheet store."""
     UNKNOWN_SPOT = "UNKNOWN_SPOT"
     """A set, transition, route, named selection or comment anchor names a spot not in the cast."""
+    UNLISTED_FORM = "UNLISTED_FORM"
+    """A placement names a stored form of its set that the set does not list in `Set.forms`."""
     UNPINNED_SHEET = "UNPINNED_SHEET"
     """The show's dependencies do not pin its sheet reference."""
     VALIDATION = "VALIDATION"

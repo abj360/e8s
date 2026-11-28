@@ -87,6 +87,8 @@ Contains:
         against its unflagged placements alone
     test_regression_validate_show_reports_a_facing_override_selector_that_does_not_resolve: reports
         a facing override whose selector names a spot outside the cast
+    test_regression_validate_show_reports_placements_naming_a_form_their_set_does_not_list: reports
+        a placement naming a stored form of its set that the set does not list
 """
 
 import math
@@ -773,3 +775,20 @@ def test_regression_validate_show_reports_a_facing_override_selector_that_does_n
     (issue,) = _issues(_edited(facing_overrides=(override,)), "UNKNOWN_SPOT")
     assert issue.context["override"] == 0
     assert "ZZ" in issue.message
+
+
+def test_regression_validate_show_reports_placements_naming_a_form_their_set_does_not_list() -> (
+    None
+):
+    """Reports a member naming a form its set does not list, as rebuild once left a set."""
+    show = two_set_show()
+    form = Form(id=FormId("f"), set=SetId("2"), recipe=LINE_RECIPE, members=(SpotId("T1"),))
+    placed = show.set("2").with_placements({"T1": PlacementPatch(form=FormId("f"), order=0)})
+    unlisted = show.replace(forms={"f": form}, sets=(show.sets[0], placed))
+    issues = [i for i in validate_show(unlisted).issues if i.code == "UNLISTED_FORM"]
+    assert [(i.level, i.where) for i in issues] == [("error", "set 2 T1")]
+    assert "rebuild" in issues[0].hint
+    item = _item_of(unlisted, "UNLISTED_FORM")
+    assert (item.kind, item.path, item.role) == ("placement", ("2", "T1"), "drill")
+    listed = unlisted.replace(sets=(show.sets[0], placed.replace(forms=("f",))))
+    assert validate_show(listed).ok
