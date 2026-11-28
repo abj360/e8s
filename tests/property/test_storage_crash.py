@@ -3,20 +3,23 @@
 """
 test_storage_crash.py --- stops file commits after every write step and checks the reopened root
 
-Every folder, file, link, flush, removal and move a layout-2 commit makes goes through the write
-functions of `durable_io`. A shim wraps them and stops one commit after its n-th call, for every
-n, on a file system with and without hard links. A process crash keeps every call made; a power
-loss also drops each name whose folder was not flushed since it changed, and the bytes of each
-file created in place and not flushed. A fresh repository on the root must then see the parent or
-the new revision as head and load every revision; fsck may find only unreachable files and stale
-temps; gc must leave the root clean with the head and documents unchanged; and a retry of the
-same commit lands, or conflicts because the stopped commit had already landed.
+Every folder, file, link, rename, flush, removal and move a layout-2 commit makes goes through
+the write functions of `durable_io` and `exclusive_rename`. A shim wraps them and stops one commit
+after its n-th call, for every n, in three modes: with hard links; without them, where each file
+is written and flushed to a temp file beside its name and renamed into place exclusively; and
+without exclusive renames either, where each file is created in place. A process crash keeps
+every call made; a power loss also drops each name whose folder was not flushed since it changed,
+and the bytes of each new file not flushed. A fresh repository on the root must then see the
+parent or the new revision as head and load every revision; fsck may find only unreachable files
+and stale temps; gc must leave the root clean with the head and documents unchanged; and a retry
+of the same commit lands, or conflicts because the stopped commit had already landed.
 
-Without hard links, and with every exclusive rename refused, a file is created in place and then
-written, so a stop in between leaves it empty. An empty layout file, first manifest or new slot
-makes reads refuse the root until a fsck repair removes it; an empty blob or record makes a retry
-fail closed until gc removes it. Both outcomes are pinned, and every check above then runs on the
-repaired or cleaned root. An unstopped commit must survive a power loss too.
+With links or renames no file under its final name is ever empty or partial, and the retry lands
+at once. Created in place, a file is written after its name exists, so a stop in between leaves
+it empty. An empty layout file, first manifest or new slot makes reads refuse the root until a
+fsck repair removes it; an empty blob or record makes a retry fail closed until gc removes it.
+Both outcomes are pinned for that mode only, and every check above then runs on the repaired or
+cleaned root. An unstopped commit must survive a power loss too.
 
 The model's limits: a stop falls between write calls, never inside one; a power loss empties a
 file whose bytes were not flushed but never keeps a part of them; unflushed changes are lost all
@@ -30,11 +33,13 @@ Contains:
     Counted: holds the write calls of an unstopped commit and the revision it lands
     Change: holds one change a write call made that a power loss can undo
     WriteShim: counts a commit's write calls, stops it after one and models a power loss
+    MODES: names the three ways a commit places its files
     test_crash_at_every_write_step_leaves_old_or_new_head: fuzzes the scenario, modes and step
     test_every_write_step_of_every_scenario_survives_a_crash: stops each commit at every step
 """
 
 import errno
+import hashlib
 import os
 import shutil
 import tempfile
@@ -50,7 +55,9 @@ from hypothesis import strategies as st
 
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import ConflictError, StorageError
-from e8s.show import durable_io, torn_reads
+from e8s.show import durable_io, exclusive_rename, torn_reads
+from e8s.show.commit_writes import LAYOUT_BYTES
+from e8s.show.durable_io import TEMP_PREFIX
 from e8s.show.file_backend import (
     LOG_DIR,
     MANIFEST_FILE,
@@ -61,7 +68,7 @@ from e8s.show.file_backend import (
 )
 from e8s.show.file_repository import FileRepository
 from e8s.show.fsck import fsck
-from e8s.show.fsck_findings import STALE_TEMP, TORN_FILE, TORN_SLOT, UNREACHABLE
+from e8s.show.fsck_findings import SET_ASIDE_PREFIX, STALE_TEMP, TORN_FILE, TORN_SLOT, UNREACHABLE
 from e8s.show.gc import gc
 from e8s.show.history_models import Revision
 from e8s.show.layout import LAYOUT_FILE
@@ -82,21 +89,29 @@ TORN_OUTCOMES = {
     LOG_DIR: (TORN_SLOT, ErrorCode.TORN_SLOT),
 }
 NO_LINK_ERRNO = errno.EPERM
+LINKS = "links"
+RENAMES = "renames"
+CREATES = "creates"
+MODES = (LINKS, RENAMES, CREATES)
 # The write functions whose calls are the steps; a call one of them makes to another is part of
 # the outer step. A call that raises changes nothing on disk, so it is no step.
 WRITE_FUNCTIONS = (
-    "make_folder",
-    "write_temp_pieces",
-    "link_new",
-    "link_file",
-    "open_new",
-    "write_new",
-    "flush_file",
-    "flush_directory",
-    "remove_file",
-    "freshen",
-    "move_new",
+    (durable_io, "make_folder"),
+    (durable_io, "write_temp_pieces"),
+    (durable_io, "link_new"),
+    (durable_io, "link_file"),
+    (durable_io, "open_new"),
+    (durable_io, "write_new"),
+    (durable_io, "flush_file"),
+    (durable_io, "flush_directory"),
+    (durable_io, "remove_file"),
+    (durable_io, "freshen"),
+    (durable_io, "move_new"),
+    (exclusive_rename, "open_temp"),
+    (exclusive_rename, "rename_new"),
 )
+# Calls that create a name and remove another: a power loss undoes both until both are flushed.
+MOVES = frozenset({"move_new", "rename_new"})
 # A flush changes nothing a reader sees; what it makes durable matters only on power loss, which
 # WriteShim models from the flush calls themselves. Skipping the drive's flush keeps runs fast.
 FLUSH_FUNCTIONS = ("flush_file", "flush_directory")
@@ -247,9 +262,9 @@ class WriteShim:
         self._nested_flushes: set[tuple[int, int]] = set()
 
     def install(self, patches: pytest.MonkeyPatch) -> None:
-        """Replaces each write function of durable_io with a counting wrapper."""
-        for name in WRITE_FUNCTIONS:
-            patches.setattr(durable_io, name, self._wrapped(name, getattr(durable_io, name)))
+        """Replaces each write function with a counting wrapper."""
+        for module, name in WRITE_FUNCTIONS:
+            patches.setattr(module, name, self._wrapped(name, getattr(module, name)))
 
     def _wrapped(self, name: str, real: Callable[..., object]) -> Callable[..., object]:
         def wrapped(*args: object, **kwargs: object) -> object:
@@ -270,6 +285,8 @@ class WriteShim:
             self.has_crashed = True
             if name == "open_new" and isinstance(result, int):
                 os.close(result)
+            if name == "open_temp" and isinstance(result, tuple):
+                os.close(result[0])
             raise Crash(self.calls)
 
         return wrapped
@@ -283,7 +300,9 @@ class WriteShim:
     ) -> object:
         """Runs one write call and records the changes a power loss could undo."""
         created = _missing_folders(_as_path(args[0])) if name == "make_folder" else []
-        removed = _saved_bytes(_as_path(args[0])) if name in {"remove_file", "move_new"} else None
+        removed = (
+            _saved_bytes(_as_path(args[0])) if name == "remove_file" or name in MOVES else None
+        )
         self._nested_flushes.clear()
         result = real(*args, **kwargs)
         self._changes.extend(Change(FOLDER, folder) for folder in created)
@@ -292,7 +311,7 @@ class WriteShim:
             self._changes.append(Change(NAME, temp))
             is_flushed = _inode(temp.lstat()) in self._nested_flushes
             self._new_file(temp, temp.lstat(), is_flushed=is_flushed)
-        elif name in {"link_new", "link_file", "move_new"} and result is True:
+        elif name in {"link_new", "link_file", *MOVES} and result is True:
             target = _as_path(args[1])
             self._changes.append(Change(NAME, target))
             self._names.setdefault(self._files.get(_inode(target.lstat()), 0), []).append(target)
@@ -300,6 +319,10 @@ class WriteShim:
             target = _as_path(args[0])
             self._changes.append(Change(NAME, target))
             self._new_file(target, os.fstat(result), is_flushed=False)
+        elif name == "open_temp" and isinstance(result, tuple):
+            descriptor, temp = result
+            self._changes.append(Change(NAME, _as_path(temp)))
+            self._new_file(_as_path(temp), os.fstat(descriptor), is_flushed=False)
         elif name == "flush_file" and isinstance(args[0], int):
             self._mark_file_durable(self._files.get(_inode(os.fstat(args[0])), 0))
         elif name == "flush_directory":
@@ -392,14 +415,15 @@ def _set_up(root: Path, scenario: Scenario) -> list[Landed]:
     return history
 
 
-def _new_root(folder: str, *, has_links: bool, patches: pytest.MonkeyPatch) -> Path:
-    """Creates the repository root, refusing hard links in it when `has_links` is false.
+def _new_root(folder: str, *, mode: str, patches: pytest.MonkeyPatch) -> Path:
+    """Creates the repository root, refusing hard links, and exclusive renames, as `mode` says.
 
     Every flush is skipped for the run, the shim still counting and modelling each one, and a
     torn file is reread without pauses.
     """
-    if not has_links:
+    if mode != LINKS:
         patches.setattr(os, "link", _refuse_link)
+    if mode == CREATES:
         refuse_exclusive_renames(patches)
     for name in FLUSH_FUNCTIONS:
         patches.setattr(durable_io, name, _skip_flush)
@@ -416,14 +440,14 @@ def _commit_crashed(root: Path, scenario: Scenario, parent: str) -> Revision:
 
 
 @cache
-def _counted(name: str, *, has_links: bool) -> Counted:
+def _counted(name: str, *, mode: str) -> Counted:
     """Runs a scenario's last commit unstopped and counts its write calls."""
     scenario = SCENARIOS_BY_NAME[name]
     with (
         tempfile.TemporaryDirectory(prefix="e8s-crash-") as folder,
         pytest.MonkeyPatch.context() as patches,
     ):
-        root = _new_root(folder, has_links=has_links, patches=patches)
+        root = _new_root(folder, mode=mode, patches=patches)
         history = _set_up(root, scenario)
         shim = WriteShim(stop_after=None)
         with pytest.MonkeyPatch.context() as shim_patches:
@@ -463,18 +487,19 @@ def _torn_kind(path: PurePosixPath) -> str:
     return LOG_DIR
 
 
-def _repair_torn_last_file(root: Path, history: list[Landed], *, has_links: bool) -> None:
+def _repair_torn_last_file(root: Path, history: list[Landed], *, mode: str) -> None:
     """Requires the designed outcome of a torn layout file, manifest or slot, then repairs it.
 
     Without hard links a file is created in place and then written, so a writer that stops in
     between leaves the layout file, a first manifest or the new slot empty. Reads then refuse
     the root with a pinned code, fsck reports the torn file, and a repair at a time past the
-    stale-temp age removes it. With hard links every file appears whole, so nothing is torn.
+    stale-temp age removes it. With links or renames every file appears whole, so nothing is
+    torn.
     """
     failing = [item for item in fsck(root).findings if item.code not in LEFT_FOR_GC]
     if not failing:
         return
-    assert not has_links, failing
+    assert mode == CREATES, failing
     assert len(failing) == 1, failing
     torn = failing[0]
     kind = _torn_kind(PurePosixPath(torn.path))
@@ -490,14 +515,40 @@ def _repair_torn_last_file(root: Path, history: list[Landed], *, has_links: bool
     assert repaired.ok, repaired.findings
 
 
+def _is_final_name(path: Path) -> bool:
+    """Tells whether a file is under a name readers rely on, not a temp or set-aside name."""
+    return not path.name.startswith((TEMP_PREFIX, SET_ASIDE_PREFIX))
+
+
 def _torn_in_place(root: Path) -> list[Path]:
     """Lists the empty blob and record files a writer stopped between creating and writing."""
     return [
         path
         for folder in (OBJECT_DIR, RECORD_DIR)
         for path in sorted(root.glob(f"{SHOWS_DIR}/*/{folder}/*"))
-        if path.stat().st_size == 0
+        if _is_final_name(path) and path.stat().st_size == 0
     ]
+
+
+def _require_no_partial_file(root: Path) -> None:
+    """Requires every file under a final name to be whole, never empty or cut short.
+
+    The layout file holds its bytes, manifests, records and slots are finished, and each blob
+    hashes to its name.
+    """
+    layout = root / LAYOUT_FILE
+    if layout.exists():
+        assert layout.read_bytes() == LAYOUT_BYTES
+    for show in sorted(root.glob(f"{SHOWS_DIR}/*")):
+        manifest = show / MANIFEST_FILE
+        if manifest.exists():
+            assert not torn_reads.is_unfinished_json(manifest.read_bytes()), manifest
+        for path in filter(_is_final_name, sorted((show / LOG_DIR).glob("*"))):
+            assert not torn_reads.is_unfinished_line(path.read_bytes()), path
+        for path in filter(_is_final_name, sorted((show / RECORD_DIR).glob("*"))):
+            assert not torn_reads.is_unfinished_json(path.read_bytes()), path
+        for path in filter(_is_final_name, sorted((show / OBJECT_DIR).glob("*"))):
+            assert hashlib.sha256(path.read_bytes()).hexdigest() == path.name, path
 
 
 def _retry(root: Path, history: list[Landed], new: Landed) -> Revision:
@@ -537,17 +588,23 @@ def _require_retry_refused_until_gc(root: Path, history: list[Landed], new: Land
 
 
 def _require_recovered(
-    root: Path, history: list[Landed], new: Landed, retry_root: Path, *, has_links: bool
+    root: Path, history: list[Landed], new: Landed, retry_root: Path, *, mode: str
 ) -> None:
-    """Requires the reopened root to hold the parent or the new head, and to clean up."""
-    _repair_torn_last_file(root, history, has_links=has_links)
+    """Requires the reopened root to hold the parent or the new head, and to clean up.
+
+    With links or renames no file under a final name is partial, nothing needs a repair, and
+    the retry lands, or conflicts, at once; only files created in place can block it.
+    """
+    if mode != CREATES:
+        _require_no_partial_file(root)
+    _repair_torn_last_file(root, history, mode=mode)
     head = FileRepository(root).head(SHOW_ID)
     assert head in {_head_of(history), new.revision.id}
     landed = [*history, new] if head == new.revision.id else history
     _require_loads(root, landed)
     _require_left_for_gc(root)
     is_torn = bool(_torn_in_place(root))
-    assert not (is_torn and has_links)
+    assert not (is_torn and mode != CREATES)
     shutil.copytree(root, retry_root, symlinks=True)
     report = gc(root, at=GC_AFTER_EVERY_FILE, confirm=True)
     assert report.skipped == ()
@@ -561,24 +618,24 @@ def _require_recovered(
         _require_retry(retry_root, history, new, has_landed=head == new.revision.id)
 
 
-def _crash_and_check(scenario: Scenario, step: int, *, has_links: bool, is_power_loss: bool) -> int:
+def _crash_and_check(scenario: Scenario, step: int, *, mode: str, is_power_loss: bool) -> int:
     """Stops the scenario's last commit after write call `step` and checks what is left.
 
     Args:
         scenario: The commits to run.
         step: Number of the write call after which the commit stops, from 1.
-        has_links: Whether the file system can hard-link.
+        mode: How the file system lets commits place files: one of MODES.
         is_power_loss: Whether the changes no flush made durable are lost too.
 
     Returns:
         stopped_at: The write call after which the shim stopped the commit.
     """
-    expected = _counted(scenario.name, has_links=has_links)
+    expected = _counted(scenario.name, mode=mode)
     with (
         tempfile.TemporaryDirectory(prefix="e8s-crash-") as folder,
         pytest.MonkeyPatch.context() as patches,
     ):
-        root = _new_root(folder, has_links=has_links, patches=patches)
+        root = _new_root(folder, mode=mode, patches=patches)
         history = _set_up(root, scenario)
         shim = WriteShim(stop_after=step)
         with pytest.MonkeyPatch.context() as shim_patches:
@@ -589,38 +646,38 @@ def _crash_and_check(scenario: Scenario, step: int, *, has_links: bool, is_power
         if is_power_loss:
             shim.lose_unflushed()
         retry_root = Path(folder) / "retry"
-        _require_recovered(root, history, expected.landed, retry_root, has_links=has_links)
+        _require_recovered(root, history, expected.landed, retry_root, mode=mode)
     return stopped.value.step
 
 
 @settings(max_examples=CRASH_EXAMPLES, deadline=None)
 @given(
     scenario=st.sampled_from(SCENARIOS),
-    has_links=st.booleans(),
+    mode=st.sampled_from(MODES),
     is_power_loss=st.booleans(),
     data=st.data(),
 )
 def test_crash_at_every_write_step_leaves_old_or_new_head(
-    scenario: Scenario, *, has_links: bool, is_power_loss: bool, data: st.DataObject
+    scenario: Scenario, *, mode: str, is_power_loss: bool, data: st.DataObject
 ) -> None:
     """Stops a commit after a drawn write call; the reopened root holds the old or new head."""
-    steps = _counted(scenario.name, has_links=has_links).steps
+    steps = _counted(scenario.name, mode=mode).steps
     assert steps > 0
     step = data.draw(st.integers(min_value=1, max_value=steps), label="step")
-    _crash_and_check(scenario, step, has_links=has_links, is_power_loss=is_power_loss)
+    _crash_and_check(scenario, step, mode=mode, is_power_loss=is_power_loss)
 
 
 @pytest.mark.parametrize("is_power_loss", [False, True], ids=["process", "power"])
-@pytest.mark.parametrize("has_links", [True, False], ids=["links", "no_links"])
+@pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=[scenario.name for scenario in SCENARIOS])
 def test_every_write_step_of_every_scenario_survives_a_crash(
-    scenario: Scenario, *, has_links: bool, is_power_loss: bool
+    scenario: Scenario, *, mode: str, is_power_loss: bool
 ) -> None:
     """Stops each commit after every one of its write calls in turn, counted unstopped first."""
-    steps = _counted(scenario.name, has_links=has_links).steps
+    steps = _counted(scenario.name, mode=mode).steps
     assert steps > 0
     stopped = {
-        _crash_and_check(scenario, step, has_links=has_links, is_power_loss=is_power_loss)
+        _crash_and_check(scenario, step, mode=mode, is_power_loss=is_power_loss)
         for step in range(1, steps + 1)
     }
     assert stopped == set(range(1, steps + 1))
