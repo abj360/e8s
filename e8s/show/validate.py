@@ -116,6 +116,12 @@ def _pins(show: Show, candidate: Set) -> list[ValidationIssue]:
     ]
 
 
+def _unlisted_hint(candidate: Set) -> str:
+    if candidate.forms:
+        return "re-place the set with the form, or clear the placement's form"
+    return "rebuild the form to list it on the set, or clear the placement's form"
+
+
 def _form_issue(show: Show, candidate: Set, p: Placement) -> ValidationIssue | None:
     """Reports a placement naming a missing form, a form it is not in, or an unlisted form."""
     if p.form is None:
@@ -133,7 +139,7 @@ def _form_issue(show: Show, candidate: Set, p: Placement) -> ValidationIssue | N
         return make_issue(ERROR, ErrorCode.NOT_IN_FORM, where, message, hint, item)
     if p.form not in candidate.forms:
         message = f"set {candidate.id} does not list form {p.form}"
-        hint = "rebuild the form or re-place the set with it, or clear the placement's form"
+        hint = _unlisted_hint(candidate)
         return make_issue(ERROR, ErrorCode.UNLISTED_FORM, where, message, hint, item)
     return None
 

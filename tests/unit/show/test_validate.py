@@ -89,6 +89,8 @@ Contains:
         a facing override whose selector names a spot outside the cast
     test_regression_validate_show_reports_placements_naming_a_form_their_set_does_not_list: reports
         a placement naming a stored form of its set that the set does not list
+    test_regression_unlisted_form_hint_names_rebuild_only_where_rebuild_lists_the_form: names
+        rebuild for a set that lists no forms, and re-placing or clearing for one listing others
 """
 
 import math
@@ -99,6 +101,7 @@ import pytest
 
 from e8s.cast.spots import add_spot
 from e8s.choreo.form_models import Form
+from e8s.choreo.form_place import rebuild
 from e8s.choreo.forms import line_form
 from e8s.choreo.models import Placement, PlacementPatch, Set
 from e8s.choreo.path_models import (
@@ -111,7 +114,7 @@ from e8s.choreo.path_models import (
     Waypoint,
 )
 from e8s.core.caps import MAX_COUNTS
-from e8s.core.errors import SchemaError
+from e8s.core.errors import E8sError, SchemaError
 from e8s.core.ids import FormId, NoteId, SetId, SpotId, make_tid
 from e8s.core.validation import ValidationIssue, ValidationReport
 from e8s.sheet.templates import InMemorySheetStore
@@ -792,3 +795,27 @@ def test_regression_validate_show_reports_placements_naming_a_form_their_set_doe
     assert (item.kind, item.path, item.role) == ("placement", ("2", "T1"), "drill")
     listed = unlisted.replace(sets=(show.sets[0], placed.replace(forms=("f",))))
     assert validate_show(listed).ok
+
+
+def _unlisted_hint(show: Show) -> str:
+    return next(i.hint for i in validate_show(show).issues if i.code == "UNLISTED_FORM")
+
+
+def test_regression_unlisted_form_hint_names_rebuild_only_where_rebuild_lists_the_form() -> None:
+    """Names rebuild where it lists the form, else re-placing the set or clearing the form."""
+    show = two_set_show()
+    form = Form(id=FormId("f"), set=SetId("2"), recipe=LINE_RECIPE, members=(SpotId("T1"),))
+    placed = show.set("2").with_placements({"T1": PlacementPatch(form=FormId("f"), order=0)})
+    unlisted = show.replace(forms={"f": form}, sets=(show.sets[0], placed))
+    assert _unlisted_hint(unlisted).startswith("rebuild the form")
+    assert "UNLISTED_FORM" not in _codes(validate_show(rebuild(unlisted, "f")))
+    other = form.replace(id=FormId("g"), members=(SpotId("T2"),))
+    listing = unlisted.replace(
+        forms={"f": form, "g": other}, sets=(show.sets[0], placed.replace(forms=("g",)))
+    )
+    hint = _unlisted_hint(listing)
+    assert hint.startswith("re-place the set")
+    assert "clear" in hint
+    assert "rebuild" not in hint
+    with pytest.raises(E8sError, match="STALE_FORM"):
+        rebuild(listing, "f")
