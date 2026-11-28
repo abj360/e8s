@@ -11,6 +11,8 @@ Contains:
     test_probe_ladder_picks_links_then_renames_then_creates: picks the first way that works and
         leaves nothing in the temp folder
     test_exclusive_renames_are_probed_once_per_backend: probes on a backend's first commit only
+    test_rename_probe_refused_for_another_reason_fails_closed: raises IO, leaves nothing in tmp/
+        and no layout file, rather than falling to in-place creates
     test_commit_without_hard_links_publishes_every_file_whole: renames the layout file, manifest,
         blobs, record and slot into place, each whole, and creates nothing in place
     test_rename_follows_the_temp_flush_and_precedes_the_folder_flush: keeps the flush order of a
@@ -22,6 +24,7 @@ Contains:
     test_commit_without_any_exclusive_rename_creates_in_place: creates files in place, as before
 """
 
+import errno
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +32,7 @@ from pathlib import Path
 import pytest
 
 from e8s.core.canonical import jcs
+from e8s.core.errors import StorageError
 from e8s.show import durable_io, exclusive_rename
 from e8s.show.backend import digest
 from e8s.show.commit_writes import FilePlacer, PlaceMode, probed_mode
@@ -108,6 +112,26 @@ def test_exclusive_renames_are_probed_once_per_backend(
     FileBackend(tmp_path).commit(SHOW_ID, revision, tree, blobs)
     assert len(probes) == 2
     assert _temps(tmp_path) == []
+
+
+def test_rename_probe_refused_for_another_reason_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refuse_hard_links(monkeypatch)
+
+    def forbidden(source: Path, target: Path) -> bool | None:
+        raise PermissionError(
+            errno.EPERM, "Operation not permitted", str(source), None, str(target)
+        )
+
+    monkeypatch.setattr(exclusive_rename, "rename_new", forbidden)
+    revision, tree, blobs = _change("", 0)
+    with pytest.raises(StorageError) as caught:
+        FileBackend(tmp_path).commit(SHOW_ID, revision, tree, blobs)
+    assert caught.value.code == "IO"
+    assert caught.value.context["errno"] == errno.EPERM
+    assert list((tmp_path / "tmp").iterdir()) == []
+    assert not (tmp_path / "layout.json").exists()
 
 
 def test_commit_without_hard_links_publishes_every_file_whole(
