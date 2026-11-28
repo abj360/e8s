@@ -53,7 +53,6 @@ from hypothesis import strategies as st
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import ConflictError, StorageError
 from e8s.show import durable_io, torn_reads
-from e8s.show.commit_writes import LAYOUT_BYTES
 from e8s.show.durable_io import TEMP_PREFIX
 from e8s.show.file_backend import (
     LOG_DIR,
@@ -68,7 +67,7 @@ from e8s.show.fsck import fsck
 from e8s.show.fsck_findings import SET_ASIDE_PREFIX, STALE_TEMP, TORN_FILE, TORN_SLOT, UNREACHABLE
 from e8s.show.gc import gc
 from e8s.show.history_models import Revision
-from e8s.show.layout import LAYOUT_FILE
+from e8s.show.layout import LAYOUT_BYTES, LAYOUT_FILE
 from e8s.show.storage import ROOT_REVISION
 from tests.fixtures.crash_shim import Crash, WriteShim
 from tests.fixtures.no_hard_links import refuse_exclusive_renames
