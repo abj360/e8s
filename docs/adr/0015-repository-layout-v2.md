@@ -692,3 +692,55 @@ empty slot with `TORN_SLOT`.
 - A writer held back for longer than 3.6 s still fails a concurrent commit closed. Without hard
   links no reader can tell a paused writer from a stopped one; a lock or a liveness signal would
   close the gap, and neither is part of this layout.
+
+### Addendum 2026-11-28: without hard links, files are renamed into place
+
+Decision 7 is kept as the last resort; decision 6 changes for writers without hard links. By the
+maintainer's ruling, a commit that cannot hard-link now publishes each file whole with a rename
+that never replaces a name, and creates files in place only where no such rename exists.
+
+- **One ladder, probed once.** A `FilePlacer` probes the root's `tmp/` on its first placement:
+  a hard link, else an exclusive rename, else the in-place create. A refusal on a later file
+  moves it down one rung (a link refused across mounts goes to renames, a rename refused goes to
+  creates). Link mode is unchanged.
+- **The rename path.** The writer creates a temp file in the folder of the file it publishes,
+  writes it, flushes it, closes it, renames it exclusively to the final name, and then flushes
+  the folder with the flushes a commit already makes: `objects/` and `records/` before the slot,
+  the slot's folder fully as the commit point, and the root, `shows/` and the show folder for
+  `layout.json` and `show.json`. The same folder keeps the rename on one file system, and one
+  folder flush makes both the new name and the temp file's removal durable.
+- **Platform primitives**, reached through `ctypes` on first use, never at import, with no new
+  dependency: Linux `renameat2(AT_FDCWD, ..., RENAME_NOREPLACE)`; macOS
+  `renamex_np(..., RENAME_EXCL)`; Windows `os.rename`, which never replaces a file. On Windows a
+  rename refused with error 5, 32 or 33 (an antivirus or indexer holding the file, or a name
+  still being deleted) is tried again after 10, 50, 100 and 250 ms, then fails closed with
+  `StorageError` (code `IO`). `ENOSYS`, `EINVAL`, `ENOTSUP`, `EOPNOTSUPP`, a missing libc symbol
+  or another platform means no exclusive rename, which sends the placer to the in-place create.
+- **A taken name** is reported as taken, as a refused link is: the temp file is removed and
+  `place_or_check` compares the file already there, so an identical blob, record, manifest or
+  layout file is accepted and the loser of a slot gets `ConflictError`.
+- **What is now impossible** with links or renames: a file under its final name that is empty or
+  cut short. A reader never waits for such a writer, and a writer that stops leaves only a temp
+  file beside the name. Such a temp file blocks nothing: the retry lands at once, with no
+  `CORRUPT` and no wait for `gc`. The case recorded as a known limitation on 2026-11-27 (an empty
+  blob or record blocking every retry for a day) and the torn layout file, manifest and slot no
+  longer occur in these modes; `tests/property/test_storage_crash.py` checks every stop of every
+  scenario for both crash kinds in all three modes.
+- **Temp files outside `tmp/`.** A temp file a renaming writer left sits in the root, a show
+  folder, `log/`, `records/` or `objects/`. `read_layout` reads a root holding only `tmp/`,
+  `assets/` and temp files as an empty layout-2 root; `fsck` reports each such file as
+  `STALE_TEMP` (an entry with a temp name that is no regular file as `UNKNOWN_FILE`); `gc`
+  removes it once it is `STALE_TEMP_AGE` old. A commit's own sweep of stale temp files still
+  covers only `tmp/`.
+- **What stays for the in-place create:** the rereads of up to 3.611 s, `TORN_SLOT` and
+  `CORRUPT` for a file still torn after them, the `fsck` repair of a torn layout file, manifest
+  or last slot, and `gc` of a torn blob or record a day later. The rereads also stay for every
+  file an older release, or a stopped in-place writer, left behind.
+- **Limits.** The Windows path is covered by fakes only, not on a Windows file system. A Linux
+  file system without `RENAME_NOREPLACE` (some network and FUSE mounts) falls to the in-place
+  create. The upgrade's blob copy still renames after a lookup where links fail, and the asset
+  store keeps its own in-place fallback.
+- **Numbers.** A first commit makes 37 write calls with renames, against 29 with links and 32
+  created in place (the crash test's count, which includes the probes); a later commit makes 34,
+  26 and 27. The crash test runs 24 exhaustive cases (4 scenarios, 3 modes, 2 crash kinds) in
+  about 6 s on 6 workers.
