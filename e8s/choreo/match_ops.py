@@ -52,6 +52,15 @@ def with_set(show: Show, new: Set) -> Show:
     return show.replace(sets=sets)
 
 
+def _owned_forms(show: Show, set_id: str, listed: tuple[FormId, ...]) -> dict[FormId, Form]:
+    """Returns the forms stamped with `set_id` that `listed` names, or all of them if none."""
+    return {
+        form_id: form
+        for form_id, form in show.forms.items()
+        if form.set == set_id and (not listed or form_id in listed)
+    }
+
+
 def forms_of_set(show: Show, set_id: str) -> dict[FormId, Form]:
     """Returns the forms stamped with `set_id` that the set lists in `Set.forms`.
 
@@ -65,12 +74,7 @@ def forms_of_set(show: Show, set_id: str) -> dict[FormId, Form]:
     >>> list(forms_of_set(two_set_show().replace(forms={"row": row}), "2"))
     ['row']
     """
-    listed = show.set(set_id).forms
-    return {
-        form_id: form
-        for form_id, form in show.forms.items()
-        if form.set == set_id and (not listed or form_id in listed)
-    }
+    return _owned_forms(show, set_id, show.set(set_id).forms)
 
 
 def list_owned_forms(show: Show, placed: Set) -> Set:
@@ -96,8 +100,7 @@ def list_owned_forms(show: Show, placed: Set) -> Set:
     """
     if placed.forms:
         return placed
-    owned = sorted(form_id for form_id, form in show.forms.items() if form.set == placed.id)
-    return placed.replace(forms=tuple(owned))
+    return placed.replace(forms=tuple(sorted(_owned_forms(show, placed.id, placed.forms))))
 
 
 def clear_rows(
