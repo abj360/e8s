@@ -11,7 +11,9 @@ pyproject.toml whose `[tool.mutmut]` table also names those modules in `only_mut
 module is mutated. With no kept module, mutmut does not run. Every test process both tools start
 runs under scripts/run_capped.py with a memory cap, so a mutant that allocates without bound fails
 its tests and counts as detected instead of exhausting the machine: cargo runs each test binary
-through the launcher as its target runner, which leaves cargo-mutants and the builds uncapped,
+through the launcher as the runner of the host triple and of every other target, set on the
+command line so no runner from the environment or a config file wins; cargo-mutants and the
+builds stay uncapped,
 and mutmut runs under it whole, so its forked workers inherit the cap. Both records go to
 mutants-summary.json. A score never fails the run; a tool that cannot run does, and so does
 output that cannot be scored, which is recorded with its reason beside the other tool's record.
@@ -23,7 +25,9 @@ Contains:
     UNREADABLE: the errors that mark a tool output as one that cannot be scored
     LAUNCHER: the script that runs a command under a memory cap
     MEMORY_CAP_BYTES: the private writable memory each test process may hold
+    RUSTC: the command that prints rustc's version details, the host triple among them
     capped(): prefixes a command with the launcher and the cap
+    host_triple(): reads the host triple from rustc's version details
     kept_modules(): lists the library files that ported packages keep in Python
     stage_mutmut(): fills the staging folder mutmut runs in, limited to the kept modules
     rust_score(): reads cargo-mutants' outcome counts into a score record
@@ -85,8 +89,10 @@ LAUNCHER = ROOT / "scripts" / "run_capped.py"
 # pushing to a vector, or lift an allocation bound, passed 2 GB within seconds and took the
 # nightly runner down.
 MEMORY_CAP_BYTES = 2 * 1024**3
-# Cargo starts every test binary through the runner of the target matching this cfg: all of them.
-CARGO_RUNNER_KEY = "target.'cfg(all())'.runner"
+RUSTC = ("rustc", "-vV")
+HOST_PREFIX = "host: "
+# The cfg every target matches; a host triple's own runner key wins over it.
+ALL_TARGETS = "'cfg(all())'"
 
 type Record = dict[str, str | int | float | None]
 
@@ -134,6 +140,24 @@ def stage_mutmut(root: Path, stage: Path, modules: Sequence[str]) -> None:
 def capped(command: Sequence[str]) -> list[str]:
     """Prefixes a command with the launcher that runs it under MEMORY_CAP_BYTES."""
     return [sys.executable, str(LAUNCHER), "--bytes", str(MEMORY_CAP_BYTES), "--", *command]
+
+
+def host_triple(rustc_details: str) -> str:
+    """Reads the host triple from the output of `rustc -vV`.
+
+    Raises:
+        ValueError: When the output has no host line.
+    """
+    for line in rustc_details.splitlines():
+        if line.startswith(HOST_PREFIX):
+            return line.removeprefix(HOST_PREFIX).strip()
+    raise ValueError(f"rustc -vV printed no {HOST_PREFIX.strip()} line")
+
+
+def _runner_arguments(host: str) -> list[str]:
+    runner = json.dumps(capped([]))
+    keys = (json.dumps(host), ALL_TARGETS)
+    return [f"--cargo-arg=--config=target.{key}.runner={runner}" for key in keys]
 
 
 def _score(detected: int, tested: int) -> float | None:
@@ -203,28 +227,38 @@ def _read_record(
         return _cannot_run(f"cannot score {output.as_posix()}: {error!r}")
 
 
-def run_rust(cargo_mutants: Sequence[str], root: Path) -> Record:
+def run_rust(cargo_mutants: Sequence[str], root: Path, *, rustc: Sequence[str] = RUSTC) -> Record:
     """Runs cargo-mutants on e8s-core, with a locked Cargo.lock, and returns its record.
 
-    Cargo runs each test binary under the memory cap, through the launcher as its target runner;
-    cargo-mutants and the builds run uncapped, since linking needs far more memory than a test.
+    Cargo runs each test binary under the memory cap, through the launcher as the runner of the
+    host triple and of every other target. Set with `--config`, the host triple's key wins over
+    a runner from CARGO_TARGET_<TRIPLE>_RUNNER or a config file. cargo-mutants and the builds run
+    uncapped, since linking needs far more memory than a test. rustdoc runs doctests without a
+    runner, so a doctest would run uncapped; e8s-core has none.
 
     Args:
         cargo_mutants: The command that starts cargo-mutants.
         root: The repository root, where mutants.out is written.
+        rustc: The command that prints rustc's version details, run in the root.
 
     Returns:
-        record: The score record, or a cannot-run record for any other exit code or an
-            outcomes file that cannot be scored.
+        record: The score record, or a cannot-run record when the host triple cannot be read,
+            for any other exit code, or for an outcomes file that cannot be scored.
     """
-    runner = f"{CARGO_RUNNER_KEY}={json.dumps(capped([]))}"
+    try:
+        details = subprocess.run(
+            rustc, cwd=root, capture_output=True, encoding="utf-8", check=True
+        ).stdout
+        host = host_triple(details)
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        return _cannot_run(f"cannot read the host triple: {error!r}")
     command = [
         *cargo_mutants,
         "mutants",
         "--package",
         CORE_PACKAGE,
         "--cargo-arg=--locked",
-        f"--cargo-arg=--config={runner}",
+        *_runner_arguments(host),
     ]
     exit_code = subprocess.run(command, cwd=root, check=False).returncode
     if exit_code not in CARGO_MUTANTS_SCORED_EXITS:
