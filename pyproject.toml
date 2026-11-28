@@ -66,9 +66,10 @@ cache-keys = [
 [dependency-groups]
 dev = [
     "e8s[all]",
+    "atheris==3.1.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "deptry==0.25.1",
     "git-cliff==2.14.2",
-    "hypothesis==6.170.15",
+    "hypothesis==6.170.17",
     "jsonschema==4.26.0",
     "mutmut==3.8.1",
     "mypy==2.4.1",
@@ -84,7 +85,7 @@ dev = [
     "pytest-timeout==2.4.0",
     "pytest-xdist==3.8.0",
     "rfc8785==0.1.4",
-    "ruff==0.17.5",
+    "ruff==0.17.6",
     "scipy-stubs==1.18.1.1",
     "types-jsonschema==4.26.0.20261006",
     "types-shapely==2.1.0.20261030",
@@ -122,6 +123,8 @@ banned-module-level-imports = ["tests"]
 "e8s/**/*_models.py" = ["RUF012"]
 "tests/**" = ["D", "EXE001", "FBT001", "FBT002", "TID251", "TID253"]
 "scripts/**" = ["EXE001"]
+# Atheris names its functions Setup and Fuzz; the runner's protocol and the stub mirror them.
+"{scripts/fuzz_storage.py,typings/atheris.pyi}" = ["N802"]
 # The fixture script runs in a released checkout and takes its seeded show from the test helpers.
 "scripts/make_{legacy,bench}_fixture.py" = ["TID251", "TID253"]
 # Test motions implement MotionFn, whose parameter names are part of the protocol.
@@ -192,6 +195,7 @@ known_first_party = ["e8s"]
 [tool.deptry.package_module_name_map]
 pillow = "PIL"
 
-# noxfile.py and scripts/build_fonts.py (Pillow) are dev tooling, not shipped code.
+# noxfile.py, scripts/build_fonts.py (Pillow) and scripts/fuzz_storage.py (hypothesis, atheris)
+# are dev tooling, not shipped code.
 [tool.deptry.per_rule_ignores]
-DEP004 = ["nox", "PIL"]
+DEP004 = ["nox", "PIL", "hypothesis", "atheris"]

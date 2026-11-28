@@ -1,4 +1,4 @@
-FROM ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d AS uv
+FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
 
 FROM python:3.14-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS builder
 
@@ -65,7 +65,8 @@ COPY tests ./tests
 COPY scripts ./scripts
 COPY fuzz ./fuzz
 COPY .github/workflows/ci.yml .github/workflows/wheels.yml .github/workflows/nightly.yml \
-    .github/workflows/nightly-core.yml .github/workflows/report-nightly.yml ./.github/workflows/
+    .github/workflows/nightly-core.yml .github/workflows/nightly-storage.yml \
+    .github/workflows/report-nightly.yml ./.github/workflows/
 RUN chown -R 10001:10001 /app
 USER 10001
 
