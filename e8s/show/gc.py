@@ -223,9 +223,10 @@ def gc(root: Path, *, at: datetime, confirm: bool = False) -> GcReport:
     file names. A file is removed only when it was last modified more than STALE_TEMP_AGE before
     `at`, so the record and blobs of a commit still in flight, written before its slot lands, are
     kept. A show with any failing finding is left untouched and listed as skipped, and so is a
-    show whose head moved while gc ran. Slots, manifests, the layout file, `assets/` and every
-    entry gc does not understand are never touched, and no link is followed. Running it twice
-    removes nothing the second time.
+    show whose head moved while gc ran. Temp files are those in `tmp/` and those a writer that
+    renames files into place left in the root, a show folder or its subfolders. Slots,
+    manifests, the layout file, `assets/` and every entry gc does not understand are never
+    touched, and no link is followed. Running it twice removes nothing the second time.
 
     A record or blob is first moved aside in its own folder, under a `.gc-` name, and removed
     only if it is still the old file it was and no slot landed meanwhile; otherwise it goes back.

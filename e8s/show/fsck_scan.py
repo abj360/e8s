@@ -11,6 +11,7 @@ Contains:
     scan_repository(): checks the layout file, the root's entries, the temp files and every show
 """
 
+import os
 import stat
 from datetime import datetime
 from functools import partial
@@ -21,11 +22,10 @@ from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import StorageError, UnknownRefError, VersionError
 from e8s.show.backend_checks import corrupt
 from e8s.show.commit_writes import LAYOUT_BYTES, STALE_TEMP_AGE
-from e8s.show.durable_io import TEMP_PREFIX, is_stale_temp, mapped_io
+from e8s.show.durable_io import TEMP_PREFIX, mapped_io
 from e8s.show.durable_reads import listed_entries, lstat_info, read_capped
 from e8s.show.file_backend import SHOWS_DIR
 from e8s.show.fsck_findings import (
-    STALE_TEMP,
     TORN_FILE,
     UNKNOWN_FILE,
     Leftover,
@@ -33,6 +33,7 @@ from e8s.show.fsck_findings import (
     ShowScan,
     finding,
     is_plain_folder,
+    report_temp,
 )
 from e8s.show.fsck_show import scan_show
 from e8s.show.layout import (
@@ -143,7 +144,9 @@ class _RootCheck:
             path = self.root / name
             if name in HOUSEKEEPING_NAMES or name in (LAYOUT_FILE, ASSET_DIR):
                 continue
-            if name not in ROOT_FOLDERS:
+            if name.startswith(TEMP_PREFIX):
+                self.report_temp(path, info)
+            elif name not in ROOT_FOLDERS:
                 self.report(UNKNOWN_FILE, path, "is not part of a layout-2 repository")
             elif not is_plain_folder(path, info):
                 self.report(UNKNOWN_FILE, path, "is not a plain folder; fsck never follows a link")
@@ -152,17 +155,28 @@ class _RootCheck:
             else:
                 self.check_shows(path)
 
+    def report_temp(self, path: Path, info: os.stat_result) -> None:
+        """Reports a temp-named entry, keeping a temp file a writer left for removal."""
+        temp = report_temp(path, info, self.cutoff, self.report)
+        if temp is not None:
+            self.temps.append(temp)
+
     def check_temps(self, folder: Path) -> None:
         """Reports temp files a crashed writer left and every other entry of the temp folder."""
         for name, info in listed_entries(folder):
             path = folder / name
             if name in HOUSEKEEPING_NAMES:
                 continue
-            if not (name.startswith(TEMP_PREFIX) and stat.S_ISREG(info.st_mode)):
+            if name.startswith(TEMP_PREFIX):
+                self.report_temp(path, info)
+            else:
                 self.report(UNKNOWN_FILE, path, "is not a temp file")
-            elif self.cutoff is None or is_stale_temp(name, info, self.cutoff):
-                self.report(STALE_TEMP, path, "temp file a writer left behind")
-                self.temps.append(Leftover(path, info))
+
+    def add_show(self, folder: Path) -> None:
+        """Checks one show folder, keeping the temp files it reports with the root's."""
+        show = scan_show(self.root, folder, self.cutoff)
+        self.shows.append(show)
+        self.temps.extend(show.temps)
 
     def check_shows(self, folder: Path) -> None:
         """Checks each show folder, reporting entries that are not plain show folders."""
@@ -175,7 +189,7 @@ class _RootCheck:
             elif not is_plain_folder(path, info):
                 self.report(UNKNOWN_FILE, path, "is not a plain folder; fsck never follows a link")
             else:
-                self.shows.append(scan_show(self.root, path))
+                self.add_show(path)
 
     def check_one_show(self, show_id: str) -> None:
         """Checks the folder of one show, which must exist under a plain shows folder."""
@@ -190,7 +204,7 @@ class _RootCheck:
             if not is_plain_folder(path, info):
                 self.report(UNKNOWN_FILE, path, "is not a plain folder; fsck never follows a link")
                 return
-        self.shows.append(scan_show(self.root, folder))
+        self.add_show(folder)
 
     def _no_show(self, show_id: str) -> UnknownRefError:
         return UnknownRefError(

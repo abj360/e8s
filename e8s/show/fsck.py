@@ -130,8 +130,10 @@ def fsck(
     It checks the layout file, each manifest, each slot (chain, gaps, torn slots), each record
     (ID, slot number, tree, and that each tree is the previous one with the revision's changes),
     and each blob a tree names (present, hashing to its name). It lists records and blobs no slot
-    reaches, temp files, and every entry that is not part of the layout. Findings coded
-    UNREACHABLE and STALE_TEMP are left for gc and do not fail the check; every other code does.
+    reaches, temp files (in `tmp/`, and those a writer that renames files into place left in the
+    root, a show folder or its subfolders), and every entry that is not part of the layout.
+    Findings coded UNREACHABLE and STALE_TEMP are left for gc and do not fail the check; every
+    other code does.
     No link under the root is followed; a symlinked root is.
 
     Without `repair` it reads everything and changes nothing. With `repair=True`,

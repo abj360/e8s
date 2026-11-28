@@ -8,13 +8,14 @@ unreachable only when every slot and record was read, so a damaged show never of
 may still be needed for removal.
 
 Contains:
-    scan_show(): checks one show folder: manifest, slot chain, records, trees and blobs
+    scan_show(): checks one show folder: manifest, slot chain, records, trees, blobs and temps
 """
 
 import os
 import re
 import stat
 from collections.abc import Mapping
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from e8s.show.backend_checks import (
     require_blob_digest,
     require_slot_record,
 )
+from e8s.show.durable_io import TEMP_PREFIX
 from e8s.show.durable_reads import has_same_bytes, listed_entries, lstat_mode, read_capped
 from e8s.show.file_backend import (
     LOG_DIR,
@@ -61,6 +63,7 @@ from e8s.show.fsck_findings import (
     finding,
     is_plain_folder,
     is_torn_manifest,
+    report_temp,
 )
 from e8s.show.history_models import Revision
 from e8s.show.layout import HOUSEKEEPING_NAMES
@@ -83,9 +86,11 @@ CONFLICTING_COPY = (
 class _ShowCheck:
     """Checks one show folder, collecting its findings and the torn files a repair may remove."""
 
-    def __init__(self, root: Path, folder: Path) -> None:
+    def __init__(self, root: Path, folder: Path, cutoff: datetime | None) -> None:
         self.root = root
         self.folder = folder
+        self.cutoff = cutoff
+        self.temps: list[Leftover] = []
         self.show_id = ""
         self.legacy_before = FIRST_SEQ
         self.legacy_digest = ""
@@ -115,6 +120,7 @@ class _ShowCheck:
             self.set_aside,
             self.repairable,
             self.last_seq,
+            self.temps,
         )
 
     def run(self) -> None:
@@ -137,7 +143,9 @@ class _ShowCheck:
             path = self.folder / name
             if name in HOUSEKEEPING_NAMES:
                 continue
-            if name in SHOW_SUBFOLDERS and not is_plain_folder(path, info):
+            if name.startswith(TEMP_PREFIX):
+                self._check_temp(path, info)
+            elif name in SHOW_SUBFOLDERS and not is_plain_folder(path, info):
                 self.unreadable.add(name)
                 self.is_proven = False
                 self.report(UNKNOWN_FILE, path, "is not a plain folder; fsck never follows a link")
@@ -207,10 +215,12 @@ class _ShowCheck:
         if lstat_mode("", log) is None:
             return []
         seqs: list[int] = []
-        for name, _ in listed_entries(log):
+        for name, info in listed_entries(log):
             if name in HOUSEKEEPING_NAMES:
                 continue
-            if SLOT_NAME.fullmatch(name) and int(name) >= FIRST_SEQ:
+            if name.startswith(TEMP_PREFIX):
+                self._check_temp(log / name, info)
+            elif SLOT_NAME.fullmatch(name) and int(name) >= FIRST_SEQ:
                 seqs.append(int(name))
             else:
                 self.report(UNKNOWN_FILE, log / name, "is not a slot name")
@@ -377,6 +387,9 @@ class _ShowCheck:
             return
         for entry, info in listed_entries(folder):
             path = folder / entry
+            if entry.startswith(TEMP_PREFIX):
+                self._check_temp(path, info)
+                continue
             if entry.startswith(SET_ASIDE_PREFIX):
                 self._report_set_aside(path, info, pattern)
                 continue
@@ -388,6 +401,12 @@ class _ShowCheck:
             elif self.is_proven:
                 self.report(UNREACHABLE, path, "no slot reaches this file")
                 self.unreachable.append(Leftover(path, info))
+
+    def _check_temp(self, path: Path, info: os.stat_result) -> None:
+        """Reports a temp-named entry, keeping a temp file a writer left for removal."""
+        temp = report_temp(path, info, self.cutoff, self.report)
+        if temp is not None:
+            self.temps.append(temp)
 
     def _report_set_aside(self, path: Path, info: os.stat_result, pattern: re.Pattern[str]) -> None:
         """Reports a record or blob a stopped gc left under its set-aside name."""
@@ -417,16 +436,18 @@ def _has_no_slots(log: Path) -> bool:
     return not any(SLOT_NAME.fullmatch(name) for name, _ in listed_entries(log))
 
 
-def scan_show(root: Path, folder: Path) -> ShowScan:
-    """Checks one show folder: its manifest, slot chain, records, trees and blobs.
+def scan_show(root: Path, folder: Path, cutoff: datetime | None = None) -> ShowScan:
+    """Checks one show folder: its manifest, slot chain, records, trees, blobs and temp files.
 
     Args:
         root: Repository root folder, which finding paths are relative to.
         folder: The show folder, already known to be a plain folder under `<root>/shows/`.
+        cutoff: Moment before which a temp file counts as left behind; None reports every one.
 
     Returns:
-        scan: The show's ID, findings, unreachable files, repairable files and last slot.
+        scan: The show's ID, findings, unreachable files, repairable files, last slot and the
+            temp files reported.
     """
-    check = _ShowCheck(root, folder)
+    check = _ShowCheck(root, folder, cutoff)
     check.run()
     return check.result()
