@@ -126,21 +126,34 @@ def _form_issue(show: Show, candidate: Set, p: Placement) -> ValidationIssue | N
     """Reports a placement naming a missing form, a form it is not in, or an unlisted form."""
     if p.form is None:
         return None
-    where = f"set {candidate.id} {p.entity}"
-    item = _placement_item(candidate, p.entity, DRILL, form=p.form)
     form = show.forms.get(p.form)
     if form is None:
-        message = f"form {p.form} does not exist"
-        hint = "rebuild the form or clear the placement's form"
-        return make_issue(ERROR, ErrorCode.UNKNOWN_FORM, where, message, hint, item)
+        return make_issue(
+            ERROR,
+            ErrorCode.UNKNOWN_FORM,
+            f"set {candidate.id} {p.entity}",
+            f"form {p.form} does not exist",
+            "rebuild the form or clear the placement's form",
+            _placement_item(candidate, p.entity, DRILL, form=p.form),
+        )
     if p.entity not in form.members or form.set != candidate.id:
-        message = f"not a member of {p.form} in this set"
-        hint = "add it to the form's members"
-        return make_issue(ERROR, ErrorCode.NOT_IN_FORM, where, message, hint, item)
+        return make_issue(
+            ERROR,
+            ErrorCode.NOT_IN_FORM,
+            f"set {candidate.id} {p.entity}",
+            f"not a member of {p.form} in this set",
+            "add it to the form's members",
+            _placement_item(candidate, p.entity, DRILL, form=p.form),
+        )
     if p.form not in candidate.forms:
-        message = f"set {candidate.id} does not list form {p.form}"
-        hint = _unlisted_hint(candidate)
-        return make_issue(ERROR, ErrorCode.UNLISTED_FORM, where, message, hint, item)
+        return make_issue(
+            ERROR,
+            ErrorCode.UNLISTED_FORM,
+            f"set {candidate.id} {p.entity}",
+            f"set {candidate.id} does not list form {p.form}",
+            _unlisted_hint(candidate),
+            _placement_item(candidate, p.entity, DRILL, form=p.form),
+        )
     return None
 
 
