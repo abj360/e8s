@@ -10,7 +10,8 @@ not hold) and writes 1,000 revisions to it on the file backend. The revisions mi
 designer saves; three role agents editing one set (drill, facing and timing) whose edits `merge`
 combines with no conflict; proposals that are proposed, previewed and then accepted (the head
 takes the move), rejected or withdrawn (the head show stays as it was); a text form on a user
-font; and a `revert`.
+font; a form stored with `Show.replace` and laid by `rebuild` on a set that listed no forms, whose
+events must replay to the head at once; and a `revert`.
 After every 100 revisions the head is read in under 1 ms (median of warm calls), `fsck` passes,
 `events_since` replays the last 100 revisions to the head show and `revalidate` chained from the
 last check equals `validate_show`; the log is one parent chain holding exactly one revision per
@@ -44,7 +45,7 @@ import pytest
 from pydantic import BaseModel
 
 from e8s.choreo.form_place import rebuild
-from e8s.choreo.forms import slots, text_form
+from e8s.choreo.forms import line_form, slots, text_form
 from e8s.choreo.models import Placement, PlacementPatch
 from e8s.core.ids import FormId, SetId
 from e8s.core.util import seeded_rng
@@ -113,6 +114,10 @@ TEXT_SPOTS = 4
 TEXT_HEIGHT_M = 2.0
 TEXT_AT = (0.0, 5.0)
 FALLBACK_FONT = "simplex"
+REBUILT_FORM = FormId("rebuilt")
+REBUILT_SET = "1a"
+REBUILT_SPOTS = 3
+REBUILT_LINE = ((0.0, 8.0), (4.0, 8.0))
 CLOSED_STATES = {"accept": "accepted", "reject": "rejected", "withdraw": "withdrawn"}
 AT = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 STEP = timedelta(minutes=1)
@@ -388,6 +393,26 @@ class ScenarioRun:
         expected = slots(stored.forms[TEXT_FORM], font_registry=load_fonts(self.ws))
         assert np.allclose([(p.x, p.y) for p in laid], expected)
 
+    def add_rebuilt_form(self) -> None:
+        """Stores a form with `Show.replace`, rebuilds it and checks its events replay at once."""
+        show = self._designer_head()
+        assert show.set(REBUILT_SET).forms == ()
+        members = _free_spots(show, REBUILT_SET, self.reserved)[:REBUILT_SPOTS]
+        form = line_form(REBUILT_FORM, members, *REBUILT_LINE, set_id=REBUILT_SET)
+        with unchanged(show, form):
+            built = rebuild(show.replace(forms={**show.forms, REBUILT_FORM: form}), REBUILT_FORM)
+        assert built.set(REBUILT_SET).forms == (REBUILT_FORM,)
+        with unchanged(built):
+            save_show(self.ws, built, self.at())
+        reader = open_workspace(self.repo, SHOW_ID)
+        replayed = show
+        for event in events_since(reader, show.revision):
+            with unchanged(replayed, event):
+                replayed = apply_event(replayed, event)
+        head = load_show(reader)
+        with unchanged(replayed, head):
+            assert encode_show(replayed) == encode_show(head)
+
     def revert_back(self) -> None:
         """Reverts to the head of an earlier cycle and checks the show comes back."""
         target = self.boundaries[-REVERT_BACK]
@@ -408,6 +433,7 @@ class ScenarioRun:
                 "agents": self.agents,
                 "propose": self.propose,
                 "text": self.add_text_form,
+                "rebuilt": self.add_rebuilt_form,
                 "revert": self.revert_back,
             }[kind]()
         self.tally[kind] += 1
@@ -433,11 +459,12 @@ def _checked(run: ScenarioRun, last: Checkpoint) -> Checkpoint:
 
 
 def _schedule() -> Iterator[str]:
-    """Yields the step kinds in order: whole cycles, with the text form and revert between."""
+    """Yields the step kinds in order: whole cycles, with the two form steps and revert between."""
     cycle = 0
     while True:
         if cycle == TEXT_CYCLE:
             yield "text"
+            yield "rebuilt"
         if cycle == REVERT_CYCLE:
             yield "revert"
         yield from CYCLE
@@ -482,5 +509,5 @@ def test_phase3_scenario_at_1000_revisions(tmp_path: Path) -> None:
         if written == REVISIONS:
             break
     assert len(repo.revisions(SHOW_ID)) == REVISIONS
-    assert all(run.tally[kind] for kind in (*CYCLE, "text", "revert"))
+    assert all(run.tally[kind] for kind in (*CYCLE, "text", "rebuilt", "revert"))
     _round_trip(repo, tmp_path / "imported", run.font_uri)
