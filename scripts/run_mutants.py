@@ -5,18 +5,17 @@ run_mutants.py --- records Rust and Python mutation scores without gating on the
 
 cargo-mutants mutates e8s-core and runs its tests in a copy of the tree. mutmut mutates only the
 library modules that ported packages keep in Python: the `stays` lists of
-tests/unit/rules/ported/*.toml. mutmut reads its settings from the pyproject.toml of the folder
-it runs in, so it runs in a staging folder holding copies of the library and the tests and a
+tests/unit/rules/ported/*.toml. mutmut reads its settings from the pyproject.toml of the folder it
+runs in, so it runs in a staging folder holding copies of the library and the tests and a
 pyproject.toml whose `[tool.mutmut]` table also names those modules in `only_mutate`; no other
 module is mutated. With no kept module, mutmut does not run. Every test process both tools start
 runs under scripts/run_capped.py with a memory cap, so a mutant that allocates without bound fails
 its tests and counts as detected instead of exhausting the machine: cargo runs each test binary
-through the launcher as the runner of the host triple and of every other target, set on the
-command line so no runner from the environment or a config file wins; cargo-mutants and the
-builds stay uncapped,
-and mutmut runs under it whole, so its forked workers inherit the cap. Both records go to
-mutants-summary.json. A score never fails the run; a tool that cannot run does, and so does
-output that cannot be scored, which is recorded with its reason beside the other tool's record.
+through the launcher as the runner of the host triple and of every other target, set on the command
+line so no runner from the environment or a config file wins; cargo-mutants and the builds stay
+uncapped, and mutmut runs under it whole, so its forked workers inherit the cap. Both records go to
+mutants-summary.json. A score never fails the run; a tool that cannot run does, and so does output
+that cannot be scored, which is recorded with its reason beside the other tool's record.
 
 Contains:
     SCORED: the status of a tool that ran and was scored
