@@ -7,6 +7,7 @@ the touching transitions, so those rows are dropped and the spot moves straight 
 Contains:
     with_set(): returns a show with one set replaced by ID
     forms_of_set(): returns the forms a set places, ignoring stale forms it no longer lists
+    list_owned_forms(): lists on a set that listed none every form stamped with its ID
     is_elsewhere(): tells whether a placement differs in position or presence from a target
     clear_rows(): drops stored path rows of some spots in one transition, respecting locks
     apply_match(): writes a match result into a transition's destination set, forms included
@@ -70,6 +71,33 @@ def forms_of_set(show: Show, set_id: str) -> dict[FormId, Form]:
         for form_id, form in show.forms.items()
         if form.set == set_id and (not listed or form_id in listed)
     }
+
+
+def list_owned_forms(show: Show, placed: Set) -> Set:
+    """Returns `placed` listing, sorted by ID, every form stamped with its ID if it lists none.
+
+    A set that lists no forms owns every form stamped with its ID. An edit that places a spot
+    on one of them lists them all, as storing a form through an event lists it on its set, so
+    the edit's events replay to the same set. A set that lists forms is returned as it is.
+
+    Args:
+        show: Show that stores the forms.
+        placed: Edited set, whose placements now name a form.
+
+    Returns:
+        listed: The set with its owned forms listed.
+
+    >>> from e8s.choreo.forms import line_form
+    >>> from e8s.examples import two_set_show
+    >>> row = line_form("row", ["T1"], (0, 12), (2, 12), set_id="2")
+    >>> show = two_set_show().replace(forms={"row": row})
+    >>> list_owned_forms(show, show.set("2")).forms
+    ('row',)
+    """
+    if placed.forms:
+        return placed
+    owned = sorted(form_id for form_id, form in show.forms.items() if form.set == placed.id)
+    return placed.replace(forms=tuple(owned))
 
 
 def clear_rows(
@@ -310,7 +338,8 @@ def apply_match(
     onto forms also writes each spot's facing, form and order from its slot and updates
     `Form.members` like `swap`, so rebuilding a form keeps the match; changing a locked
     form needs force=True, and leaving a text form short of members raises
-    `MEMBER_COUNT_MISMATCH`. `font_registry` holds the fonts of text forms the result slots
+    `MEMBER_COUNT_MISMATCH`. A destination set that listed no forms lists every form it owns
+    once a spot is slotted. `font_registry` holds the fonts of text forms the result slots
     into; None means `bundled_fonts()`.
 
     >>> from e8s.choreo.match import match
@@ -329,7 +358,8 @@ def apply_match(
         return clear_rows(edited, tid, list(updates), force=force)
     slot_updates = _slot_updates(dest, _slot_targets(show, dest.id, result, font_registry))
     forms_edited = _matched_forms(show, dest.id, result, force=force)
-    edited = with_set(forms_edited, dest.with_placements(slot_updates, force=force))
+    placed = dest.with_placements(slot_updates, force=force)
+    edited = with_set(forms_edited, list_owned_forms(show, placed) if slot_updates else placed)
     relocated = [e for e, p in slot_updates.items() if is_elsewhere(dest.get(e), p.x, p.y)]
     return clear_rows(edited, tid, relocated, force=force)
 

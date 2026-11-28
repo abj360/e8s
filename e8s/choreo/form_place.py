@@ -16,7 +16,13 @@ from e8s.choreo.form_models import Form
 from e8s.choreo.forms import placements, slot_poses
 from e8s.choreo.match import match
 from e8s.choreo.match_models import MatchOptions
-from e8s.choreo.match_ops import clear_rows, forms_of_set, is_elsewhere, with_set
+from e8s.choreo.match_ops import (
+    clear_rows,
+    forms_of_set,
+    is_elsewhere,
+    list_owned_forms,
+    with_set,
+)
 from e8s.choreo.models import Placement, Set
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import E8sError, MatchError, SchemaError, UnknownRefError
@@ -301,9 +307,7 @@ def rebuild(
     updates = {p.entity: _placement(target.get(p.entity), p) for p in fresh}
     moved = [e for e, p in updates.items() if is_elsewhere(target.get(e), p.x, p.y)]
     placed = target.with_placements(updates, force=force)
-    if fresh and not target.forms:
-        placed = placed.replace(forms=tuple(sorted(forms_of_set(show, form.set))))
-    edited = with_set(show, placed)
+    edited = with_set(show, list_owned_forms(show, placed) if fresh else placed)
     for tid in edited.transition_ids():
         if form.set in tid:
             edited = clear_rows(edited, tid, moved, force=force)
