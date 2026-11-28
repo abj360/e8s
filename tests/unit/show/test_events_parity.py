@@ -89,6 +89,7 @@ KINDS = (
     "cast",
 )
 MIN_SETS_TO_REMOVE = 4
+INSERT_COUNTS = 2.0
 
 type _Found = tuple[str, object, str]
 
@@ -245,6 +246,16 @@ def _recoloured(show: Show, number: int) -> Show:
     return show.replace(cast=show.cast.replace(spots=edited))
 
 
+def _inserted(show: Show) -> Show:
+    """Inserts a sub-set after set 2 that takes INSERT_COUNTS, or half the next set's counts.
+
+    A sub-set must leave its next set some counts, so where INSERT_COUNTS would take them all
+    it takes half instead.
+    """
+    following = show.sets[show.set_index("2") + 1].counts
+    return insert_subset(show, "2", min(INSERT_COUNTS, following / 2), force=True)[0]
+
+
 def _removed(show: Show) -> Show:
     if len(show.sets) < MIN_SETS_TO_REMOVE:
         return show
@@ -269,7 +280,7 @@ def _edit(show: Show, kind: str, number: int) -> Show:
         "sheet": lambda: show.replace(sheet=show.sheet.replace(name=f"field {number}")),
         "pin": lambda: pin(show, "entity", "T4", f"hold {number}"),
         "unpin": lambda: unpin(show, "entity", "T4") if show.pins else show,
-        "insert": lambda: insert_subset(show, "2", 2.0, force=True)[0],
+        "insert": lambda: _inserted(show),
         "renumber": lambda: renumber(show)[0],
         "remove": lambda: _removed(show),
         "cast": lambda: _recoloured(show, number),
@@ -279,6 +290,7 @@ def _edit(show: Show, kind: str, number: int) -> Show:
 
 @settings(max_examples=MAX_EXAMPLES, deadline=None)
 @example(["insert", "renumber", "move", "paths", "counts"])
+@example(["insert", "insert"])
 @example(["form_add", "pin", "form_edit", "unpin", "form_delete"])
 @example(["cast", "remove", "face", "note", "label", "sheet", "paths_delete"])
 @given(st.lists(st.sampled_from(KINDS), min_size=1, max_size=MAX_EDITS))
