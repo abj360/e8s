@@ -319,12 +319,12 @@ def write_new(descriptor: int, target: Path, data: bytes) -> None:
 def create_new(target: Path, data: bytes) -> bool:
     """Creates `target`, which must not exist, writes `data` in one call and flushes it.
 
-    A file system without hard links places files this way. Until the write returns, a reader
-    can find the file empty, so readers of such files reread them. A write that fails, or writes
-    less than `data`, removes the file it created and raises: only a shorter start was ever in
-    place, which no reader accepts. Once every byte is written a reader may already rely on the
-    file, so a failing flush keeps it and raises; so does an interruption of the write, which may
-    have written every byte.
+    A file system with neither hard links nor an exclusive rename places files this way. Until
+    the write returns, a reader can find the file empty, so readers of such files reread them. A
+    write that fails, or writes less than `data`, removes the file it created and raises: only a
+    shorter start was ever in place, which no reader accepts. Once every byte is written a reader
+    may already rely on the file, so a failing flush keeps it and raises; so does an interruption
+    of the write, which may have written every byte.
 
     Args:
         target: New name for the file; a file or link already there is never replaced.

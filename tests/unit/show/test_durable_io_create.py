@@ -3,6 +3,8 @@
 """
 test_durable_io_create.py --- tests the exclusive create that places files without hard links
 
+The commit tests refuse exclusive renames as well as hard links, so files are created in place.
+
 Contains:
     test_exclusive_create_never_replaces_a_file: keeps an existing file and the target of an
         existing symlink untouched
@@ -33,6 +35,7 @@ from e8s.show.document_repository import revision_id
 from e8s.show.file_backend import FileBackend
 from e8s.show.history_models import Revision
 from e8s.show.show_folders import show_folder
+from tests.fixtures.no_hard_links import refuse_exclusive_renames
 
 AT = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 SHOW_ID = "created"
@@ -119,6 +122,7 @@ def test_failed_slot_write_without_hard_links_leaves_no_torn_slot(
         raise PermissionError(errno.EPERM, "Operation not permitted")
 
     monkeypatch.setattr(os, "link", refuse)
+    refuse_exclusive_renames(monkeypatch)
     backend = FileBackend(tmp_path)
     first, first_tree, first_blobs = _change("", 1)
     backend.commit(SHOW_ID, first, first_tree, first_blobs)
@@ -178,6 +182,7 @@ def test_commit_stopped_at_each_create_seam_leaves_what_readers_expect(
         raise PermissionError(errno.EPERM, "Operation not permitted")
 
     monkeypatch.setattr(os, "link", refuse)
+    refuse_exclusive_renames(monkeypatch)
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
     backend = FileBackend(tmp_path)
     first, first_tree, first_blobs = _change("", 1)

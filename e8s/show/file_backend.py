@@ -87,9 +87,10 @@ class FileBackend:
 
     Slot `n` (`log/000000000001` and on) holds the n-th revision as one line of canonical JSON.
     A commit writes its blobs and its record, then claims slot `parent seq + 1` with an exclusive
-    link, or an exclusive create where the file system cannot hard-link: the writer that creates
-    the slot lands, every other writer gets ConflictError. The backend remembers the last slot it
-    saw per show, so a warm head() looks up one name.
+    link, an exclusive rename where the file system cannot hard-link, or an exclusive create
+    where it cannot rename exclusively either: the writer that places the slot lands, every other
+    writer gets ConflictError. The backend remembers the last slot it saw per show, so a warm
+    head() looks up one name.
 
     Attributes:
         root: Repository root folder.
@@ -459,7 +460,7 @@ class FileBackend:
         self._flushed.add(show_id)
 
     def _ensure_layout(self, show_id: str) -> None:
-        """Links `layout.json` into place, after `tmp/` and before anything else is written."""
+        """Places `layout.json`, after `tmp/` and before anything else is written."""
         if self._has_layout:
             return
         write_layout_file(self.root, show_id, self._placer)

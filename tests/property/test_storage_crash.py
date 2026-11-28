@@ -12,11 +12,11 @@ the new revision as head and load every revision; fsck may find only unreachable
 temps; gc must leave the root clean with the head and documents unchanged; and a retry of the
 same commit lands, or conflicts because the stopped commit had already landed.
 
-Without hard links a file is created in place and then written, so a stop in between leaves it
-empty. An empty layout file, first manifest or new slot makes reads refuse the root until a fsck
-repair removes it; an empty blob or record makes a retry fail closed until gc removes it. Both
-outcomes are pinned, and every check above then runs on the repaired or cleaned root. An
-unstopped commit must survive a power loss too.
+Without hard links, and with every exclusive rename refused, a file is created in place and then
+written, so a stop in between leaves it empty. An empty layout file, first manifest or new slot
+makes reads refuse the root until a fsck repair removes it; an empty blob or record makes a retry
+fail closed until gc removes it. Both outcomes are pinned, and every check above then runs on the
+repaired or cleaned root. An unstopped commit must survive a power loss too.
 
 The model's limits: a stop falls between write calls, never inside one; a power loss empties a
 file whose bytes were not flushed but never keeps a part of them; unflushed changes are lost all
@@ -66,6 +66,7 @@ from e8s.show.gc import gc
 from e8s.show.history_models import Revision
 from e8s.show.layout import LAYOUT_FILE
 from e8s.show.storage import ROOT_REVISION
+from tests.fixtures.no_hard_links import refuse_exclusive_renames
 
 SHOW_ID = "show_1"
 FIRST_AT = datetime(2026, 11, 27, tzinfo=UTC)
@@ -399,6 +400,7 @@ def _new_root(folder: str, *, has_links: bool, patches: pytest.MonkeyPatch) -> P
     """
     if not has_links:
         patches.setattr(os, "link", _refuse_link)
+        refuse_exclusive_renames(patches)
     for name in FLUSH_FUNCTIONS:
         patches.setattr(durable_io, name, _skip_flush)
     patches.setattr(torn_reads, "TORN_READ_PAUSES_S", NO_PAUSES)
