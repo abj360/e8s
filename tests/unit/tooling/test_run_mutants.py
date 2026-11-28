@@ -19,11 +19,14 @@ Contains:
         incomplete outcomes file is recorded, the summary is still written and the run fails
     test_regression_unreadable_mutmut_stats_are_cannot_run: the same for mutmut's stats
     test_regression_a_malformed_disposition_file_is_cannot_run: no traceback, a record
+    fake_rustc(): writes a stand-in for `rustc -vV`, so the tests need no Rust toolchain
     test_capped_starts_a_command_under_the_launcher: the launcher, the cap, then the command
     test_regression_cargo_mutants_runs_each_test_binary_under_the_memory_cap: cargo runs every
         test binary through the launcher, under both the host triple's and the cfg runner keys,
         while cargo-mutants and the builds stay uncapped
     test_host_triple_reads_the_host_line_of_rustc: the triple, or a ValueError without one
+    test_host_triple_reads_the_pinned_rustc: the repository's toolchain agrees with
+        `rustc --print host-tuple` (cargo_tools: needs Rust, run by nox -s rust)
     test_regression_run_rust_is_cannot_run_without_a_host_triple: no unwired run
     test_regression_mutmut_runs_under_the_memory_cap: both mutmut commands start capped
     test_memory_cap_fits_the_normal_peak_and_the_nightly_runner: the cap's bounds
@@ -44,6 +47,7 @@ from scripts.run_mutants import (
     LAUNCHER,
     MEMORY_CAP_BYTES,
     NO_KEPT_MODULES,
+    ROOT,
     RUSTC,
     SCORED,
     SUMMARY,
@@ -72,6 +76,10 @@ if sys.argv[1] == "export-cicd-stats":
 sys.exit({exit_code})
 """
 PROPERTY_AND_GOLDEN = ("tests/property", "tests/golden")
+RUSTC_OUTPUT = "rustc 1.91.0 (f8297e351 2025-10-28)\nbinary: rustc\nhost: {host}\nrelease: 1.91.0\n"
+FAKE_HOST = "x86_64-unknown-linux-gnu"
+FAKE_RUSTC = "print({output!r})"
+HOST_TUPLE = ("rustc", "--print", "host-tuple")
 
 
 @pytest.fixture(autouse=True)
@@ -185,6 +193,12 @@ def test_scores_are_none_with_nothing_tested() -> None:
     assert python_score(stats)["score"] is None
 
 
+def fake_rustc(folder: Path, output: str = RUSTC_OUTPUT.format(host=FAKE_HOST)) -> list[str]:
+    script = folder / "fake_rustc.py"
+    script.write_text(FAKE_RUSTC.format(output=output), encoding="utf-8")
+    return [sys.executable, str(script)]
+
+
 def _fake_mutmut(folder: Path, exit_code: int) -> list[str]:
     script = folder / "fake_mutmut.py"
     script.write_text(FAKE_MUTMUT.format(exit_code=exit_code), encoding="utf-8")
@@ -251,7 +265,10 @@ def test_regression_unreadable_cargo_mutants_outcomes_are_cannot_run(
     script.write_text(FAKE_CARGO_MUTANTS.format(outcomes=outcomes), encoding="utf-8")
     (tmp_path / "ported").mkdir()
     exit_code = record_scores(
-        [sys.executable, str(script)], tmp_path, ported_root=tmp_path / "ported"
+        [sys.executable, str(script)],
+        tmp_path,
+        ported_root=tmp_path / "ported",
+        rustc=fake_rustc(tmp_path),
     )
     assert exit_code == 1
     summary = json.loads((tmp_path / SUMMARY).read_text(encoding="utf-8"))
@@ -291,8 +308,6 @@ RUNNER_FREE_BYTES = 11_000_000_000
 NIGHTLY_MUTMUT_WORKERS = 4
 NORMAL_PEAK_MARGIN = 4
 RUNNER_SHARE = 3
-RUSTC_OUTPUT = "rustc 1.91.0 (f8297e351 2025-10-28)\nbinary: rustc\nhost: {host}\nrelease: 1.91.0\n"
-FAKE_RUSTC = "print({output!r})"
 CONFIG_ARGUMENT = "--cargo-arg=--config="
 RECORD_ARGV = """
 import json, pathlib, sys
@@ -315,38 +330,40 @@ def test_regression_cargo_mutants_runs_each_test_binary_under_the_memory_cap(
 ) -> None:
     script = tmp_path / "fake_cargo_mutants.py"
     script.write_text(RECORD_ARGV.format(counts=GOOD_COUNTS), encoding="utf-8")
-    assert run_rust([sys.executable, str(script)], tmp_path)["status"] == SCORED
+    record = run_rust([sys.executable, str(script)], tmp_path, rustc=fake_rustc(tmp_path))
+    assert record["status"] == SCORED
     argv = json.loads((tmp_path / "argv.json").read_text(encoding="utf-8"))
     configs = [arg.removeprefix(CONFIG_ARGUMENT) for arg in argv if arg.startswith(CONFIG_ARGUMENT)]
-    host = host_triple(subprocess.run(RUSTC, capture_output=True, encoding="utf-8").stdout)
     runners = {
         target: table["runner"]
         for config in configs
         for target, table in tomllib.loads(config)["target"].items()
     }
     assert len(configs) == len(runners) == 2
-    assert runners == {"cfg(all())": CAPPED_PREFIX, host: CAPPED_PREFIX}
+    assert runners == {"cfg(all())": CAPPED_PREFIX, FAKE_HOST: CAPPED_PREFIX}
 
 
 def test_host_triple_reads_the_host_line_of_rustc() -> None:
-    assert host_triple(RUSTC_OUTPUT.format(host="x86_64-unknown-linux-gnu")) == (
-        "x86_64-unknown-linux-gnu"
-    )
+    assert host_triple(RUSTC_OUTPUT.format(host=FAKE_HOST)) == FAKE_HOST
     with pytest.raises(ValueError, match="host"):
         host_triple("rustc 1.91.0\nbinary: rustc\n")
 
 
 def test_regression_run_rust_is_cannot_run_without_a_host_triple(tmp_path: Path) -> None:
-    rustc = tmp_path / "fake_rustc.py"
-    rustc.write_text(FAKE_RUSTC.format(output="rustc 1.91.0"), encoding="utf-8")
     cargo_mutants = tmp_path / "fake_cargo_mutants.py"
     cargo_mutants.write_text(RECORD_ARGV.format(counts=GOOD_COUNTS), encoding="utf-8")
-    record = run_rust(
-        [sys.executable, str(cargo_mutants)], tmp_path, rustc=[sys.executable, str(rustc)]
-    )
+    rustc = fake_rustc(tmp_path, "rustc 1.91.0")
+    record = run_rust([sys.executable, str(cargo_mutants)], tmp_path, rustc=rustc)
     assert record["status"] == CANNOT_RUN
     assert str(record["detail"]).startswith("cannot read the host triple: ")
     assert not (tmp_path / "argv.json").exists()
+
+
+@pytest.mark.cargo_tools
+def test_host_triple_reads_the_pinned_rustc() -> None:
+    details = subprocess.run(RUSTC, cwd=ROOT, capture_output=True, encoding="utf-8", check=True)
+    tuple_ = subprocess.run(HOST_TUPLE, cwd=ROOT, capture_output=True, encoding="utf-8", check=True)
+    assert host_triple(details.stdout) == tuple_.stdout.strip()
 
 
 def test_regression_mutmut_runs_under_the_memory_cap(

@@ -303,6 +303,7 @@ def record_scores(
     *,
     mutmut: Sequence[str] = MUTMUT,
     ported_root: Path | None = None,
+    rustc: Sequence[str] = RUSTC,
 ) -> int:
     """Runs cargo-mutants, then mutmut, and writes both records to the summary file.
 
@@ -311,12 +312,14 @@ def record_scores(
         root: The repository root; the summary and the staging folder go under it.
         mutmut: The command that starts mutmut.
         ported_root: The folder of disposition files; PORTED_ROOT under root by default.
+        rustc: The command that prints rustc's version details, run in the root so the
+            repository's toolchain pin applies.
 
     Returns:
         exit_code: 1 when a tool could not run, else 0, whatever the scores.
     """
     summary = {
-        "rust": run_rust(cargo_mutants, root),
+        "rust": run_rust(cargo_mutants, root, rustc=rustc),
         "python": run_python(mutmut, root, ported_root or root / PORTED_ROOT, root / STAGE),
     }
     (root / SUMMARY).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
