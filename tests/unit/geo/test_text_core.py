@@ -5,10 +5,14 @@ test_text_core.py --- tests the core boundary of SVG parsing, font checks and te
 checked before allocating, and hostile input raised as e8s errors
 
 Contains:
+    test_regression_layout_caps_raise_before_allocating: refuses text over a layout cap before
+        allocating for it, through layout_text and the core layout alike
     test_regression_svg_parse_refuses_hostile_data_with_e8s_errors: refuses oversized, overflowing
         and junk path data with SchemaError, the size before reading the text
     test_regression_core_font_check_raises_what_load_font_raises: names the same font, glyph and
         stroke for a bad stroke as load_font does
+    test_regression_core_layout_refuses_non_finite_frames: raises GeometryError for a layout
+        whose matrix overflows, never a panic
     test_regression_lone_surrogates_show_as_replacement_characters: names a lone surrogate in
         path data or a simplex lookup as U+FFFD, at its own position
 """
@@ -20,13 +24,15 @@ import pytest
 
 from e8s._core import geo
 from e8s.core.caps import MAX_TEXT_CHARS
-from e8s.core.errors import E8sError, FontError, SchemaError, UnknownRefError
-from e8s.geo.fonts import load_font
+from e8s.core.errors import E8sError, FontError, GeometryError, SchemaError, UnknownRefError
+from e8s.geo.fonts import MAX_GLYPH_PIECES, load_font
 from e8s.geo.svg import parse_path
 from e8s.geo.text import glyph_strokes
+from e8s.geo.text_layout import MAX_LAYOUT_CHARS, MAX_LAYOUT_PIECES, layout_text
 from tests.fixtures.fonts import tiny_bytes
 
 ALLOCATION_BUDGET_BYTES = 1_000_000
+FRAME = {"height": 1.0, "letter_spacing": 0.0, "line_spacing": 1.2}
 
 
 def _peak_bytes_of_refusal(call: Callable[[], object], error: type[E8sError]) -> int:
@@ -37,6 +43,27 @@ def _peak_bytes_of_refusal(call: Callable[[], object], error: type[E8sError]) ->
         return tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
+
+
+def _zigzag(pieces: int) -> str:
+    return "M0 0 " + " ".join(f"L{i % 2} {i + 1}" for i in range(pieces))
+
+
+def test_regression_layout_caps_raise_before_allocating() -> None:
+    """A 1,001-character text, and placed glyphs over the piece cap, raise within 1 MB."""
+    long_text = "H" * (MAX_LAYOUT_CHARS + 1)
+    peak = _peak_bytes_of_refusal(
+        lambda: layout_text(long_text, ["simplex"], 1.0, (0.0, 0.0)), SchemaError
+    )
+    assert peak < ALLOCATION_BUDGET_BYTES
+    heavy = ("I", "tiny", 1.0, [_zigzag(MAX_GLYPH_PIECES)])
+    copies = MAX_LAYOUT_PIECES // MAX_GLYPH_PIECES + 1
+    placed = [(0, 0, float(index)) for index in range(copies)]
+    peak = _peak_bytes_of_refusal(
+        lambda: geo.lay_out_strokes([heavy], placed, [(0.0, 0.0)], (0.0, 0.0), 0.0, **FRAME),
+        SchemaError,
+    )
+    assert peak < ALLOCATION_BUDGET_BYTES
 
 
 def test_regression_svg_parse_refuses_hostile_data_with_e8s_errors() -> None:
@@ -59,11 +86,21 @@ def test_regression_core_font_check_raises_what_load_font_raises() -> None:
     assert loaded.value.message == "glyph 'é' stroke 0 has 2 subpaths"
 
 
+def test_regression_core_layout_refuses_non_finite_frames() -> None:
+    glyph = ("I", "tiny", 1.0, ["M0 0 L0 10"])
+    with pytest.raises(GeometryError) as caught:
+        geo.lay_out_strokes([glyph], [(0, 0, 1e308)], [(1e308, 0.0)], (0.0, 0.0), 0.0, **FRAME)
+    assert caught.value.message == "laid-out text overflows the float range"
+    assert caught.value.context["at"] == [0.0, 0.0]
+    with pytest.raises(SchemaError):
+        geo.lay_out_strokes([glyph], [(1, 0, 0.0)], [(0.0, 0.0)], (0.0, 0.0), 0.0, **FRAME)
+
+
 def test_regression_lone_surrogates_show_as_replacement_characters() -> None:
     with pytest.raises(SchemaError) as caught:
         parse_path("M0 0 L\ud800 1")
-    assert caught.value.message == "bad path data near '� 1'"
-    assert caught.value.context == {"position": 6, "token": "� 1"}
+    assert caught.value.message == "bad path data near '\ufffd 1'"
+    assert caught.value.context == {"position": 6, "token": "\ufffd 1"}
     with pytest.raises(UnknownRefError) as missing:
         glyph_strokes("\ud800", "simplex")
     assert missing.value.context == {"char": "\ufffd"}

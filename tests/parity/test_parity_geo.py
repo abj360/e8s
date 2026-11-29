@@ -14,6 +14,8 @@ Contains:
         curve to points at the same distance
     test_svg_pieces_match_v040_on_the_fuzz_corpus: parses the seeded SVG corpus into the same
         pieces, points and errors, and bundled font strokes as fast or faster
+    test_text_outline_matches_v040_for_every_bundled_font: lays out every glyph of every
+        bundled font into the same strokes, and text as fast or faster
     test_fonts_load_as_v040: loads bundled and broken fonts to the same fonts and errors, as
         fast or faster
     test_simplex_glyphs_come_from_the_core: serves the simplex table and lookups from the core,
@@ -28,7 +30,7 @@ from collections.abc import Callable
 import numpy as np
 
 from e8s._core import geo
-from e8s.geo import curve_base, font_strokes, fonts, svg, text
+from e8s.geo import curve_base, font_strokes, fonts, svg, text, text_layout
 from tests.parity.run import AreaRun
 
 PREFIX = "geo."
@@ -116,3 +118,12 @@ def test_simplex_glyphs_come_from_the_core(parity_area: Callable[[str], AreaRun]
     assert vars(text)["SIMPLEX"] is geo.SIMPLEX
     run = parity_area("geo")
     assert run.reports[f"{PREFIX}text_with_lone_surrogates"].discrete_mismatches == ()
+
+
+def test_text_outline_matches_v040_for_every_bundled_font(
+    parity_area: Callable[[str], AreaRun],
+) -> None:
+    assert vars(text_layout)["lay_out_strokes"] is geo.lay_out_strokes
+    run = parity_area("geo")
+    for case in ("text_outline_for_every_bundled_font", "text_layout_timed"):
+        _passed(run, case)

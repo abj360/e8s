@@ -15,6 +15,8 @@
 //!     svg_arc: converts an SVG arc from endpoint to center parameterization
 //!     svg_tokens: splits SVG path data into command letters, numbers and arc flags
 //!     text: the built-in single-stroke simplex font
+//!     text_layout: maps placed glyphs' strokes onto the stage plane, within the layout caps
+//!     text_matrix: the 3x3 affine products text layout builds, with numpy's error flags
 
 pub mod arc_length;
 pub mod build;
@@ -30,3 +32,5 @@ pub mod svg;
 pub mod svg_arc;
 pub mod svg_tokens;
 pub mod text;
+pub mod text_layout;
+pub mod text_matrix;
