@@ -44,6 +44,7 @@ from e8s.show.integrity import (
 )
 from e8s.show.models import Show
 from e8s.show.storage import ROOT_REVISION
+from e8s.show.tree_parts import TreeParts
 
 SHOW_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
 # Frozen at the old library name: every stored revision ID is hashed under it.
@@ -352,12 +353,17 @@ class DocumentRepository:
         """
         return self.transaction(
             show_id,
-            show_changes(
-                show, self.documents(show_id, expected_revision), cache=self._encode_cache
-            ),
+            _show_changes(show, self.documents(show_id, expected_revision), self._encode_cache),
             expected_revision=expected_revision,
             at=at,
         )
+
+
+def _show_changes(
+    show: Show, base: Mapping[str, bytes], cache: EncodeCache
+) -> dict[str, bytes | None]:
+    """Lists the writes storing `show` over the base documents, reading base sets from them."""
+    return show_changes(show, base, base=TreeParts(base), cache=cache)
 
 
 def encode_cache_of(repo: object) -> EncodeCache | None:

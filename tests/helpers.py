@@ -146,7 +146,8 @@ def pin_spot(show: Show, set_id: str, entity: str) -> Show:
 def replaced_form_show() -> Show:
     """Stores form a (T1..T4) on set "2", then re-places the set with form b (T2, T3) only.
 
-    Both forms stay in `Show.forms`, but the set lists only b, so a is stale.
+    Both forms stay in `Show.forms` and the set lists both, but a is stale: none of its spots
+    stands on it, and T2 and T3 stand on b.
     """
     show = two_set_show()
     first, (stale,) = place(show, "2", [line_form("a", ["T1", "T2", "T3", "T4"], (0, 9), (6, 9))])

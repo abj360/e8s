@@ -42,6 +42,8 @@ Contains:
         a pair split over lines and skips Rust tests
     test_regression_code_raisers_name_the_class_an_imported_issue_builder_returns: names the
         class an issue builder from another module returns for the code it is given
+    test_regression_code_raisers_name_validation_issue_for_placement_form_codes: lists
+        ValidationIssue for the codes validate_show reports on a placement's form
     find_positional_booleans(): lists file, line and parameter of each positional bool parameter
     test_regression_library_has_no_positional_boolean_parameter: fails on any such parameter
     test_regression_public_functions_take_booleans_by_keyword: fails when a public signature
@@ -603,6 +605,13 @@ def test_regression_code_raisers_name_the_class_an_imported_issue_builder_return
     monkeypatch.setattr(generator, "LIBRARY_ROOT", tmp_path)
     monkeypatch.setattr(generator, "CRATES_ROOT", tmp_path)
     assert generator.code_raisers() == {"ZERO_COUNTS": ["ValidationIssue"]}
+
+
+def test_regression_code_raisers_name_validation_issue_for_placement_form_codes() -> None:
+    """Lists ValidationIssue for each code validate_show reports on a placement's form."""
+    raisers = _load_code_generator().code_raisers()
+    for code in ("UNKNOWN_FORM", "NOT_IN_FORM", "UNLISTED_FORM"):
+        assert "ValidationIssue" in raisers.get(code, []), code
 
 
 def _is_boolean_annotation(annotation: ast.expr | None) -> bool:

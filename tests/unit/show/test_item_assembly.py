@@ -250,7 +250,7 @@ def test_assemble_names_the_part_a_model_refuses() -> None:
 def test_assemble_refuses_a_show_the_layout_cannot_store() -> None:
     base = _base()
     values = _values(base, remove_set(base, THIRD_SET, force=True))
-    values |= _values(base, _new_form(base))
+    values |= {k: v for k, v in _values(base, _new_form(base)).items() if k.kind == "form"}
     refused = _refusal(base, *values.items())
     assert ItemKey(kind="form", path=("f3",)) in refused.keys
     assert ItemKey(kind="set", path=(THIRD_SET,)) in refused.keys

@@ -58,7 +58,7 @@ from e8s.show.collab_models import (
     PlacementOp,
 )
 from e8s.show.documents import dump_json
-from e8s.show.events import apply_event, decode_event, events_since
+from e8s.show.events import apply_event, decode_event, delete_form, events_since
 from e8s.show.manage import add_set, set_counts
 from e8s.show.memory_backend import InMemoryRepository
 from e8s.show.migrate import ReportBuilder
@@ -392,7 +392,7 @@ def test_regression_events_since_replay_reproduces_a_form_deletion() -> None:
     _, agent, designer = open_session(with_form, AT)
     base_revision = designer.revision
     base = load_show(designer)
-    save_show(designer, base.replace(forms={}), AT + STEP)
+    save_show(designer, delete_form(base, FormId("f1")), AT + STEP)
     replayed = base
     for event in events_since(agent, base_revision):
         replayed = apply_event(replayed, event, force=True)
@@ -441,7 +441,7 @@ def test_regression_accepting_a_form_edit_does_not_resurrect_a_deleted_form() ->
     edited_form = FORM.replace(recipe=LineRecipe(curve=line((0.0, 0.0), (9.0, 0.0))))
     propose(agent, [FormOp(form=edited_form)], "longer", "p1", AT)
     designer.refresh()
-    save_show(designer, load_show(designer).replace(forms={}), AT + STEP)
+    save_show(designer, delete_form(load_show(designer), FormId("f1")), AT + STEP)
     try:
         accept(designer, "p1", AT + 2 * STEP)
     except E8sError:

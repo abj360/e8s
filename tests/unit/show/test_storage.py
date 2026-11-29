@@ -2,6 +2,11 @@
 
 """
 test_storage.py --- tests documents, repositories, assets and the workspace file view
+
+Contains:
+    test_*(): one storage behavior each
+    test_regression_an_empty_forms_document_unlists_the_forms_it_deletes: deletes a set's forms
+        through the workspace file view and takes them off the set's list
 """
 
 import json
@@ -362,3 +367,15 @@ def test_open_workspace_before_first_save() -> None:
         ws.read("/show/show.json")
     rev = save_show(ws, two_set_show(), AT)
     assert ws.revision == rev.id
+
+
+def test_regression_an_empty_forms_document_unlists_the_forms_it_deletes() -> None:
+    """Deletes a set's forms by writing an empty forms document, unlisting them from the set."""
+    agent, _ = _workspaces(InMemoryRepository())
+    form = Form(id=FormId("f"), set=SetId("2"), recipe=LINE_RECIPE, members=(SpotId("T1"),))
+    agent.write("/sets/2/forms.json", dump_json([form._dumped()]), at=AT)
+    assert load_show(agent).set("2").forms == ("f",)
+    agent.write("/sets/2/forms.json", "[]", at=LATER)
+    unlisted = load_show(agent)
+    assert unlisted.forms == {}
+    assert unlisted.set("2").forms == ()
