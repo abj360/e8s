@@ -137,6 +137,20 @@ def require_new_show_id(show_id: str) -> None:
         raise refusal
 
 
+def _require_revision_lookup(backend: object) -> None:
+    """Refuses a backend written before revision() joined the protocol, naming the fix."""
+    if callable(getattr(backend, "revision", None)):
+        return
+    name = type(backend).__name__
+    raise StorageError(
+        f"backend {name} has no revision() method",
+        hint="add revision(show_id, revision_id); a backend with no faster lookup can return"
+        " revision_in_log(show_id, self.log(show_id), revision_id)",
+        context={"backend": name},
+        code=ErrorCode.STORAGE,
+    )
+
+
 class DocumentRepository:
     """Implements Repository over a backend that stores revisions, trees and blobs.
 
@@ -149,6 +163,7 @@ class DocumentRepository:
     """
 
     def __init__(self, backend: RepositoryBackend):
+        _require_revision_lookup(backend)
         self._backend = backend
         self._decode_cache = DecodeCache()
         self._encode_cache = EncodeCache()

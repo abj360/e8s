@@ -21,6 +21,8 @@ Contains:
         record, its slot and the slot before, never the whole log
     test_regression_memory_revision_reads_one_index_entry_at_1000_revisions: looks up one entry
     test_get_revision_matches_revisions: returns each entry revisions() lists, and its error
+    test_regression_a_backend_without_revision_is_refused_at_once: refuses it when the
+        repository is made, naming the one-line implementation
     test_regression_get_revision_reads_a_bounded_number_of_files_at_1000_revisions: reads the
         record and two slots per call through the repository
     test_regression_proposals_and_revert_read_a_bounded_number_of_slots_at_1000_revisions:
@@ -33,13 +35,14 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from e8s.choreo.models import Placement
 from e8s.core.canonical import jcs
 from e8s.core.error_codes import ErrorCode
-from e8s.core.errors import E8sError, UnknownRefError
+from e8s.core.errors import E8sError, StorageError, UnknownRefError
 from e8s.core.ids import SetId, SpotId
 from e8s.examples import two_set_show
 from e8s.show import durable_io, file_backend
@@ -341,6 +344,21 @@ def test_get_revision_matches_revisions(backend_factory: BackendFactory) -> None
     with pytest.raises(UnknownRefError) as caught:
         repo.get_revision(SHOW_ID, near)
     assert caught.value.hint == unknown_revision_error(SHOW_ID, near, ids).hint
+
+
+class _BeforeRevisionLookup:
+    """Stands for a backend written before revision() joined the protocol."""
+
+    def shows(self) -> list[str]:
+        return []
+
+
+def test_regression_a_backend_without_revision_is_refused_at_once() -> None:
+    with pytest.raises(StorageError) as caught:
+        DocumentRepository(cast(RepositoryBackend, _BeforeRevisionLookup()))
+    assert caught.value.code == ErrorCode.STORAGE
+    assert caught.value.context == {"backend": "_BeforeRevisionLookup"}
+    assert "revision_in_log(show_id, self.log(show_id), revision_id)" in caught.value.hint
 
 
 def test_regression_get_revision_reads_a_bounded_number_of_files_at_1000_revisions(
