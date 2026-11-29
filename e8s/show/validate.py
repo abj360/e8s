@@ -23,8 +23,7 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import NamedTuple
 
 from e8s.choreo.engine import PathEngine
-from e8s.choreo.match_ops import forms_of_set
-from e8s.choreo.models import Set
+from e8s.choreo.models import Placement, Set
 from e8s.choreo.path_models import TransitionSpec
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import ContinuityError, E8sError
@@ -116,51 +115,61 @@ def _pins(show: Show, candidate: Set) -> list[ValidationIssue]:
     ]
 
 
+def _form_issue(show: Show, candidate: Set, p: Placement) -> ValidationIssue | None:
+    """Reports a placement naming a missing form, a form it is not in, or an unlisted form."""
+    if p.form is None:
+        return None
+    form = show.forms.get(p.form)
+    if form is None:
+        return make_issue(
+            ERROR,
+            ErrorCode.UNKNOWN_FORM,
+            f"set {candidate.id} {p.entity}",
+            f"form {p.form} does not exist",
+            "rebuild the form or clear the placement's form",
+            _placement_item(candidate, p.entity, DRILL, form=p.form),
+        )
+    if p.entity not in form.members or form.set != candidate.id:
+        return make_issue(
+            ERROR,
+            ErrorCode.NOT_IN_FORM,
+            f"set {candidate.id} {p.entity}",
+            f"not a member of {p.form} in this set",
+            "add it to the form's members",
+            _placement_item(candidate, p.entity, DRILL, form=p.form),
+        )
+    if p.form not in candidate.forms:
+        return make_issue(
+            ERROR,
+            ErrorCode.UNLISTED_FORM,
+            f"set {candidate.id} {p.entity}",
+            f"set {candidate.id} does not list form {p.form}",
+            "rebuild the form to list it on the set, or clear the placement's form",
+            _placement_item(candidate, p.entity, DRILL, form=p.form),
+        )
+    return None
+
+
 def _forms(show: Show, candidate: Set) -> list[ValidationIssue]:
-    issues = []
-    for p in candidate.placements:
-        if p.form is None:
-            continue
-        where = f"set {candidate.id} {p.entity}"
-        form = show.forms.get(p.form)
-        if form is None:
-            issues.append(
-                make_issue(
-                    ERROR,
-                    ErrorCode.UNKNOWN_FORM,
-                    where,
-                    f"form {p.form} does not exist",
-                    "rebuild the form or clear the placement's form",
-                    _placement_item(candidate, p.entity, DRILL, form=p.form),
-                )
-            )
-        elif p.entity not in form.members or form.set != candidate.id:
-            issues.append(
-                make_issue(
-                    ERROR,
-                    ErrorCode.NOT_IN_FORM,
-                    where,
-                    f"not a member of {p.form} in this set",
-                    "add it to the form's members",
-                    _placement_item(candidate, p.entity, DRILL, form=p.form),
-                )
-            )
-    return issues
+    found = (_form_issue(show, candidate, p) for p in candidate.placements)
+    return [issue for issue in found if issue is not None]
 
 
 def _stale_forms(show: Show, candidate: Set) -> list[ValidationIssue]:
-    listed = forms_of_set(show, candidate.id)
+    """Warns about each form of the set with members, none of which stands on it in the set."""
+    carried = {p.form for p in candidate.placements if p.form is not None}
     return [
         make_issue(
             WARNING,
             ErrorCode.STALE_FORM,
             f"set {candidate.id} form {form_id}",
-            f"set {candidate.id} no longer lists form {form_id}",
-            "re-place the set's forms, or remove the form",
+            f"no spot of set {candidate.id} stands on form {form_id}",
+            "place the set again with the form (rebuild works unless other forms took its spots),"
+            " or delete it with delete_form()",
             _set_item(candidate, FORMS, form=form_id),
         )
         for form_id, form in show.forms.items()
-        if form.set == candidate.id and form_id not in listed
+        if form.set == candidate.id and form.spots and form_id not in carried
     ]
 
 

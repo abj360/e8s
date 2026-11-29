@@ -57,6 +57,7 @@ from e8s.show.migrate import require_current_show_doc
 from e8s.show.models import Show
 from e8s.show.set_keys import SetFolders, set_key, to_stored_path
 from e8s.show.set_queries import index
+from e8s.show.storable import BaseRevision, ShowBase, require_placed_forms
 from e8s.show.structured import (
     COMMENTS_DOC,
     SELECTION_DOC,
@@ -235,18 +236,40 @@ def read_file(path: str, show: Show | None, tree: Mapping[str, bytes]) -> str | 
     return _text_or_bytes(path, stored)
 
 
+class _ChangedOnly:
+    """Reads base sets only for the sets whose stored documents a save writes or deletes.
+
+    A set the save leaves unchanged stands as it stood at the base revision, so no form can
+    have lost its spots there since.
+    """
+
+    def __init__(self, base: BaseRevision, changes: Mapping[str, bytes | None]) -> None:
+        self._base = base
+        self._keys = {path.split("/")[2] for path in changes if path.startswith("/sets/")}
+
+    def stored_set(self, owner: Set) -> Set | None:
+        return self._base.stored_set(owner) if set_key(owner) in self._keys else None
+
+
 def show_changes(
-    show: Show, tree: Mapping[str, bytes], *, cache: EncodeCache | None = None
+    show: Show,
+    tree: Mapping[str, bytes],
+    *,
+    base: BaseRevision,
+    cache: EncodeCache | None = None,
 ) -> dict[str, bytes | None]:
     """Lists the stored writes and deletes that store `show` over `tree`, with removed sets' files.
 
     Paths are stored paths: set folders are keys, so a renumbered set keeps its folder. A tree of
     an older format version is migrated first, so files of a set folder the migration renamed
     move with it instead of being deleted as stale. With `cache`, only documents whose sources
-    the cache does not hold are encoded.
+    the cache does not hold are encoded. A set listing a form it does not place (a stale form
+    its spots left, a missing form or another set's) raises STALE_FORM; `base` reads a set as
+    the base revision holds it, to find the forms its spots left since; it is asked only for
+    sets whose stored documents the save changes.
 
     >>> from e8s.examples import two_set_show
-    >>> changes = show_changes(two_set_show(), {"/sets/9/set.py": b""})
+    >>> changes = show_changes(two_set_show(), {"/sets/9/set.py": b""}, base=ShowBase(None))
     >>> changes["/sets/9/set.py"], len(changes)
     (None, 13)
     """
@@ -265,7 +288,19 @@ def show_changes(
         p: d for p, d in docs.items() if (migration[p] if p in migration else tree.get(p)) != d
     }
     changes.update(dict.fromkeys(stale))
+    require_placed_forms(show, _ChangedOnly(base, changes))
     return migration | changes
+
+
+def _unlisted_deleted_forms(show: Show, set_id: str) -> Show:
+    """Takes off a set's list the forms a write of its forms document deleted."""
+    owner = show.set(set_id)
+    kept = tuple(f for f in owner.forms if f in show.forms)
+    if kept == owner.forms:
+        return show
+    return show.replace(
+        sets=tuple(owner.replace(forms=kept) if s is owner else s for s in show.sets)
+    )
 
 
 def _staged_show_doc(
@@ -280,7 +315,9 @@ def _staged_show_doc(
     if stored == SHOW_DOC:
         require_current_show_doc(raw)
     edited = decode_show({**encode_show(show), stored: raw}, show.revision)
-    return show_changes(edited, tree)
+    if segments[0] == "sets" and segments[-1] == FORMS_NAME:
+        edited = _unlisted_deleted_forms(edited, segments[1])
+    return show_changes(edited, tree, base=ShowBase(show))
 
 
 def require_writable(path: str) -> None:

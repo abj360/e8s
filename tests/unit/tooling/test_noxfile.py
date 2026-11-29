@@ -242,7 +242,7 @@ RUST_SESSION_RUNS = [
     ],
 ]
 NOTICES_CHECK = ["python", "scripts/gen_third_party_notices.py", "--check"]
-CARGO_TOOLS_RUN = ["pytest", "-m", "cargo_tools", "tests/unit/tooling/test_third_party_notices.py"]
+CARGO_TOOLS_RUN = ["pytest", "-m", "cargo_tools", "tests/unit/tooling"]
 CARGO_TOOLS_ROOT = ".cargo-tools"
 CARGO_INSTALL = {"cargo", "install", "--locked", "--root", "--version"}
 PINNED_VERSION = re.compile(r"^\d+\.\d+\.\d+$")

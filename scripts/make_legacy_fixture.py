@@ -317,13 +317,23 @@ def _authorship(write: Callable[..., Any], actor: str, message: str) -> dict[str
     return {}
 
 
+def _first_save_keywords(changes: Callable[..., object]) -> dict[str, object]:
+    """Returns the no-base reader a first save passes, where the release's show_changes asks."""
+    if "base" not in inspect.signature(changes).parameters:
+        return {}
+    from e8s.show.storable import ShowBase
+
+    return {"base": ShowBase(None)}
+
+
 def _save_legacy(repo: "FileRepository", kind: str) -> list["Revision"]:
     """Saves the three legacy revisions: the show with a script, a path edit and a pin."""
     from e8s.show.documents import script_doc
     from e8s.show.files import show_changes
 
     saved, edited, pinned = fixture_shows(kind)
-    changes = show_changes(saved, {})
+    write_changes: Callable[..., dict[str, bytes | None]] = show_changes
+    changes = write_changes(saved, {}, **_first_save_keywords(write_changes))
     changes[script_doc(SCRIPT_SET)] = SCRIPT_SOURCE.encode()
     transaction: Callable[..., Revision] = repo.transaction
     put_show: Callable[..., Revision] = repo.put_show

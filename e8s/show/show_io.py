@@ -111,6 +111,7 @@ def save_show(
     ''
     """
     tree = ws.tree_at(show.revision)
-    changes = show_changes(show, tree, cache=encode_cache_of(ws.repo))
+    base = ws.parts_at(show.revision)
+    changes = show_changes(show, tree, base=base, cache=encode_cache_of(ws.repo))
     changes |= font_changes(show, tree, font_registry)
     return ws._commit_normalizing(changes, at=at, expected_revision=show.revision, is_complete=True)

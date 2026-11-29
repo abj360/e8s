@@ -164,7 +164,7 @@ markers = [
     "fuzz: hostile-input fuzz targets; run with nox -s fuzz",
     "slow: generated-show properties and the large golden; run with nox -s slow",
     "timing: asserts on wall-clock time; nox -s slow runs these without pytest-xdist workers",
-    "cargo_tools: needs the cargo tools nox -s rust installs; run with nox -s rust",
+    "cargo_tools: needs Rust or the cargo tools nox -s rust installs; run with nox -s rust",
     "parity: compares the working tree with the v0.4.0 oracle; run with nox -s parity",
 ]
 filterwarnings = ["error"]

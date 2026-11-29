@@ -5,18 +5,28 @@ run_mutants.py --- records Rust and Python mutation scores without gating on the
 
 cargo-mutants mutates e8s-core and runs its tests in a copy of the tree. mutmut mutates only the
 library modules that ported packages keep in Python: the `stays` lists of
-tests/unit/rules/ported/*.toml. mutmut reads its settings from the pyproject.toml of the folder
-it runs in, so it runs in a staging folder holding copies of the library and the tests and a
+tests/unit/rules/ported/*.toml. mutmut reads its settings from the pyproject.toml of the folder it
+runs in, so it runs in a staging folder holding copies of the library and the tests and a
 pyproject.toml whose `[tool.mutmut]` table also names those modules in `only_mutate`; no other
-module is mutated. With no kept module, mutmut does not run. Both records go to
-mutants-summary.json. A score never fails the run; a tool that cannot run does, and so does
-output that cannot be scored, which is recorded with its reason beside the other tool's record.
+module is mutated. With no kept module, mutmut does not run. Every test process both tools start
+runs under scripts/run_capped.py with a memory cap, so a mutant that allocates without bound fails
+its tests and counts as detected instead of exhausting the machine: cargo runs each test binary
+through the launcher as the runner of the host triple and of every other target, set on the command
+line so no runner from the environment or a config file wins; cargo-mutants and the builds stay
+uncapped, and mutmut runs under it whole, so its forked workers inherit the cap. Both records go to
+mutants-summary.json. A score never fails the run; a tool that cannot run does, and so does output
+that cannot be scored, which is recorded with its reason beside the other tool's record.
 
 Contains:
     SCORED: the status of a tool that ran and was scored
     CANNOT_RUN: the status of a tool that could not run
     NO_KEPT_MODULES: the Python status while no ported package keeps a module
     UNREADABLE: the errors that mark a tool output as one that cannot be scored
+    LAUNCHER: the script that runs a command under a memory cap
+    MEMORY_CAP_BYTES: the private writable memory each test process may hold
+    RUSTC: the command that prints rustc's version details, the host triple among them
+    capped(): prefixes a command with the launcher and the cap
+    host_triple(): reads the host triple from rustc's version details
     kept_modules(): lists the library files that ported packages keep in Python
     stage_mutmut(): fills the staging folder mutmut runs in, limited to the kept modules
     rust_score(): reads cargo-mutants' outcome counts into a score record
@@ -71,6 +81,17 @@ PYTHON_COUNTS = (
 SCORE_DIGITS = 4
 # What a missing, unreadable, malformed or incomplete tool output raises while it is scored.
 UNREADABLE = (OSError, ValueError, KeyError, TypeError)
+LAUNCHER = ROOT / "scripts" / "run_capped.py"
+# About 4 times the 0.52 GB peak RSS of the pytest selection mutmut runs (the Rust unit tests
+# peak at 4 MB), and small enough that the nightly runner's 4 mutmut workers at the cap, with
+# their parent, stay under its 11 GB of free memory. Uncapped, core mutants that loop while
+# pushing to a vector, or lift an allocation bound, passed 2 GB within seconds and took the
+# nightly runner down.
+MEMORY_CAP_BYTES = 2 * 1024**3
+RUSTC = ("rustc", "-vV")
+HOST_PREFIX = "host: "
+# The cfg every target matches; a host triple's own runner key wins over it.
+ALL_TARGETS = "'cfg(all())'"
 
 type Record = dict[str, str | int | float | None]
 
@@ -113,6 +134,29 @@ def stage_mutmut(root: Path, stage: Path, modules: Sequence[str]) -> None:
     (stage / PYPROJECT).write_text(
         settings.replace(MUTMUT_TABLE, MUTMUT_TABLE + only_mutate, 1), encoding="utf-8"
     )
+
+
+def capped(command: Sequence[str]) -> list[str]:
+    """Prefixes a command with the launcher that runs it under MEMORY_CAP_BYTES."""
+    return [sys.executable, str(LAUNCHER), "--bytes", str(MEMORY_CAP_BYTES), "--", *command]
+
+
+def host_triple(rustc_details: str) -> str:
+    """Reads the host triple from the output of `rustc -vV`.
+
+    Raises:
+        ValueError: When the output has no host line.
+    """
+    for line in rustc_details.splitlines():
+        if line.startswith(HOST_PREFIX):
+            return line.removeprefix(HOST_PREFIX).strip()
+    raise ValueError(f"rustc -vV printed no {HOST_PREFIX.strip()} line")
+
+
+def _runner_arguments(host: str) -> list[str]:
+    runner = json.dumps(capped([]))
+    keys = (json.dumps(host), ALL_TARGETS)
+    return [f"--cargo-arg=--config=target.{key}.runner={runner}" for key in keys]
 
 
 def _score(detected: int, tested: int) -> float | None:
@@ -182,18 +226,39 @@ def _read_record(
         return _cannot_run(f"cannot score {output.as_posix()}: {error!r}")
 
 
-def run_rust(cargo_mutants: Sequence[str], root: Path) -> Record:
+def run_rust(cargo_mutants: Sequence[str], root: Path, *, rustc: Sequence[str] = RUSTC) -> Record:
     """Runs cargo-mutants on e8s-core, with a locked Cargo.lock, and returns its record.
+
+    Cargo runs each test binary under the memory cap, through the launcher as the runner of the
+    host triple and of every other target. Set with `--config`, the host triple's key wins over
+    a runner from CARGO_TARGET_<TRIPLE>_RUNNER or a config file. cargo-mutants and the builds run
+    uncapped, since linking needs far more memory than a test. rustdoc runs doctests without a
+    runner, so a doctest would run uncapped; e8s-core has none.
 
     Args:
         cargo_mutants: The command that starts cargo-mutants.
         root: The repository root, where mutants.out is written.
+        rustc: The command that prints rustc's version details, run in the root.
 
     Returns:
-        record: The score record, or a cannot-run record for any other exit code or an
-            outcomes file that cannot be scored.
+        record: The score record, or a cannot-run record when the host triple cannot be read,
+            for any other exit code, or for an outcomes file that cannot be scored.
     """
-    command = [*cargo_mutants, "mutants", "--package", CORE_PACKAGE, "--cargo-arg=--locked"]
+    try:
+        details = subprocess.run(
+            rustc, cwd=root, capture_output=True, encoding="utf-8", check=True
+        ).stdout
+        host = host_triple(details)
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        return _cannot_run(f"cannot read the host triple: {error!r}")
+    command = [
+        *cargo_mutants,
+        "mutants",
+        "--package",
+        CORE_PACKAGE,
+        "--cargo-arg=--locked",
+        *_runner_arguments(host),
+    ]
     exit_code = subprocess.run(command, cwd=root, check=False).returncode
     if exit_code not in CARGO_MUTANTS_SCORED_EXITS:
         return _cannot_run(f"cargo-mutants exited {exit_code}")
@@ -201,7 +266,7 @@ def run_rust(cargo_mutants: Sequence[str], root: Path) -> Record:
 
 
 def run_python(mutmut: Sequence[str], root: Path, ported_root: Path, stage: Path) -> Record:
-    """Runs mutmut over the modules ported packages keep and returns its record.
+    """Runs mutmut under the memory cap over the modules ported packages keep; returns its record.
 
     Args:
         mutmut: The command that starts mutmut.
@@ -226,7 +291,7 @@ def run_python(mutmut: Sequence[str], root: Path, ported_root: Path, stage: Path
     except (OSError, ValueError) as error:
         return _cannot_run(f"cannot stage mutmut: {error!r}")
     for action in ("run", "export-cicd-stats"):
-        exit_code = subprocess.run([*mutmut, action], cwd=stage, check=False).returncode
+        exit_code = subprocess.run(capped([*mutmut, action]), cwd=stage, check=False).returncode
         if exit_code != 0:
             return _cannot_run(f"mutmut {action} exited {exit_code}")
     return _read_record(stage, MUTMUT_STATS, python_score)
@@ -238,6 +303,7 @@ def record_scores(
     *,
     mutmut: Sequence[str] = MUTMUT,
     ported_root: Path | None = None,
+    rustc: Sequence[str] = RUSTC,
 ) -> int:
     """Runs cargo-mutants, then mutmut, and writes both records to the summary file.
 
@@ -246,12 +312,14 @@ def record_scores(
         root: The repository root; the summary and the staging folder go under it.
         mutmut: The command that starts mutmut.
         ported_root: The folder of disposition files; PORTED_ROOT under root by default.
+        rustc: The command that prints rustc's version details, run in the root so the
+            repository's toolchain pin applies.
 
     Returns:
         exit_code: 1 when a tool could not run, else 0, whatever the scores.
     """
     summary = {
-        "rust": run_rust(cargo_mutants, root),
+        "rust": run_rust(cargo_mutants, root, rustc=rustc),
         "python": run_python(mutmut, root, ported_root or root / PORTED_ROOT, root / STAGE),
     }
     (root / SUMMARY).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
