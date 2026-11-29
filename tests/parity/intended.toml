@@ -591,3 +591,17 @@ expect = { evaluate = [
   ["ArcPiece", "two_d", "SchemaError"],
   ["ArcPiece", "scalar", "SchemaError"],
 ] }
+
+
+[[case]]
+name = "geo.svg_pieces_of_other_classes"
+reason = """\
+  sampling a subpath and evaluating a piece take only the four piece classes parse_path makes: \
+  a duck-typed piece, or a subclass of one of the four, raises GeometryError naming its type \
+  (the core reads a piece's fields by its class); v0.4.0 called the object's own evaluate"""
+expect = { pieces = [
+  { error = { type = "GeometryError", code = "GEOMETRY", message = "an SVG piece of type _DuckPiece is not one the core evaluates", hint = "use the pieces parse_path makes: LinePiece, QuadPiece, CubicPiece, ArcPiece", context = { piece = "_DuckPiece" } } },
+  [2, 2],
+  { error = { type = "GeometryError", code = "GEOMETRY", message = "an SVG piece of type NamedLine is not one the core evaluates", hint = "use the pieces parse_path makes: LinePiece, QuadPiece, CubicPiece, ArcPiece", context = { piece = "NamedLine" } } },
+  { error = { type = "GeometryError", code = "GEOMETRY", message = "an SVG piece of type NamedLine is not one the core evaluates", hint = "use the pieces parse_path makes: LinePiece, QuadPiece, CubicPiece, ArcPiece", context = { piece = "NamedLine" } } },
+] }

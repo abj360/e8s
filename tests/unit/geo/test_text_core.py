@@ -17,6 +17,8 @@ Contains:
         at a 1-D array of any real dtype or a sequence of numbers, refusing other shapes
     test_regression_core_layout_refuses_nan_with_schema_error: refuses a NaN frame number at the
         core boundary, and raises a NaN derived from overflow as the overflow
+    test_regression_sample_subpaths_takes_only_parsed_pieces: refuses a piece of another class,
+        even one with an evaluate method or a subclass, with GeometryError
     test_regression_lone_surrogates_show_as_replacement_characters: names a lone surrogate in
         path data or a simplex lookup as U+FFFD, at its own position
 """
@@ -30,8 +32,17 @@ import pytest
 from e8s._core import geo
 from e8s.core.caps import MAX_TEXT_CHARS
 from e8s.core.errors import E8sError, FontError, GeometryError, SchemaError, UnknownRefError
+from e8s.geo.font_strokes import sample_subpaths
 from e8s.geo.fonts import MAX_GLYPH_PIECES, load_font
-from e8s.geo.svg import ArcPiece, CubicPiece, LinePiece, Piece, QuadPiece, parse_path
+from e8s.geo.svg import (
+    ArcPiece,
+    CubicPiece,
+    LinePiece,
+    Piece,
+    QuadPiece,
+    Subpath,
+    parse_path,
+)
 from e8s.geo.text import glyph_strokes
 from e8s.geo.text_layout import MAX_LAYOUT_CHARS, MAX_LAYOUT_PIECES, layout_text
 from tests.fixtures.fonts import tiny_bytes
@@ -135,6 +146,29 @@ def test_regression_core_layout_refuses_nan_with_schema_error() -> None:
             geo.lay_out_strokes(glyphs, placed, origins, (0.0, 0.0), 0.0, **FRAME)
     with pytest.raises(GeometryError):
         layout_text("I", ["simplex"], NAN, (0.0, 0.0))
+
+
+class _DuckPiece:
+    """A piece by its fields and evaluate method alone, of no class parse_path makes."""
+
+    start = (0.0, 0.0)
+    end = (1.0, 0.0)
+
+    def evaluate(self, u: np.ndarray) -> np.ndarray:
+        """Returns points along the x axis at parameters 0..1."""
+        return np.stack([u, np.zeros_like(u)], axis=1)
+
+
+class _NamedLine(LinePiece):
+    """A subclass of LinePiece."""
+
+
+def test_regression_sample_subpaths_takes_only_parsed_pieces() -> None:
+    for piece in (_DuckPiece(), _NamedLine((0.0, 0.0), (1.0, 0.0))):
+        subpath = Subpath((0.0, 0.0), (piece,), closed=False)  # type: ignore[arg-type]  # on purpose
+        with pytest.raises(GeometryError) as caught:
+            sample_subpaths([subpath])
+        assert caught.value.context == {"piece": type(piece).__name__}
 
 
 def test_regression_lone_surrogates_show_as_replacement_characters() -> None:

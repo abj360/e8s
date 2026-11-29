@@ -20,6 +20,7 @@ Contains:
     svg_arcs_that_fit_their_chord(): records the center and angles of arcs that fit exactly
     text_with_lone_surrogates(): records the errors of text holding a lone surrogate
     svg_piece_parameter_types(): records what evaluate does with parameters of each type
+    svg_pieces_of_other_classes(): records what sampling does with pieces parse_path never makes
     svg_parse_timed(): parses every stroke of every bundled font, timed
     text_outline_for_every_bundled_font(): lays out every glyph of every bundled font
     text_layout_timed(): lays out lines of curved and straight text, timed
@@ -28,10 +29,12 @@ Contains:
     TEXT_CASES: the cases above
 """
 
+import importlib
 import json
 import math
 import random
 from collections.abc import Callable, Mapping
+from functools import partial
 from types import ModuleType
 from typing import Any
 
@@ -331,6 +334,50 @@ def svg_piece_parameter_types(e8s: ModuleType) -> Mapping[str, Output]:
     return {"evaluate": records}
 
 
+class _DuckPiece:
+    """A piece by its fields and evaluate method alone."""
+
+    start = (0.0, 0.0)
+    end = (1.0, 0.0)
+
+    def evaluate(self, u: np.ndarray) -> np.ndarray:
+        """Returns points along the x axis at parameters 0..1."""
+        return np.stack([u, np.zeros_like(u)], axis=1)
+
+
+# Any: the piece and the module are the e8s module's own objects.
+def _sampled(strokes: ModuleType, subpath: Any) -> object:
+    return strokes.sample_subpaths([subpath])[0]
+
+
+def _evaluated(piece: Any) -> object:
+    return piece.evaluate(np.array([0.0, 1.0]))
+
+
+def svg_pieces_of_other_classes(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records what sampling and evaluating do with a duck-typed piece and a piece subclass.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: Per piece, the sampled shape or the error's class and context, and the same
+            for the subclass's own evaluate.
+    """
+    strokes = importlib.import_module("e8s.geo.font_strokes")
+    named = type("NamedLine", (e8s.LinePiece,), {})
+    records: list[JsonValue] = []
+    for piece in (_DuckPiece(), named((0.0, 0.0), (1.0, 0.0))):
+        subpath = e8s.Subpath((0.0, 0.0), (piece,), closed=False)
+        calls = (partial(_sampled, strokes, subpath), partial(_evaluated, piece))
+        for call in calls:
+            try:
+                records.append(list(np.asarray(call()).shape))
+            except Exception as error:
+                records.append(describe(error))
+    return {"pieces": records}
+
+
 def _bundled_strokes(e8s: ModuleType) -> list[str]:
     registry = e8s.bundled_fonts()
     return [
@@ -525,6 +572,7 @@ TEXT_CASES = (
     _case(svg_arcs_that_fit_their_chord),
     _case(text_with_lone_surrogates),
     _case(svg_piece_parameter_types),
+    _case(svg_pieces_of_other_classes),
     _case(svg_parse_timed, timed=True),
     _case(text_outline_for_every_bundled_font),
     _case(text_layout_timed, timed=True),
