@@ -34,7 +34,6 @@ from e8s.show.locks import require_unlocked
 from e8s.show.migrate import ReportBuilder
 from e8s.show.models import Pin, Show
 from e8s.show.pinning import pin, pin_key, unpin
-from e8s.show.storage import ROOT_REVISION
 from e8s.show.structured import COMMENTS_DOC, decode_comments
 from e8s.show.tree_items import changes_alone
 from e8s.show.workspace import Workspace
@@ -225,12 +224,13 @@ def events_since(ws: Workspace, revision: str) -> list[CanvasEvent]:
     Events are derived from the items each revision changed. What a revision changed is read
     from the blob digests of its tree and its parent's, never from its stored record, and only
     the documents it changed are decoded: a revision that changed no show document decodes
-    nothing. A revision that changed show.json, the cast or a set's ID, or that is stored in an
-    older format or layout, is compared as two whole shows instead. Replaying the events
-    with apply_event() on the show at `revision` reproduces each later placement, form, path and
-    count edit. Structural edits (sets added or removed, cast or sheet changes) show up in
-    changelog() only. Replaying a log that holds unpin events or pin replacements needs
-    `force=True` in apply_event().
+    nothing. `revision` itself is found in the log, not decoded, so its documents that no later
+    revision changed are never read. A revision that changed show.json, the cast or a set's ID,
+    or that is stored in an older format or layout, is compared as two whole shows instead.
+    Replaying the events with apply_event() on the show at `revision` reproduces each later
+    placement, form, path and count edit. Structural edits (sets added or removed, cast or sheet
+    changes) show up in changelog() only. Replaying a log that holds unpin events or pin
+    replacements needs `force=True` in apply_event().
 
     Args:
         ws: Workspace on the show.
@@ -238,10 +238,21 @@ def events_since(ws: Workspace, revision: str) -> list[CanvasEvent]:
 
     Returns:
         events: Pin, path, count, placement, form and comment events of each later revision.
+
+    >>> from datetime import UTC, datetime
+    >>> from e8s.examples import two_set_show
+    >>> from e8s.show.collab_models import CountsOp
+    >>> from e8s.show.memory_backend import InMemoryRepository
+    >>> from e8s.show.show_io import load_show, save_show
+    >>> from e8s.show.workspace import open_workspace
+    >>> ws = open_workspace(InMemoryRepository(), "s")
+    >>> base = save_show(ws, two_set_show(), datetime(2026, 11, 29, tzinfo=UTC)).id
+    >>> edited = apply_change(load_show(ws), [CountsOp(set_id="2", counts=6)])
+    >>> _ = save_show(ws, edited, datetime(2026, 11, 29, 0, 5, tzinfo=UTC))
+    >>> [e.kind for e in events_since(ws, base)]
+    ['set_counts']
     """
     log = revisions_after(ws.show_id, ws.repo.revisions(ws.show_id), revision)
-    if revision != ROOT_REVISION:
-        ws.show_at(revision)
     events: list[CanvasEvent] = []
     for r in log:
         changed = changed_paths(ws.tree_at(r.parent), ws.tree_at(r.id))
