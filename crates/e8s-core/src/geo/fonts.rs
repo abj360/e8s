@@ -9,7 +9,7 @@
 //!     check_font_strokes(): checks every stroke of every glyph of a font, glyph by glyph
 
 use super::font_strokes::{sample_subpaths, stroke_length};
-use super::svg::{Subpath, parse_path};
+use super::svg::{Subpath, parse_path_text};
 use crate::base::caps::require_size;
 use crate::base::text::{TextHost, str_repr};
 use crate::base::{ContextValue, CoreError, CoreResult, ErrorCode, ErrorKind};
@@ -83,8 +83,7 @@ fn parse_glyph(
             shown: shown.clone(),
             stroke,
         };
-        let chars: Vec<char> = d.chars().collect();
-        let subpaths = parse_path(host, &chars).map_err(|err| {
+        let subpaths = parse_path_text(host, d).map_err(|err| {
             if err.kind() != ErrorKind::Schema {
                 return err;
             }

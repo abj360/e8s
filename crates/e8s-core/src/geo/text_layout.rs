@@ -21,7 +21,7 @@
 use super::errors::reject_nan;
 use super::native::SvgPiece;
 use super::numeric::Point;
-use super::svg::{Subpath, parse_path};
+use super::svg::{Subpath, parse_path_text};
 use super::text_matrix::{Flags, Matrix, map_point, mat_mul, rotation, scale, translation};
 use crate::base::caps::require_size;
 use crate::base::text::{TextHost, str_repr};
@@ -149,8 +149,7 @@ fn unplaced(glyph: usize, line: usize) -> CoreError {
 fn parse_strokes(host: &dyn TextHost, glyph: &LayoutGlyph) -> CoreResult<Vec<Subpath>> {
     let mut strokes = Vec::with_capacity(glyph.strokes.len());
     for d in &glyph.strokes {
-        let chars: Vec<char> = d.chars().collect();
-        let mut subpaths = parse_path(host, &chars)?;
+        let mut subpaths = parse_path_text(host, d)?;
         if subpaths.len() != 1 {
             return Err(CoreError::new(
                 ErrorKind::Font,

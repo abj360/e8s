@@ -3,6 +3,7 @@
 //! Contains:
 //!     Subpath: the pieces of one M…(Z) run
 //!     parse_path(): parses path data into subpaths, supporting M L H V C S Q T A Z
+//!     parse_path_text(): parses path data held as text, its length checked before it is copied
 
 use super::native::SvgPiece;
 use super::numeric::{Point, dist};
@@ -12,6 +13,7 @@ use crate::base::caps::{MAX_TEXT_CHARS, require_size};
 use crate::base::text::TextHost;
 use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 
+const PATH_CHARS: &str = "SVG path data characters";
 const LEADING_MOVE_HINT: &str = "begin path data with M or m, then x and y";
 
 /// The pieces of one subpath: the run from an M command to the next M, or to a Z.
@@ -243,7 +245,7 @@ fn too_few_numbers(command: char, count: usize) -> CoreError {
 /// command, a number outside the float range, or an arc too large or small to evaluate.
 pub fn parse_path(host: &dyn TextHost, chars: &[char]) -> CoreResult<Vec<Subpath>> {
     let length = i64::try_from(chars.len()).unwrap_or(i64::MAX);
-    require_size(length, MAX_TEXT_CHARS, "SVG path data characters")?;
+    require_size(length, MAX_TEXT_CHARS, PATH_CHARS)?;
     let tokens = tokenize(host, chars)?;
     if let Some(first) = tokens.first()
         && !matches!(first.command, Some('M' | 'm'))
@@ -296,6 +298,18 @@ pub fn parse_path(host: &dyn TextHost, chars: &[char]) -> CoreResult<Vec<Subpath
     Ok(builder.subpaths)
 }
 
+/// Parses SVG path data held as text, checking its length in characters before copying it.
+///
+/// # Errors
+///
+/// Returns the errors of `parse_path`, the length error before any copy.
+pub fn parse_path_text(host: &dyn TextHost, d: &str) -> CoreResult<Vec<Subpath>> {
+    let length = i64::try_from(d.chars().count()).unwrap_or(i64::MAX);
+    require_size(length, MAX_TEXT_CHARS, PATH_CHARS)?;
+    let chars: Vec<char> = d.chars().collect();
+    parse_path(host, &chars)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +318,18 @@ mod tests {
     fn parsed(d: &str) -> CoreResult<Vec<Subpath>> {
         let chars: Vec<char> = d.chars().collect();
         parse_path(&StdText, &chars)
+    }
+
+    #[test]
+    fn oversized_text_is_refused_by_its_length() {
+        let d = format!("M0 0{}", " ".repeat(1_000_000));
+        let Err(err) = parse_path_text(&StdText, &d) else {
+            unreachable!("oversized path data was parsed");
+        };
+        assert_eq!(
+            err.message(),
+            "SVG path data characters would need 1000004, over the cap of 1000000"
+        );
     }
 
     #[test]
