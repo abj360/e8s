@@ -8,7 +8,7 @@ Contains:
     require_known_path(): refuses a path outside KNOWN_ROOTS, including look-alike paths, paths
         under RESERVED_ROOTS, Windows device names in writes and any name under `/cast/` but
         cast.json
-    blob_digest(): returns the SHA-256 hex digest blobs are addressed by
+    blob_digest(): re-exports the SHA-256 hex digest blobs are addressed by
     LazyBlobs: maps paths to blob bytes, reading each blob only when its path is looked up
     LazyBlobs.cached(): returns the tree reading each blob through a bounded cache
     LazyBlobs.digests: returns the content digest of each path's blob
@@ -21,7 +21,6 @@ Contains:
     require_valid_tree(): checks byte trees the same way, without a cache
 """
 
-import hashlib
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import partial
@@ -32,6 +31,7 @@ from e8s.core.error_codes import ErrorCode
 from e8s.core.error_context import bounded_repr
 from e8s.core.errors import SchemaError, StorageError
 from e8s.core.ids import WINDOWS_DEVICE_NAMES, check_id, is_device_name
+from e8s.show.blob_digests import blob_digest as blob_digest
 from e8s.show.decode_cache import DecodeCache
 from e8s.show.document_paths import CAST_DOC
 from e8s.show.documents import (
@@ -159,11 +159,6 @@ def require_known_path(path: str, *, is_write: bool = True) -> None:
             context={"path": path, "allowed": [CAST_DOC]},
             code=ErrorCode.BAD_PATH,
         )
-
-
-def blob_digest(data: bytes | memoryview) -> str:
-    """Returns the SHA-256 hex digest blobs and assets are addressed by."""
-    return hashlib.sha256(data).hexdigest()
 
 
 class LazyBlobs(Mapping[str, bytes]):
