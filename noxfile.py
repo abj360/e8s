@@ -139,7 +139,7 @@ RUSTFUZZ_USAGE = f"usage: nox -s rustfuzz -- [{'|'.join(FUZZ_TARGETS)}] [--secon
 MUTANTS_SCRIPT = "scripts/run_mutants.py"
 NOTICES_SCRIPT = "scripts/gen_third_party_notices.py"
 CARGO_TOOLS_MARK = "cargo_tools"
-CARGO_TOOLS_TESTS = "tests/unit/tooling/test_third_party_notices.py"
+CARGO_TOOLS_TESTS = "tests/unit/tooling"
 # maturin passes these on macOS; a plain cargo link of a Python extension needs them there.
 MACOS_EXTENSION_LINK_ARGS = ("-C", "link-arg=-undefined", "-C", "link-arg=dynamic_lookup")
 # macOS keeps line tables in a dSYM only when packed; llvm-objdump reads it beside the library.
