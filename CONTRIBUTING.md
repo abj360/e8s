@@ -58,11 +58,13 @@ docker compose -f docker/docker-compose.yml up --build
 | Property (Hypothesis) | `tests/property/`                         | `uv run pytest tests/property` |
 | Golden replays        | `tests/golden/`                           | `uv run pytest -m golden`      |
 | Doctests              | every public function                     | included in `uv run pytest`    |
+| Benchmarks            | `tests/bench/`                            | `uv run nox -s bench`          |
 
 - Tests assert real behavior and must be able to fail. Mocks must be able to fail too.
 - Every bug fix starts with a failing regression test whose name begins with `test_regression_`. Never delete it.
 - Golden fixtures change only on purpose: `E8S_UPDATE_GOLDEN=1 uv run pytest -m golden`, then a human reviews the diff.
 - Warnings are errors.
+- A benchmark row that gates on an absolute wall-clock budget multiplies that budget by a runner factor: the session times the fixed workload in `tests/bench/runner_scale.py` and divides by the reference time in `tests/bench/runner_reference.json`. The reference machine is the nightly's GitHub-hosted ubuntu-24.04 runner, the machine the budgets were set for; a faster machine such as a developer's Mac gets factor 1.0, so its budgets stay as strict. The factor is never below 1.0; above 3.0 the gating rows fail. While the reference is provisional (measured off the nightly runner), CI keeps every budget unscaled and logs `W: reference is provisional; budgets unscaled on CI`. Ratio rows and recorded targets are not scaled. The summary prints the factor and each scaled budget, plus a `W:` line while the reference is provisional or the Python minor differs from the reference's. Each nightly logs five `runner-reference:` lines before the bench. To re-record, for example after bumping `WORKLOAD_VERSION`, run the nightly on the branch, save those lines to a log and run `uv run python -m scripts.runner_reference --write <log> --recorded-on "<runner>" --date <YYYY-MM-DD>`.
 - Branch coverage of `e8s` has a floor in `COVERAGE_FLOOR` in `noxfile.py`, enforced by `nox -s tests`: 96% (measured 96.34% on 2026-11-14, rounded down). The floor never decreases: raise it when coverage rises, and add tests instead of lowering it.
 
 ## Pre-merge checklist

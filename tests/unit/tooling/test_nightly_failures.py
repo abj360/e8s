@@ -8,6 +8,8 @@ Contains:
         bench each run unless the run is cancelled or uv sync failed, and no step tolerates its
         own failure
     step_script(): returns the block of one step's `run: |` or `run: >` script
+    test_nightly_logs_the_runner_reference_before_the_bench: five fresh-process timings of the
+        reference workload and their summary, gated like the checks, right before the bench
     job_permissions(): reads one job's permissions, comments dropped
     test_regression_each_nightly_reports_from_main_only: each nightly workflow ends with a report
         job that needs its check job, runs only on main, and alone may write issues
@@ -60,6 +62,16 @@ NOX_SESSION = re.compile(r"\bnox -s (\w+)")
 SYNCED = "${{ !cancelled() && steps.sync.outcome == 'success' }}"
 SYNC_STEP = "id: sync\n        run: uv sync --locked\n"
 NIGHTLY_JOB_NAME = "tests, slow, fuzz and large benchmarks"
+REFERENCE_STEP_NAME = "runner reference"
+REFERENCE_SCRIPT = """log="$RUNNER_TEMP/runner-reference.log"
+for _ in 1 2 3 4 5; do
+  line="$(uv run python -m scripts.runner_reference)"
+  echo "$line"
+  echo "$line" >> "$log"
+done
+uv run python -m scripts.runner_reference --summarize "$log"
+"""
+BENCH_STEP_RUN = "uv run nox -s bench -- --tier L"
 CHECK_JOBS = {
     NIGHTLY_WORKFLOW: NIGHTLY_JOB,
     NIGHTLY_CORE_WORKFLOW: "core",
@@ -211,6 +223,19 @@ def step_script(step: str) -> str:
             break
         block.append(line.removeprefix(indent))
     return "\n".join(block).rstrip() + "\n"
+
+
+def test_nightly_logs_the_runner_reference_before_the_bench() -> None:
+    steps = job_steps(ci_job(_read(NIGHTLY_WORKFLOW), NIGHTLY_JOB))
+    named = [step for step in steps if step_value(step, "name") == REFERENCE_STEP_NAME]
+    assert len(named) == 1
+    reference = named[0]
+    assert step_value(reference, "if") == SYNCED
+    assert step_script(reference) == REFERENCE_SCRIPT
+    assert "${{" not in step_script(reference)
+    following = steps[steps.index(reference) + 1]
+    assert step_value(following, "run") == BENCH_STEP_RUN
+    assert steps.index(reference) > steps.index(SYNC_STEP)
 
 
 def job_permissions(job: str) -> dict[str, str]:
