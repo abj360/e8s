@@ -805,13 +805,27 @@ the save re-encoded nearly the whole show.
   still safe: an entry is used only while its referents are the very objects asked about.
   show.json's field values (strings, tuples) cannot be referenced weakly; their entries hold
   them, and at most 4 such entries are kept.
-- **Bounded by groups, not bytes.** Entries, and the contents seeding checked, are capped at
+- **Bounded by groups, not bytes.** Each `DocumentRepository` owns one cache, and the cap is
+  per cache, not per process. Entries, and the contents seeding checked, are capped at
   4 x (4 + 3 x `MAX_SETS`) = 12,016 groups each, least recently used first out. One show at
-  the caps has at most 3,004 groups, so it always fits. Measured with `tracemalloc` at
-  300 x 1,000, an entry and its checked content take 1.4 KiB together, 4.2 MB for the show's
-  3,002 groups. Counting each at 1.5 KiB, with no string shared, the cache stays under about
-  35 MiB. The old cache held 64 MiB of encoded bytes (67.6 MB traced at 300 x 1,000), plus the
-  source objects of every cached group.
+  the caps has at most 3,004 groups, so it always fits. The caps count entries, not bytes.
+  Measured with `tracemalloc` at 300 x 1,000, an entry and its checked content average 1.4 KiB
+  together, 4.2 MB for the show's 3,002 groups. That is an average, not a bound: a forms group
+  adds about 130 bytes per form beyond the first, and forms per set have no cap. At about
+  1.5 KiB per entry and per content, both caps full come to about 35 MiB per repository; sets
+  with many forms raise that. The 4 held show.json entries keep up to 4 versions of the
+  show-level fields alive. The old cache held 64 MiB of encoded bytes (67.6 MB traced at
+  300 x 1,000), plus the source objects of every cached group.
+- **The planned interface changed.** The Phase 3 plan names `EncodeCache(max_bytes:
+int = ENCODE_CACHE_BYTES)` holding encoded bytes. The cache is now
+  `EncodeCache(max_groups: int = ENCODE_CACHE_GROUPS)` with `changed(show, stored_digests,
+only=None)` and `seed(...)`; `ENCODE_CACHE_BYTES` and `documents()` are gone, and
+  `encode_show` takes no `cache`. None of these names is public.
+- **Seeding reads the revision the show came from.** `load_show_at(ws, revision)` seeded the
+  cache from the workspace head's tree, so after the head's contents were checked, an older
+  show's objects were recorded with the head's digests, and putting an older set back into the
+  head show and saving dropped the restore. This predates the digest cache. The seed now reads
+  the tree of the revision the show was decoded at.
 - **The canonical check before a save** asks the same cache. It encodes a base document only
   when the cache lacks its sources.
 - **The commit check still validates the whole show.** Decision 9's second point does not ship

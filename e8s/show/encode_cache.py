@@ -11,10 +11,14 @@ every other object, so only that set's documents are encoded, whatever the size 
 Memory: an entry holds digests and weak references, never the encoded bytes and never a source
 object, so the cache keeps no show alive and an entry leaves as soon as one of its sources is
 freed. show.json's field values cannot be referenced weakly; its entries hold them, and at most
-`SHOW_DOC_ENTRIES` are kept. Entries are capped at `ENCODE_CACHE_GROUPS`, four shows' worth of
-groups at `MAX_SETS`, least recently used first out, and so are the contents seeding checked.
-An entry and a checked content take at most about 1.5 KiB each, so the cache stays under about
-35 MiB whatever the shows; one show of 300 spots and 1,000 sets needs 3,002 of each, 8.6 MiB.
+`SHOW_DOC_ENTRIES` are kept, holding up to that many versions of the show-level fields. Each
+cache, one per repository, caps its entries at `ENCODE_CACHE_GROUPS`, four shows' worth of
+groups at `MAX_SETS`, least recently used first out, and caps the contents seeding checked the
+same way. The caps count entries, not bytes. Measured at 300 spots and 1,000 sets, an entry
+with its checked content averages 1.4 KiB, 4.2 MB for that show's 3,002 groups; a forms group
+adds about 130 bytes per form beyond the first (a weak reference and an identity), and forms
+per set have no cap, so the worst case grows with the forms of the cached sets. With about
+1.5 KiB per entry and per content, both caps full come to about 35 MiB per repository.
 
 A show decoded from storage holds new objects, so seeding records its stored digests under
 their identities, but only where encoding them gives back exactly the stored bytes. That is

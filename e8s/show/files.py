@@ -277,7 +277,8 @@ def show_changes(
         base: Reads a set as the base revision holds it.
         cache: Digests of documents encoded before, keyed by the identity of their sources.
         digests: Blob digest of each path of `tree`, so a cache compares without reading
-            blobs; computed from `tree` when None.
+            blobs. When None and a cache is given, every document of `tree` is read and
+            hashed, which costs the whole tree.
 
     Returns:
         changes: Stored path to new bytes, or None to delete.
