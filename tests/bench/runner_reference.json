@@ -2,12 +2,17 @@
   "workload": "lcg-loop-and-sort",
   "version": 1,
   "digest": "784c62452e70bfb5cc010a6e77edfffe935a0133d0dd4068fee0916083a93b86",
-  "seconds": 0.22871916694566607,
-  "runs": [0.22871916694566607],
+  "seconds": 0.27407394500005466,
+  "runs": [
+    0.27436727500003144, 0.2747046599999976, 0.2750526320000972, 0.2751162839999779,
+    0.27576476700005514, 0.23212794700020822, 0.2324785820001125, 0.23490710499982015,
+    0.24247721100027775, 0.23317252200013172, 0.27447570300000734, 0.27407394500005466,
+    0.2746733139999833, 0.2681457239998508, 0.27140089099998477
+  ],
   "rounds": 10,
   "statistic": "median of the per-run minimums; each run is a fresh process timing the fastest of 10 rounds after one warm-up call",
-  "recorded_on": "Apple M4 MacBook Air (Mac16,12), macOS 26.6.2, on battery; not the nightly runner",
-  "python": "3.14.8",
+  "recorded_on": "GitHub-hosted ubuntu-24.04 runner",
+  "python": "3.14.10",
   "recorded": "2026-11-29",
-  "provisional": true
+  "provisional": false
 }
