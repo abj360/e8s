@@ -759,3 +759,32 @@ that never replaces a name, and creates files in place only where no such rename
   created in place (the crash test's count, which includes the probes); a later commit makes 34,
   26 and 27. The crash test runs 24 exhaustive cases (4 scenarios, 3 modes, 2 crash kinds) in
   about 6 s on 6 workers.
+
+### Addendum 2026-11-28: one revision is read by ID without the log
+
+Decision 13's protocol listing gains a seventh method, `revision(show_id, revision_id) ->
+Revision`. Before it, `DocumentRepository.get_revision` scanned `log()`, so a no-op write at the
+head, `preview_proposal` and `accept` on an old base, and `revert` read every slot and record:
+about 2,000 files and 71 ms at 1,000 revisions on macOS (320 ms in the Phase 3 scenario, whose
+records are larger).
+
+- **Files.** The record names its seq (decision 3), so no index is added and the format does
+  not change. `revision()` reads the record, the slot it names and the slot before, and checks
+  them as `log()` checks that slot: the slot holds the record's revision, its parent is the
+  revision of the slot before, the record's ID recomputes outside the legacy prefix, the
+  legacy digest holds inside it, the last slot is reread while torn, and the history cap
+  applies. That is 3 file reads on a warm backend and 5 on a cold one, at any history length.
+- **Misses read the log.** An unknown, malformed or other show's ID, and a record whose slot
+  holds another revision (a lost commit's record), fall back to `log()`, so the error is the log
+  lookup's: `UnknownRefError` with close matches, or the `CORRUPT` the log read raises.
+- **Memory** looks up its per-show index; **layout 1** walks its chain, as its `head()` does.
+- **Required, not defaulted.** A protocol gives a structural implementer no default method, and
+  a `getattr` fallback that scans the log would hide exactly the O(n) read this removes. A
+  backend with no faster lookup returns `revision_in_log(show_id, self.log(show_id),
+revision_id)`. The kit's `revision_matches_log` check fails a backend whose `revision()`
+  differs from `log()` or is missing.
+- **Damage elsewhere.** `get_revision` no longer fails when another revision's slot or record is
+  damaged; `log()`, `revisions()` and `fsck` still report it, and `tree()` and `read()` already
+  behaved so.
+- **Still O(n).** `events_since` and `changelog` read the whole log once (twice before): they
+  need the revisions after `since`, and `Repository.revisions()` takes no `since`.
