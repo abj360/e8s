@@ -22,7 +22,7 @@ use pyo3::types::{PyList, PyString, PyTuple};
 
 use super::convert::svg_piece;
 use crate::base::host::{code_points_of, run};
-use crate::errors::{guard, to_py_err};
+use crate::errors::{guard, loaded, to_py_err};
 
 const LINE: u8 = 0;
 const QUAD: u8 = 1;
@@ -122,22 +122,49 @@ fn svg_subpaths<'py>(d: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyList>> {
     Ok(records)
 }
 
-/// Reads piece parameters as float64: a 1-D array of any real dtype, or a sequence of numbers.
+/// The numpy dtype kinds of real numbers: bool, signed and unsigned integers, floats.
+const REAL_KINDS: &str = "biuf";
+const OBJECT_KIND: &str = "O";
+
+fn not_real(u: &Bound<'_, PyAny>) -> PyErr {
+    let type_name = u
+        .get_type()
+        .name()
+        .map_or_else(|_| "?".to_owned(), |n| n.to_string());
+    let err = CoreError::new(
+        ErrorKind::Schema,
+        ErrorCode::Schema,
+        format!("piece parameters must be a 1-D array of real numbers, got {type_name}"),
+        "pass u as a 1-D array or a sequence of numbers from 0 to 1",
+    )
+    .with_context("type", type_name);
+    to_py_err(u.py(), &err)
+}
+
+/// Tells whether every item of an object array is a real number (`numbers.Real`).
+fn holds_only_reals(array: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let real = loaded(array.py(), "numbers")?.getattr("Real")?;
+    for item in array.try_iter()? {
+        if !item?.is_instance(&real)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Reads piece parameters as float64: a 1-D array of a real dtype (or of real Python numbers),
+/// or a sequence of real numbers. Text, None, complex and other values are refused with
+/// SchemaError; an error raised while numpy reads `u` comes through as it was raised.
 fn parameters<'py>(u: &Bound<'py, PyAny>) -> PyResult<PyArrayLike1<'py, f64, AllowTypeChange>> {
-    u.extract().map_err(|_| {
-        let type_name = u
-            .get_type()
-            .name()
-            .map_or_else(|_| "?".to_owned(), |n| n.to_string());
-        let err = CoreError::new(
-            ErrorKind::Schema,
-            ErrorCode::Schema,
-            format!("piece parameters must be a 1-D array of real numbers, got {type_name}"),
-            "pass u as a 1-D array or a sequence of numbers from 0 to 1",
-        )
-        .with_context("type", type_name);
-        to_py_err(u.py(), &err)
-    })
+    let array = loaded(u.py(), "numpy")?.call_method1("asarray", (u,))?;
+    let ndim: usize = array.getattr("ndim")?.extract()?;
+    let kind: String = array.getattr("dtype")?.getattr("kind")?.extract()?;
+    let is_real = REAL_KINDS.contains(kind.as_str())
+        || (kind == OBJECT_KIND && ndim == 1 && holds_only_reals(&array)?);
+    if ndim != 1 || kind.len() != 1 || !is_real {
+        return Err(not_real(u));
+    }
+    array.extract()
 }
 
 /// Returns a parsed piece's points at parameters 0..1 as an (N, 2) float64 array; the

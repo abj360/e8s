@@ -42,7 +42,7 @@ class LinePiece:
     start: Point
     end: Point
 
-    def evaluate(self, u: FloatArray) -> Points:
+    def evaluate(self, u: npt.ArrayLike) -> Points:
         """Returns points at parameters 0..1."""
         return svg_piece_points(self, u)
 
@@ -65,7 +65,7 @@ class QuadPiece:
     control: Point
     end: Point
 
-    def evaluate(self, u: FloatArray) -> Points:
+    def evaluate(self, u: npt.ArrayLike) -> Points:
         """Returns points at parameters 0..1."""
         return svg_piece_points(self, u)
 
@@ -90,7 +90,7 @@ class CubicPiece:
     c2: Point
     end: Point
 
-    def evaluate(self, u: FloatArray) -> Points:
+    def evaluate(self, u: npt.ArrayLike) -> Points:
         """Returns points at parameters 0..1."""
         return svg_piece_points(self, u)
 
@@ -123,7 +123,7 @@ class ArcPiece:
     theta1_deg: float
     dtheta_deg: float
 
-    def evaluate(self, u: FloatArray) -> Points:
+    def evaluate(self, u: npt.ArrayLike) -> Points:
         """Returns points at parameters 0..1."""
         return svg_piece_points(self, u)
 

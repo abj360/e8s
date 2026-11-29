@@ -21,6 +21,8 @@ Contains:
         even one with an evaluate method or a subclass, with GeometryError
     test_regression_overflowing_stroke_raises_font_error_without_a_warning: refuses a stroke
         that overflows while sampled with FontError, never a numpy RuntimeWarning first
+    test_regression_piece_evaluate_refuses_non_numeric_parameters: refuses text, None, complex
+        and other non-real parameters, and lets an error raised while reading them through
     test_regression_lone_surrogates_show_as_replacement_characters: names a lone surrogate in
         path data or a simplex lookup as U+FFFD, at its own position
 """
@@ -28,6 +30,7 @@ Contains:
 import tracemalloc
 import warnings
 from collections.abc import Callable
+from decimal import Decimal
 
 import numpy as np
 import pytest
@@ -151,6 +154,42 @@ def test_regression_core_layout_refuses_nan_with_schema_error() -> None:
         layout_text("I", ["simplex"], NAN, (0.0, 0.0))
 
 
+REAL_OBJECTS = (
+    np.array([0.0, 1.0], dtype=object),
+    np.array([0, 1], dtype=np.float16),
+    np.array([0, 1], dtype=np.uint8),
+)
+NON_REAL_PARAMETERS = (
+    ["0", "1"],
+    np.array(["0", "1"]),
+    [None, 1.0],
+    np.array([None, 1.0], dtype=object),
+    np.array([0j, 1 + 0j]),
+    [0j, 1 + 0j],
+    [Decimal(0), Decimal(1)],
+)
+
+
+class _Unreadable:
+    """An array-like whose conversion runs out of memory."""
+
+    def __array__(self, dtype: object = None, copy: object = None) -> np.ndarray:
+        """Raises MemoryError, as a huge conversion would."""
+        raise MemoryError
+
+
+def test_regression_piece_evaluate_refuses_non_numeric_parameters() -> None:
+    for piece in PIECES:
+        expected = piece.evaluate(np.array([0.0, 1.0]))
+        for u in REAL_OBJECTS:
+            np.testing.assert_array_equal(piece.evaluate(u), expected)
+        for refused in NON_REAL_PARAMETERS:
+            with pytest.raises(SchemaError):
+                piece.evaluate(refused)  # type: ignore[arg-type]  # refused types on purpose
+        with pytest.raises(MemoryError):
+            piece.evaluate(_Unreadable())
+
+
 class _DuckPiece:
     """A piece by its fields and evaluate method alone, of no class parse_path makes."""
 
@@ -216,9 +255,9 @@ def test_regression_piece_evaluate_takes_any_real_parameter_array() -> None:
     for piece in PIECES:
         expected = piece.evaluate(np.array([0.0, 1.0]))
         for u in REAL_PARAMETERS:
-            points = piece.evaluate(u)  # type: ignore[arg-type]  # array-likes on purpose
+            points = piece.evaluate(u)
             assert points.dtype == np.float64
             np.testing.assert_array_equal(points, expected)
         for refused in REFUSED_PARAMETERS:
             with pytest.raises(SchemaError):
-                piece.evaluate(refused)  # type: ignore[arg-type]  # refused shapes on purpose
+                piece.evaluate(refused)

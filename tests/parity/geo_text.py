@@ -36,6 +36,7 @@ import math
 import random
 import warnings
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 from functools import partial
 from types import ModuleType
 from typing import Any
@@ -305,6 +306,15 @@ PARAMETER_INPUTS: tuple[tuple[str, Any], ...] = (
     ("zero_d", np.array(0.5)),
     ("two_d", np.array([[0.0, 0.5]])),
     ("scalar", 0.5),
+    ("str_list", ["0", "1"]),
+    ("str_array", np.array(["0", "1"])),
+    ("none_list", [None, 1.0]),
+    ("complex_array", np.array([0j, 1 + 0j])),
+    ("complex_list", [0j, 1 + 0j]),
+    ("decimal_list", [Decimal(0), Decimal(1)]),
+    ("object_floats", np.array([0.0, 1.0], dtype=object)),
+    ("float16", np.array([0, 1], dtype=np.float16)),
+    ("uint8", np.array([0, 1], dtype=np.uint8)),
 )
 PIECE_FIELDS: tuple[tuple[str, tuple[Any, ...]], ...] = (
     ("LinePiece", ((0.0, 0.0), (2.0, 1.0))),

@@ -545,10 +545,12 @@ expect = { errors = [
 [[case]]
 name = "geo.svg_piece_parameter_types"
 reason = """\
-  every piece kind's evaluate takes a 1-D array of any real dtype, or a sequence of numbers, and \
-  returns float64 points; a 0-d array, a scalar or a 2-D array raises SchemaError. v0.4.0 \
-  broadcast those for LinePiece only, raised TypeError, IndexError or AxisError for the other \
-  kinds and for lists to them, and returned float32 points from ArcPiece for float32 input"""
+  every piece kind's evaluate takes a 1-D array of a real dtype, or a sequence of real numbers, \
+  and returns float64 points; a 0-d array, a scalar, a 2-D array, text, None, complex numbers \
+  and Decimals raise SchemaError. v0.4.0 broadcast scalars, 0-d and 2-D input for LinePiece \
+  only, raised TypeError, UFuncTypeError, IndexError or AxisError for the rest, returned \
+  complex or object points for complex or object input to LinePiece, QuadPiece and CubicPiece, \
+  and float32 or float16 points from ArcPiece for such input"""
 expect = { evaluate = [
   ["LinePiece", "int64", [2, 2], "float64"],
   ["LinePiece", "float32", [2, 2], "float64"],
@@ -560,6 +562,15 @@ expect = { evaluate = [
   ["LinePiece", "zero_d", "SchemaError"],
   ["LinePiece", "two_d", "SchemaError"],
   ["LinePiece", "scalar", "SchemaError"],
+  ["LinePiece", "str_list", "SchemaError"],
+  ["LinePiece", "str_array", "SchemaError"],
+  ["LinePiece", "none_list", "SchemaError"],
+  ["LinePiece", "complex_array", "SchemaError"],
+  ["LinePiece", "complex_list", "SchemaError"],
+  ["LinePiece", "decimal_list", "SchemaError"],
+  ["LinePiece", "object_floats", [2, 2], "float64"],
+  ["LinePiece", "float16", [2, 2], "float64"],
+  ["LinePiece", "uint8", [2, 2], "float64"],
   ["QuadPiece", "int64", [2, 2], "float64"],
   ["QuadPiece", "float32", [2, 2], "float64"],
   ["QuadPiece", "bool", [2, 2], "float64"],
@@ -570,6 +581,15 @@ expect = { evaluate = [
   ["QuadPiece", "zero_d", "SchemaError"],
   ["QuadPiece", "two_d", "SchemaError"],
   ["QuadPiece", "scalar", "SchemaError"],
+  ["QuadPiece", "str_list", "SchemaError"],
+  ["QuadPiece", "str_array", "SchemaError"],
+  ["QuadPiece", "none_list", "SchemaError"],
+  ["QuadPiece", "complex_array", "SchemaError"],
+  ["QuadPiece", "complex_list", "SchemaError"],
+  ["QuadPiece", "decimal_list", "SchemaError"],
+  ["QuadPiece", "object_floats", [2, 2], "float64"],
+  ["QuadPiece", "float16", [2, 2], "float64"],
+  ["QuadPiece", "uint8", [2, 2], "float64"],
   ["CubicPiece", "int64", [2, 2], "float64"],
   ["CubicPiece", "float32", [2, 2], "float64"],
   ["CubicPiece", "bool", [2, 2], "float64"],
@@ -580,6 +600,15 @@ expect = { evaluate = [
   ["CubicPiece", "zero_d", "SchemaError"],
   ["CubicPiece", "two_d", "SchemaError"],
   ["CubicPiece", "scalar", "SchemaError"],
+  ["CubicPiece", "str_list", "SchemaError"],
+  ["CubicPiece", "str_array", "SchemaError"],
+  ["CubicPiece", "none_list", "SchemaError"],
+  ["CubicPiece", "complex_array", "SchemaError"],
+  ["CubicPiece", "complex_list", "SchemaError"],
+  ["CubicPiece", "decimal_list", "SchemaError"],
+  ["CubicPiece", "object_floats", [2, 2], "float64"],
+  ["CubicPiece", "float16", [2, 2], "float64"],
+  ["CubicPiece", "uint8", [2, 2], "float64"],
   ["ArcPiece", "int64", [2, 2], "float64"],
   ["ArcPiece", "float32", [2, 2], "float64"],
   ["ArcPiece", "bool", [2, 2], "float64"],
@@ -590,6 +619,15 @@ expect = { evaluate = [
   ["ArcPiece", "zero_d", "SchemaError"],
   ["ArcPiece", "two_d", "SchemaError"],
   ["ArcPiece", "scalar", "SchemaError"],
+  ["ArcPiece", "str_list", "SchemaError"],
+  ["ArcPiece", "str_array", "SchemaError"],
+  ["ArcPiece", "none_list", "SchemaError"],
+  ["ArcPiece", "complex_array", "SchemaError"],
+  ["ArcPiece", "complex_list", "SchemaError"],
+  ["ArcPiece", "decimal_list", "SchemaError"],
+  ["ArcPiece", "object_floats", [2, 2], "float64"],
+  ["ArcPiece", "float16", [2, 2], "float64"],
+  ["ArcPiece", "uint8", [2, 2], "float64"],
 ] }
 
 
