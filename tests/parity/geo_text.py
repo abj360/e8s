@@ -262,11 +262,13 @@ def svg_arcs_that_fit_their_chord(e8s: ModuleType) -> Mapping[str, Output]:
 SURROGATE_CALLS = (
     ("parse_path", ("M0 0 L\ud800 1 L2 2",)),
     ("parse_path", ("M0 0 A1 1 0 \udc00 1 2 2",)),
+    ("glyph_strokes", ("\ud800", "simplex")),
+    ("glyph_strokes", ("A", "\udc00x")),
 )
 
 
 def text_with_lone_surrogates(e8s: ModuleType) -> Mapping[str, Output]:
-    """Records the errors of path data holding a lone surrogate.
+    """Records the errors of path data and simplex lookups holding a lone surrogate.
 
     Args:
         e8s: The e8s module under test.

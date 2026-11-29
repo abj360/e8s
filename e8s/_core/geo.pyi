@@ -25,12 +25,15 @@ Contains:
     sample_subpaths(): samples parsed subpaths into arrays of points
     stroke_length(): measures the polyline length of sampled points
     check_font_strokes(): checks every stroke of every glyph of a font
+    glyph_strokes(): returns the strokes of one simplex character on the unit grid
+    SIMPLEX, FONTS: the read-only simplex glyph table, and the fonts by name
+    GLYPH_WIDTH, GLYPH_HEIGHT, ADVANCE: the simplex glyph grid and advance
     MAX_FONT_BYTES, MAX_GLYPH_PIECES, MAX_STROKE_PIECES: the font file caps
     SAMPLES_PER_PIECE: the points sampled on each drawn piece of a font stroke
     ARC_FIT_TOL: the relative margin within which arc radii count as reaching the endpoint
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 import numpy.typing as npt
@@ -38,11 +41,16 @@ import numpy.typing as npt
 from e8s.core.types import Point
 from e8s.geo.curve_base import CurveBase
 from e8s.geo.svg import Piece, PieceRecord, Subpath
+from e8s.geo.text import Glyph
 
 __all__ = [
+    "ADVANCE",
     "ARC_FIT_TOL",
     "BREAK_MERGE_TOL_M",
     "DERIVATIVE_STEP",
+    "FONTS",
+    "GLYPH_HEIGHT",
+    "GLYPH_WIDTH",
     "GOLDEN",
     "INITIAL_SPLITS",
     "KNOT_FLOOR",
@@ -55,6 +63,7 @@ __all__ = [
     "PROJECT_REFINE_STEPS",
     "PROJECT_SAMPLES",
     "SAMPLES_PER_PIECE",
+    "SIMPLEX",
     "SPIRAL_SAMPLES_PER_TURN",
     "SPLINE_SAMPLES_PER_SEGMENT",
     "SVG_SAMPLES_PER_PIECE",
@@ -68,6 +77,7 @@ __all__ = [
     "curve_project",
     "curve_tangent_at",
     "curve_to_polyline",
+    "glyph_strokes",
     "sample_stroke",
     "sample_subpaths",
     "stroke_length",
@@ -94,6 +104,11 @@ MAX_GLYPH_PIECES: int
 MAX_STROKE_PIECES: int
 SAMPLES_PER_PIECE: int
 ARC_FIT_TOL: float
+GLYPH_WIDTH: float
+GLYPH_HEIGHT: float
+ADVANCE: float
+SIMPLEX: Mapping[str, Glyph]
+FONTS: Mapping[str, Mapping[str, Glyph]]
 
 def curve_length(curve: CurveBase) -> float: ...
 def curve_point_at(curve: CurveBase, s: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]: ...
@@ -109,3 +124,4 @@ def sample_stroke(d: str) -> list[npt.NDArray[np.float64]]: ...
 def sample_subpaths(subpaths: Sequence[Subpath]) -> list[npt.NDArray[np.float64]]: ...
 def stroke_length(points: npt.NDArray[np.float64]) -> float: ...
 def check_font_strokes(font: str, glyphs: Sequence[tuple[str, Sequence[str]]]) -> None: ...
+def glyph_strokes(char: str, font: str) -> Glyph: ...

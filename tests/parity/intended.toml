@@ -532,10 +532,12 @@ expect = { arcs = [
 [[case]]
 name = "geo.text_with_lone_surrogates"
 reason = """\
-  a lone surrogate in SVG path data shows as U+FFFD in the error's message \
+  a lone surrogate in SVG path data or a simplex lookup shows as U+FFFD in the error's message \
   and context, as in the core's other text errors; v0.4.0 showed the surrogate itself. The \
   class, code, hint and position are unchanged"""
 expect = { errors = [
   "{'error': {'type': 'SchemaError', 'code': 'SCHEMA', 'message': \"bad path data near '\\ufffd 1 L2 2'\", 'hint': 'use SVG commands M L H V C S Q T A Z and plain ASCII numbers', 'context': {'position': 6, 'token': '\\ufffd 1 L2 2'}}}",
   "{'error': {'type': 'SchemaError', 'code': 'SCHEMA', 'message': \"bad path data near '\\ufffd 1 2 2'\", 'hint': 'write each arc flag as the single digit 0 or 1', 'context': {'position': 12, 'token': '\\ufffd 1 2 2'}}}",
+  "{'error': {'type': 'UnknownRefError', 'code': 'UNKNOWN_REF', 'message': \"font 'simplex' has no glyph for '\\ufffd'\", 'hint': \"use A-Z, 0-9, space, '-' or '.'\", 'context': {'char': '\\ufffd'}}}",
+  "{'error': {'type': 'UnknownRefError', 'code': 'UNKNOWN_REF', 'message': \"unknown font '\\ufffdx'\", 'hint': \"use one of ['simplex']\", 'context': {'font': '\\ufffdx'}}}",
 ] }

@@ -10,7 +10,7 @@ Contains:
     test_regression_core_font_check_raises_what_load_font_raises: names the same font, glyph and
         stroke for a bad stroke as load_font does
     test_regression_lone_surrogates_show_as_replacement_characters: names a lone surrogate in
-        path data as U+FFFD, at its own position
+        path data or a simplex lookup as U+FFFD, at its own position
 """
 
 import tracemalloc
@@ -20,9 +20,10 @@ import pytest
 
 from e8s._core import geo
 from e8s.core.caps import MAX_TEXT_CHARS
-from e8s.core.errors import E8sError, FontError, SchemaError
+from e8s.core.errors import E8sError, FontError, SchemaError, UnknownRefError
 from e8s.geo.fonts import load_font
 from e8s.geo.svg import parse_path
+from e8s.geo.text import glyph_strokes
 from tests.fixtures.fonts import tiny_bytes
 
 ALLOCATION_BUDGET_BYTES = 1_000_000
@@ -63,3 +64,6 @@ def test_regression_lone_surrogates_show_as_replacement_characters() -> None:
         parse_path("M0 0 L\ud800 1")
     assert caught.value.message == "bad path data near '� 1'"
     assert caught.value.context == {"position": 6, "token": "� 1"}
+    with pytest.raises(UnknownRefError) as missing:
+        glyph_strokes("\ud800", "simplex")
+    assert missing.value.context == {"char": "\ufffd"}

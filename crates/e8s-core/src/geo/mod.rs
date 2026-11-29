@@ -14,6 +14,7 @@
 //!     svg: parses SVG path data into line, quadratic, cubic and elliptical arc pieces
 //!     svg_arc: converts an SVG arc from endpoint to center parameterization
 //!     svg_tokens: splits SVG path data into command letters, numbers and arc flags
+//!     text: the built-in single-stroke simplex font
 
 pub mod arc_length;
 pub mod build;
@@ -28,3 +29,4 @@ pub mod project;
 pub mod svg;
 pub mod svg_arc;
 pub mod svg_tokens;
+pub mod text;
