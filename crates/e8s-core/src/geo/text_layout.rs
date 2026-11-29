@@ -18,6 +18,7 @@
 //!     lay_out_strokes(): parses each glyph once, checks the caps, and maps every stroke
 //!     format_g(): formats a number as Python's `format(value, ".<precision>g")` does
 
+use super::errors::reject_nan;
 use super::native::SvgPiece;
 use super::numeric::Point;
 use super::svg::{Subpath, parse_path};
@@ -300,6 +301,23 @@ fn lay_stroke(index: usize, subpath: &Subpath, matrix: &Matrix) -> LaidStroke {
     }
 }
 
+/// Rejects a NaN frame number with a SchemaError. Scales, cursors and line origins are derived
+/// from the frame by the caller, so a NaN there is a float overflow, raised as one later.
+fn reject_nans(frame: &LayoutFrame) -> CoreResult<()> {
+    let numbers = [
+        ("at", frame.at[0]),
+        ("at", frame.at[1]),
+        ("rotation", frame.rotation),
+        ("height", frame.height),
+        ("letter_spacing", frame.letter_spacing),
+        ("line_spacing", frame.line_spacing),
+    ];
+    for (field, value) in numbers {
+        reject_nan(field, value)?;
+    }
+    Ok(())
+}
+
 /// Parses each distinct glyph once, rejects text over either piece cap before building a
 /// stroke, then maps every placed glyph's strokes onto the stage plane, in placed order.
 ///
@@ -309,8 +327,8 @@ fn lay_stroke(index: usize, subpath: &Subpath, matrix: &Matrix) -> LaidStroke {
 ///
 /// # Errors
 ///
-/// Returns the SchemaError of a stroke that does not parse, a FontError for a stroke of other
-/// than one subpath, a SchemaError past a piece cap, and a GeometryError for a stroke past the
+/// Returns a SchemaError for a NaN frame number, the SchemaError of a stroke that does not
+/// parse, a FontError for a stroke of other than one subpath, a SchemaError past a piece cap, and a GeometryError for a stroke past the
 /// layout extent or a layout that overflows the float range.
 pub fn lay_out_strokes(
     host: &dyn TextHost,
@@ -318,6 +336,7 @@ pub fn lay_out_strokes(
     placed: &[Placed],
     frame: &LayoutFrame,
 ) -> CoreResult<Vec<Vec<LaidStroke>>> {
+    reject_nans(frame)?;
     let parsed = glyphs
         .iter()
         .map(|glyph| parse_strokes(host, glyph))

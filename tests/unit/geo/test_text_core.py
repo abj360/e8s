@@ -15,6 +15,8 @@ Contains:
         whose matrix overflows, never a panic
     test_regression_piece_evaluate_takes_any_real_parameter_array: evaluates every piece kind
         at a 1-D array of any real dtype or a sequence of numbers, refusing other shapes
+    test_regression_core_layout_refuses_nan_with_schema_error: refuses a NaN frame number at the
+        core boundary, and raises a NaN derived from overflow as the overflow
     test_regression_lone_surrogates_show_as_replacement_characters: names a lone surrogate in
         path data or a simplex lookup as U+FFFD, at its own position
 """
@@ -102,6 +104,37 @@ def test_regression_core_layout_refuses_non_finite_frames() -> None:
     assert caught.value.context["at"] == [0.0, 0.0]
     with pytest.raises(SchemaError):
         geo.lay_out_strokes([glyph], [(1, 0, 0.0)], [(0.0, 0.0)], (0.0, 0.0), 0.0, **FRAME)
+
+
+NAN = float("nan")
+
+
+def test_regression_core_layout_refuses_nan_with_schema_error() -> None:
+    """A NaN frame number is a SchemaError; a NaN scale, cursor or origin, which layout_text
+    derives from the frame, is the float overflow it comes from, a GeometryError."""
+    glyph = ("I", "tiny", 1.0, ["M0 0 L0 10"])
+    frames: tuple[tuple[tuple[float, float], float, dict[str, float]], ...] = (
+        ((0.0, NAN), 0.0, {}),
+        ((0.0, 0.0), NAN, {}),
+        ((0.0, 0.0), 0.0, {"height": NAN}),
+        ((0.0, 0.0), 0.0, {"letter_spacing": NAN}),
+        ((0.0, 0.0), 0.0, {"line_spacing": NAN}),
+    )
+    for at, rotation, changes in frames:
+        with pytest.raises(SchemaError):
+            geo.lay_out_strokes(
+                [glyph], [(0, 0, 0.0)], [(0.0, 0.0)], at, rotation, **{**FRAME, **changes}
+            )
+    derived = (
+        ([("I", "tiny", NAN, ["M0 0 L0 10"])], [(0, 0, 0.0)], [(0.0, 0.0)]),
+        ([glyph], [(0, 0, NAN)], [(0.0, 0.0)]),
+        ([glyph], [(0, 0, 0.0)], [(NAN, 0.0)]),
+    )
+    for glyphs, placed, origins in derived:
+        with pytest.raises(GeometryError):
+            geo.lay_out_strokes(glyphs, placed, origins, (0.0, 0.0), 0.0, **FRAME)
+    with pytest.raises(GeometryError):
+        layout_text("I", ["simplex"], NAN, (0.0, 0.0))
 
 
 def test_regression_lone_surrogates_show_as_replacement_characters() -> None:
