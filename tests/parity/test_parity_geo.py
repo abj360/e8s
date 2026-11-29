@@ -12,6 +12,8 @@ Contains:
     test_projection_matches_v040_with_its_scan_and_golden_section: projects targets on every
         curve and behind the ends of open ones to the same arc lengths, and targets off every
         curve to points at the same distance
+    test_svg_pieces_match_v040_on_the_fuzz_corpus: parses the seeded SVG corpus into the same
+        pieces, points and errors, and bundled font strokes as fast or faster
     test_regression_off_curve_arc_lengths_stay_within_their_v040_bound: projects targets off
         every curve to arc lengths within OFF_CURVE_ARC_LENGTH_BOUND_M of v0.4.0's, recorded as
         intended
@@ -22,14 +24,16 @@ from collections.abc import Callable
 import numpy as np
 
 from e8s._core import geo
-from e8s.geo import curve_base
+from e8s.geo import curve_base, svg
 from tests.parity.run import AreaRun
 
 PREFIX = "geo."
 # Off the curve the distance is flat at its minimum, so golden-section search ends on last-bit
-# differences of libm, numpy's SIMD loops, BLAS and np.interp's arm64 FMA: G1 measured arc
-# lengths 6.2e-8 m to 7.4e-8 m from v0.4.0's. The bound keeps a small margin over that.
-OFF_CURVE_ARC_LENGTH_BOUND_M = 1e-7
+# differences of libm, numpy's SIMD loops, BLAS and np.interp's arm64 FMA: arc lengths land
+# 6.2e-8 m to 7.4e-8 m from v0.4.0's (measured 2026-11-29). An SVG curve's arc angles come from
+# libm's atan2, a last bit from the correctly rounded value v0.4.0 used, which moves the open SVG
+# curve's projections up to 1.71e-7 m. The bound keeps a small margin over that.
+OFF_CURVE_ARC_LENGTH_BOUND_M = 2.5e-7
 OFF_CURVE_CASE = "geo.curve_projection_off_curve_arc_length"
 OFF_CURVE_KEY = "pos:arc_length"
 SERVED = (
@@ -86,3 +90,10 @@ def test_regression_off_curve_arc_lengths_stay_within_their_v040_bound(
     oracle = np.asarray(run.oracle[OFF_CURVE_CASE][OFF_CURVE_KEY])
     assert core.shape == oracle.shape
     assert float(np.abs(core - oracle).max()) <= OFF_CURVE_ARC_LENGTH_BOUND_M
+
+
+def test_svg_pieces_match_v040_on_the_fuzz_corpus(parity_area: Callable[[str], AreaRun]) -> None:
+    assert vars(svg)["svg_subpaths"] is geo.svg_subpaths
+    run = parity_area("geo")
+    for case in ("svg_pieces_on_the_fuzz_corpus", "svg_parse_timed"):
+        _passed(run, case)

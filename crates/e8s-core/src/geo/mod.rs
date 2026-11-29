@@ -9,6 +9,9 @@
 //!     native: the native parameterizations of the sampled curve kinds
 //!     numeric: the array rules the curve port keeps from numpy and CPython
 //!     project: finds the arc length of the point on a curve closest to a target
+//!     svg: parses SVG path data into line, quadratic, cubic and elliptical arc pieces
+//!     svg_arc: converts an SVG arc from endpoint to center parameterization
+//!     svg_tokens: splits SVG path data into command letters, numbers and arc flags
 
 pub mod arc_length;
 pub mod build;
@@ -18,3 +21,6 @@ pub mod flatten;
 pub mod native;
 pub mod numeric;
 pub mod project;
+pub mod svg;
+pub mod svg_arc;
+pub mod svg_tokens;

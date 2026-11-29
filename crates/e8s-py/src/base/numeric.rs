@@ -18,7 +18,7 @@ use e8s_core::base::{
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyType};
+use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyTuple, PyType};
 
 use super::host::repr_of;
 use crate::errors::{guard, py_int, to_py_err};
@@ -255,6 +255,9 @@ fn context_of<'py>(py: Python<'py>, err: &CoreError) -> PyResult<Bound<'py, PyDi
             ContextValue::Integer(digits) => context.set_item(key, py_int(context.py(), digits)?),
             ContextValue::Float(number) => context.set_item(key, *number),
             ContextValue::Text(text) => context.set_item(key, text),
+            ContextValue::Floats(numbers) => {
+                context.set_item(key, PyTuple::new(context.py(), numbers)?)
+            }
         }?;
     }
     Ok(context)

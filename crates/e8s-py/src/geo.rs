@@ -1,11 +1,12 @@
-//! geo --- bindings of the geo area: curve evaluation, arc-length tables, flattening and
-//! projection, which fill `e8s._core.geo`
+//! geo --- bindings of the geo area: curve evaluation, arc-length tables, flattening,
+//! projection and SVG path data, which fill `e8s._core.geo`
 //!
 //! Every function takes a curve model and evaluates the core curve converted from it, cached
 //! per model instance, so a curve's tables are built once while the model lives.
 //!
 //! Contains:
 //!     convert: reads a curve model's fields into a core curve, cached per model instance
+//!     svg: binds SVG path data parsing and piece evaluation
 //!     curve_length(): returns a curve's arc length
 //!     curve_point_at(): returns points at arc lengths, wrapping closed curves
 //!     curve_tangent_at(): returns unit tangents at arc lengths
@@ -17,6 +18,7 @@
 //!     add_all(): adds every public function and constant of the geo area to a module
 
 mod convert;
+mod svg;
 
 use std::borrow::Cow;
 
@@ -205,5 +207,6 @@ pub fn add_all(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("GOLDEN", GOLDEN)?;
     module.add("DERIVATIVE_STEP", DERIVATIVE_STEP)?;
     module.add("KNOT_FLOOR", KNOT_FLOOR)?;
-    module.add("BREAK_MERGE_TOL_M", BREAK_MERGE_TOL_M)
+    module.add("BREAK_MERGE_TOL_M", BREAK_MERGE_TOL_M)?;
+    svg::add_all(module)
 }
