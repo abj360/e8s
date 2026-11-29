@@ -41,7 +41,7 @@ from e8s.show.durable_io import TEMP_PREFIX
 from e8s.show.file_backend import FileBackend
 from e8s.show.fsck import fsck
 from e8s.show.history_models import Revision
-from e8s.show.layout import read_layout
+from e8s.show.layout import TEMP_DIR, read_layout
 from e8s.show.show_folders import show_folder
 from tests.fixtures.no_hard_links import refuse_exclusive_renames, refuse_hard_links
 
@@ -101,7 +101,7 @@ def test_exclusive_renames_are_probed_once_per_backend(
     real_rename = exclusive_rename.rename_new
 
     def rename_new(source: Path, target: Path) -> bool | None:
-        if target.parent.name == "tmp":
+        if target.parent == tmp_path / TEMP_DIR:
             probes.append(target)
         return real_rename(source, target)
 
@@ -146,7 +146,7 @@ def test_commit_without_hard_links_publishes_every_file_whole(
         assert source.parent == target.parent
         assert source.name.startswith(TEMP_PREFIX)
         is_renamed = real_rename(source, target)
-        if is_renamed and target.parent.name != "tmp":
+        if is_renamed and target.parent != tmp_path / TEMP_DIR:
             published[f"{target.parent.name}/{target.name}"] = target.read_bytes()
         return is_renamed
 
@@ -200,11 +200,14 @@ def test_rename_follows_the_temp_flush_and_precedes_the_folder_flush(
     monkeypatch.setattr(durable_io, "flush_directory", flush_directory)
     _landed(tmp_path, 1)
     renames = [index for index, (kind, _) in enumerate(calls) if kind == RENAME]
-    published = [calls[index][1] for index in renames if "tmp" not in Path(calls[index][1]).parts]
+    temp_folder = tmp_path / TEMP_DIR
+    published = [
+        calls[index][1] for index in renames if Path(calls[index][1]).parent != temp_folder
+    ]
     assert len(published) == 5
     for index in renames:
         target = Path(calls[index][1])
-        if target.parent.name == "tmp":
+        if target.parent == temp_folder:
             continue
         later = [Path(path) for kind, path in calls[index + 1 :] if kind == FOLDER]
         assert target.parent in later, target
@@ -233,7 +236,7 @@ def test_rename_refused_after_the_probe_falls_back_to_exclusive_create(
 
     def rename_inside_tmp_only(source: Path, target: Path) -> bool | None:
         tried.append(target.parent.name)
-        return real_rename(source, target) if target.parent.name == "tmp" else None
+        return real_rename(source, target) if target.parent == tmp_path / TEMP_DIR else None
 
     monkeypatch.setattr(exclusive_rename, "rename_new", rename_inside_tmp_only)
     landed = _landed(tmp_path, COMMITS)
