@@ -29,8 +29,9 @@ static CURVES: LazyLock<PartCache<Curve>> = LazyLock::new(PartCache::new);
 /// Returns the core curve of a curve model, converting it, and its parts, on a cache miss.
 ///
 /// A join or trim missing from the cache is converted without recursion: its uncached joins
-/// and trims are collected by an iterative walk and converted innermost first, so each finds
-/// its parts cached and the stack holds one conversion at a time, however deep the nesting.
+/// and trims are listed by an iterative post-order walk and converted innermost first, so each
+/// finds its parts cached and the stack holds one conversion at a time, however deep the
+/// nesting and however its parts are shared.
 ///
 /// # Errors
 ///
@@ -66,34 +67,41 @@ fn nested_parts<'py>(curve: &Bound<'py, PyAny>) -> PyResult<Option<Vec<Bound<'py
     }
 }
 
-/// Lists the joins and trims nested inside `curve`, each once and after every one inside it.
+/// Lists the uncached joins and trims nested inside `curve`, each once, every one after all the
+/// joins and trims inside it: an iterative post-order walk.
 ///
-/// The walk keeps its own stack, and refuses a nesting past `MAX_CURVE_DEPTH` as soon as it
-/// reaches it, so a chain of any depth is neither recursed into nor walked to its end.
+/// A node is pushed once to expand and once more to be listed after its parts, so a part
+/// shared by several joins is listed before the first of them. The walk stops at parts already
+/// cached. It refuses a nesting past `MAX_CURVE_DEPTH` as soon as a path reaches it: a path is
+/// never longer than the nesting, and the core refuses the longest path exactly when it builds
+/// each join or trim.
 fn nested_innermost_first<'py>(curve: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyAny>>> {
-    let mut seen = HashSet::new();
+    let mut listed = HashSet::new();
     let mut found = Vec::new();
-    let mut pending: Vec<(Bound<'py, PyAny>, u32)> = nested_parts(curve)?
+    let mut pending: Vec<(Bound<'py, PyAny>, u32, bool)> = nested_parts(curve)?
         .unwrap_or_default()
         .into_iter()
-        .map(|part| (part, 1))
+        .map(|part| (part, 1, false))
         .collect();
-    while let Some((part, level)) = pending.pop() {
-        if !seen.insert(part.as_ptr().addr()) {
+    while let Some((part, level, is_expanded)) = pending.pop() {
+        let key = part.as_ptr().addr();
+        if is_expanded {
+            if listed.insert(key) {
+                found.push(part);
+            }
+            continue;
+        }
+        if listed.contains(&key) || CURVES.peek(&part).is_some() {
             continue;
         }
         let Some(inner) = nested_parts(&part)? else {
             continue;
         };
-        require_depth(level.saturating_add(1)).map_err(|err| to_py_err(curve.py(), &err))?;
-        pending.extend(
-            inner
-                .into_iter()
-                .map(|inner| (inner, level.saturating_add(1))),
-        );
-        found.push(part);
+        let next = level.saturating_add(1);
+        require_depth(next).map_err(|err| to_py_err(curve.py(), &err))?;
+        pending.push((part, level, true));
+        pending.extend(inner.into_iter().map(|inner| (inner, next, false)));
     }
-    found.reverse();
     Ok(found)
 }
 

@@ -402,4 +402,27 @@ mod tests {
         assert_eq!(err.code(), ErrorCode::Geometry);
         assert!(Curve::composite(vec![curve], false).is_err());
     }
+
+    #[test]
+    fn a_join_takes_the_depth_of_its_deepest_part() {
+        let Ok(shallow) = Curve::segment([0.0, 0.0], [1.0, 0.0]).map(Arc::new) else {
+            unreachable!("a finite segment builds");
+        };
+        let mut deep = Arc::clone(&shallow);
+        for _ in 0..3 {
+            let Ok(trimmed) = Curve::trimmed(deep, 0.0, 1.0) else {
+                unreachable!("three levels are within the cap");
+            };
+            deep = Arc::new(trimmed);
+        }
+        for parts in [
+            vec![Arc::clone(&shallow), Arc::clone(&deep)],
+            vec![deep, shallow],
+        ] {
+            let Ok(joined) = Curve::composite(parts, false) else {
+                unreachable!("a four-level join builds");
+            };
+            assert_eq!(joined.depth(), 4);
+        }
+    }
 }

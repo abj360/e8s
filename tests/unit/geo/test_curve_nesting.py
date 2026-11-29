@@ -14,6 +14,12 @@ Contains:
     test_curve_nesting_at_the_cap_evaluates_on_a_small_stack: evaluates trims, joins and both
         alternating, MAX_CURVE_DEPTH levels deep, with every operation on 128 KiB and 64 KiB
         thread stacks
+    run_shared(): runs one probe of joins that share parts, built with model_construct
+    test_regression_shared_parts_convert_on_a_small_stack: evaluates a diamond of shared joins
+        and a wide join of one shared chain, 127 levels deep, on 128 KiB and 64 KiB stacks
+    test_regression_shared_parts_past_the_cap_raise_geometry_error: refuses a diamond one level
+        past the cap, and a join whose longest path passes the cap while a shorter path to the
+        same part does not, in either part order
 """
 
 import json
@@ -77,6 +83,60 @@ print(json.dumps(outcome))
 """
 
 
+SHARED_PROBE = """
+import json, sys, threading
+from e8s.core.errors import E8sError
+from e8s.geo.curves import CircleCurve, CompositeCurve
+
+shape, levels, stack = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+outcome = {}
+
+def join(*parts):
+    return CompositeCurve.model_construct(parts=parts, closed=True, kind="composite")
+
+def chain(base, levels):
+    for _ in range(levels):
+        base = join(base)
+    return base
+
+def build():
+    root = join(CircleCurve(center=(0.0, 0.0), radius=1.0))
+    if shape == "diamond":
+        for _ in range(levels):
+            root = join(join(root), root)
+        return root
+    if shape == "wide":
+        shared = chain(root, levels - 1)
+        return join(*([shared] * 50))
+    deep = chain(root, levels - 4)
+    longer = chain(deep, 3)
+    return join(deep, longer) if shape == "longest_last" else join(longer, deep)
+
+def run():
+    curve = build()
+    for name, call in (
+        ("length", lambda: curve.length()),
+        ("point_at", lambda: curve.point_at(0.5)),
+        ("tangent_at", lambda: curve.tangent_at(0.5)),
+        ("project", lambda: curve.project((0.5, 1.0))),
+    ):
+        try:
+            call()
+            outcome[name] = "ok"
+        except E8sError as error:
+            outcome[name] = type(error).__name__
+
+threading.stack_size(stack)
+thread = threading.Thread(target=run)
+thread.start()
+thread.join()
+print(json.dumps(outcome))
+"""
+SHARED_OPERATIONS = ("length", "point_at", "tangent_at", "project")
+# A diamond adds two levels per step on top of its one-level root: 63 steps nest 127 deep.
+DIAMOND_STEPS_AT_CAP = (MAX_CURVE_DEPTH - 1) // 2
+
+
 def run_nested(kind: str, levels: int, stack: int = SMALL_STACK_BYTES) -> dict[str, str]:
     """Runs one nesting probe in a subprocess on a thread with a small stack.
 
@@ -124,3 +184,59 @@ def test_curve_nesting_at_the_cap_evaluates_on_a_small_stack(kind: str, stack: i
     """Evaluates every operation MAX_CURVE_DEPTH levels deep on a 128 KiB or 64 KiB stack."""
     outcome = run_nested(kind, MAX_CURVE_DEPTH, stack)
     assert outcome == dict.fromkeys(OPERATIONS, "ok")
+
+
+def run_shared(shape: str, levels: int, stack: int) -> dict[str, str]:
+    """Runs one probe of joins that share parts, built with model_construct, in a subprocess.
+
+    Args:
+        shape: "diamond" joins each level with a join of itself; "wide" joins 50 uses of one
+            chain; "longest_first" and "longest_last" reach one chain by a short and a 3-level
+            longer path, listing the longer path first or last.
+        levels: Diamond steps, or how deep the deepest shared chain nests; the outer join adds
+            one level, so a chain of MAX_CURVE_DEPTH levels makes the whole one too deep while
+            the short path to the shared part stays 3 levels under the cap.
+        stack: The thread's stack size in bytes.
+
+    Returns:
+        outcome: Call name to "ok" or the class of the E8sError it raised.
+    """
+    done = subprocess.run(
+        [sys.executable, "-c", SHARED_PROBE, shape, str(levels), str(stack)],
+        capture_output=True,
+        text=True,
+        timeout=PROBE_TIMEOUT_S,
+        check=False,
+    )
+    assert done.returncode == 0, f"probe died with {done.returncode}: {done.stderr[-500:]}"
+    outcome: dict[str, str] = json.loads(done.stdout)
+    return outcome
+
+
+@pytest.mark.parametrize("stack", CAP_STACKS_BYTES, ids=lambda stack: f"{stack // KIB}KiB")
+@pytest.mark.parametrize(
+    ("shape", "levels"),
+    [("diamond", DIAMOND_STEPS_AT_CAP), ("wide", MAX_CURVE_DEPTH - 1)],
+    ids=["diamond", "wide"],
+)
+def test_regression_shared_parts_convert_on_a_small_stack(
+    shape: str, levels: int, stack: int
+) -> None:
+    """Converts joins sharing parts innermost first; one converted late used to recurse."""
+    outcome = run_shared(shape, levels, stack)
+    assert outcome == dict.fromkeys(SHARED_OPERATIONS, "ok")
+
+
+@pytest.mark.parametrize(
+    ("shape", "levels"),
+    [
+        ("diamond", DIAMOND_STEPS_AT_CAP + 1),
+        ("longest_first", MAX_CURVE_DEPTH),
+        ("longest_last", MAX_CURVE_DEPTH),
+    ],
+    ids=["diamond", "longest_first", "longest_last"],
+)
+def test_regression_shared_parts_past_the_cap_raise_geometry_error(shape: str, levels: int) -> None:
+    """Measures nesting by the longest path to a shared part, not by the first path seen."""
+    outcome = run_shared(shape, levels, CAP_STACKS_BYTES[0])
+    assert outcome == dict.fromkeys(SHARED_OPERATIONS, "GeometryError")
