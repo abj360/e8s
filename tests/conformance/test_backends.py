@@ -92,6 +92,9 @@ class _Adapter:
     def log(self, show_id: str, *, since: str = ROOT_REVISION) -> list[Revision]:
         return self.inner.log(show_id, since=since)
 
+    def revision(self, show_id: str, revision_id: str) -> Revision:
+        return self.inner.revision(show_id, revision_id)
+
     def tree(self, show_id: str, revision_id: str) -> Mapping[str, str]:
         return self.inner.tree(show_id, revision_id)
 

@@ -5,14 +5,22 @@ Contains:
     ShowSlots: binds the slot and record reads of one show that the chain checks need
     require_slot_parent(): raises CORRUPT unless a slot follows the revision of the slot before
     slots_after(): reads the slots after one, checking each against its parent and its record
+    landed_revision(): reads the slot a record names, checked as slots_after() checks it
 """
 
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from e8s.show.backend_checks import Record, corrupt, missing_file, require_slot_record
+from e8s.show.backend_checks import (
+    FIRST_SEQ,
+    Record,
+    corrupt,
+    missing_file,
+    require_slot_record,
+)
 from e8s.show.history_models import Revision
+from e8s.show.storage import ROOT_REVISION
 
 
 class ShowSlots(NamedTuple):
@@ -73,3 +81,28 @@ def slots_after(slots: ShowSlots, first: int, last: int, parent: str) -> list[Re
         landed.append(revision)
         parent = revision.id
     return landed
+
+
+def landed_revision(slots: ShowSlots, record: Record, last: int) -> Revision | None:
+    """Reads the slot a record names, checked as slots_after() checks it, with the slot before.
+
+    Args:
+        slots: The show's slot and record reads.
+        record: A revision's record, which names the slot that landed it.
+        last: Number of the show's last slot.
+
+    Returns:
+        revision: The slot's revision; None when the slot comes after the last or holds another
+            revision, as the slot a lost commit's record names does.
+    """
+    seq = record.seq
+    if seq > last:
+        return None
+    revision = slots.read_slot(seq, seq == last)
+    if revision.id != record.revision.id:
+        return None
+    before = seq - 1
+    parent = ROOT_REVISION if seq == FIRST_SEQ else slots.read_slot(before, before == last).id
+    require_slot_parent(slots.show_id, slots.slot_path(seq), revision, parent)
+    require_slot_record(slots.show_id, slots.slot_path(seq), seq, revision, record)
+    return revision

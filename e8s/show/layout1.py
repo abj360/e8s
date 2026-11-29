@@ -27,6 +27,7 @@ from e8s.show.backend import (
     MAX_REVISIONS,
     REVISION_ID_PATTERN,
     history_too_long_error,
+    revision_in_log,
     revisions_after,
     unknown_revision_error,
 )
@@ -195,6 +196,11 @@ class Layout1Reader:
     def log(self, show_id: str, *, since: str = ROOT_REVISION) -> list[Revision]:
         """Returns the revisions after `since`, oldest first, walking and checking the chain."""
         return revisions_after(show_id, self._walk(show_id), since)
+
+    @_guarded
+    def revision(self, show_id: str, revision_id: str) -> Revision:
+        """Returns one revision of the chain, walking it: a layout-1 root has no slot numbers."""
+        return revision_in_log(show_id, self._walk(show_id), revision_id)
 
     def _walk(self, show_id: str) -> list[Revision]:
         self._guard_dirs(show_id)

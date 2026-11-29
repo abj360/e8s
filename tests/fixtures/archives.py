@@ -98,6 +98,9 @@ class Interrupted:
     def log(self, show_id: str, *, since: str = "") -> list[Revision]:
         return self._backend.log(show_id, since=since)
 
+    def revision(self, show_id: str, revision_id: str) -> Revision:
+        return self._backend.revision(show_id, revision_id)
+
     def tree(self, show_id: str, revision_id: str) -> Mapping[str, str]:
         return self._backend.tree(show_id, revision_id)
 

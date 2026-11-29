@@ -8,6 +8,7 @@ Contains:
     RepositoryBackend: stores revisions, trees and blobs; commits compare-and-swap on the head
     digest(): returns the SHA-256 hex digest blobs and assets are addressed by
     revisions_after(): lists the revisions of a log after one revision, failing on an unknown one
+    revision_in_log(): returns the revision of a log with an ID, failing on an unknown one
     history_too_long_error(): builds the StorageError for a history over MAX_REVISIONS
     unknown_revision_error(): builds the UnknownRefError for a revision a show does not hold
     conflict_error(): builds the ConflictError that lists the revisions that landed meanwhile
@@ -77,6 +78,15 @@ class RepositoryBackend(Protocol):
         """
         ...
 
+    def revision(self, show_id: str, revision_id: str) -> Revision:
+        """Returns the log entry with this ID, read and checked as log() reads and checks it.
+
+        Its cost should not grow with the history, which a whole log() read does. A revision the
+        log does not hold raises the UnknownRefError revision_in_log() builds, close matches
+        included.
+        """
+        ...
+
     def tree(self, show_id: str, revision_id: str) -> Mapping[str, str]:
         """Returns path to blob digest at a revision; an unknown revision raises UnknownRefError."""
         ...
@@ -119,6 +129,29 @@ def revisions_after(show_id: str, log: list[Revision], since: str) -> list[Revis
         if revision.id == since:
             return log[position + 1 :]
     raise unknown_revision_error(show_id, since, [r.id for r in log])
+
+
+def revision_in_log(show_id: str, log: list[Revision], revision_id: str) -> Revision:
+    """Returns the revision of a log with an ID, failing with close matches on an unknown one.
+
+    Args:
+        show_id: Show the log belongs to, named in the error.
+        log: A show's revisions, oldest first.
+        revision_id: Revision looked up.
+
+    Returns:
+        revision: The log entry with that ID.
+
+    >>> from datetime import UTC, datetime
+    >>> at = datetime(2026, 11, 11, tzinfo=UTC)
+    >>> log = [Revision(id=i, parent=p, at=at) for i, p in (("a", ""), ("b", "a"))]
+    >>> revision_in_log("s", log, "b").parent
+    'a'
+    """
+    for revision in log:
+        if revision.id == revision_id:
+            return revision
+    raise unknown_revision_error(show_id, revision_id, [r.id for r in log])
 
 
 def unknown_revision_error(show_id: str, revision_id: str, known: list[str]) -> UnknownRefError:

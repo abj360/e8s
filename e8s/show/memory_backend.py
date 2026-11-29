@@ -15,6 +15,7 @@ from e8s.show.backend import (
     REVISION_ID_PATTERN,
     RepositoryBackend,
     conflict_error,
+    revision_in_log,
     unknown_revision_error,
 )
 from e8s.show.document_repository import DocumentRepository
@@ -92,6 +93,14 @@ class _MemoryBackend(RepositoryBackend):
             current = revision.parent
         landed.reverse()
         return landed
+
+    @override
+    def revision(self, show_id: str, revision_id: str) -> Revision:
+        with self._lock:
+            index = self._revisions.get(show_id, {})
+            if revision_id in index:
+                return index[revision_id]
+            return revision_in_log(show_id, self._after(show_id, ROOT_REVISION), revision_id)
 
     @override
     def tree(self, show_id: str, revision_id: str) -> Mapping[str, str]:

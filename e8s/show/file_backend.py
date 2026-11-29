@@ -21,6 +21,7 @@ from e8s.show.backend import (
     REVISION_ID_PATTERN,
     conflict_error,
     history_too_long_error,
+    revision_in_log,
     unknown_revision_error,
 )
 from e8s.show.backend_checks import (
@@ -61,7 +62,7 @@ from e8s.show.layout1 import BLOB_MAX_BYTES, TREE_MAX_BYTES
 from e8s.show.legacy_checks import require_legacy_bound_at, require_legacy_prefix
 from e8s.show.manifests import Manifest, stored_manifest
 from e8s.show.show_folders import SHOW_FOLDER_PATTERN, show_folder
-from e8s.show.slot_chain import ShowSlots, slots_after
+from e8s.show.slot_chain import ShowSlots, landed_revision, slots_after
 from e8s.show.stale_temps import remove_stale_temps_before
 from e8s.show.storage import ROOT_REVISION
 from e8s.show.torn_reads import is_unfinished_json, is_unfinished_line, read_settled
@@ -290,11 +291,7 @@ class FileBackend:
         more than MAX_REVISIONS revisions is refused.
         """
         with mapped_io(show_id, self._folder(show_id)):
-            self._check_manifest(show_id)
-            last, head = self._head(show_id)
-            self._require_legacy_bound(show_id, last)
-            if last > MAX_REVISIONS:
-                raise history_too_long_error(show_id, MAX_REVISIONS)
+            last, head = self._checked_head(show_id)
             if since == head:
                 return []
             first = 0 if since == ROOT_REVISION else self._landed_seq(show_id, since, last)
@@ -303,6 +300,32 @@ class FileBackend:
             if first < self._legacy_before(show_id) - FIRST_SEQ:
                 self._require_legacy_prefix(show_id, landed if first == 0 else None)
             return landed
+
+    def _checked_head(self, show_id: str) -> tuple[int, str]:
+        """Finds the last slot and its revision, refusing a history over MAX_REVISIONS."""
+        self._check_manifest(show_id)
+        last, head = self._head(show_id)
+        self._require_legacy_bound(show_id, last)
+        if last > MAX_REVISIONS:
+            raise history_too_long_error(show_id, MAX_REVISIONS)
+        return last, head
+
+    def revision(self, show_id: str, revision_id: str) -> Revision:
+        """Returns one landed revision, read from its record, its slot and the slot before.
+
+        Each is checked as log() checks that slot. A revision no slot holds is looked up in log(),
+        so it fails as a log lookup does.
+        """
+        with mapped_io(show_id, self._folder(show_id)):
+            last = self._checked_head(show_id)[0]
+            if self._has_record(show_id, revision_id):
+                record = self._record(show_id, revision_id)
+                found = landed_revision(self._slots(show_id), record, last)
+                if found is not None:
+                    if record.seq < self._legacy_before(show_id):
+                        self._require_legacy_prefix(show_id)
+                    return found
+        return revision_in_log(show_id, self.log(show_id), revision_id)
 
     def _landed_seq(self, show_id: str, revision_id: str, last: int) -> int:
         """Returns the slot number of a landed revision, read from its record and its slot."""

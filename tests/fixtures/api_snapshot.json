@@ -1117,6 +1117,7 @@
       "commit": "(self, show_id: str, revision: e8s.show.history_models.Revision, tree: collections.abc.Mapping[str, str], blobs: collections.abc.Mapping[str, bytes]) -> None",
       "head": "(self, show_id: str) -> str",
       "log": "(self, show_id: str, *, since: str = '') -> list[e8s.show.history_models.Revision]",
+      "revision": "(self, show_id: str, revision_id: str) -> e8s.show.history_models.Revision",
       "shows": "(self) -> list[str]",
       "tree": "(self, show_id: str, revision_id: str) -> collections.abc.Mapping[str, str]"
     }
