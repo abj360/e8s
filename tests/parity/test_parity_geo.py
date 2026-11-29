@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+
+"""
+test_parity_geo.py --- gates the compiled core's curves, arc-length tables and projection
+against the v0.4.0 oracle
+
+Contains:
+    test_curve_points_match_v040_for_every_kind: samples the same points, tangents, lengths and
+        breaks at 1,001 arc lengths per curve, and flattens every curve to the same vertices
+    test_curve_inverse_keeps_np_interp_edge_rules: maps arc lengths on table nodes, plateaus and
+        both ends to the same points as `np.interp` did
+    test_projection_matches_v040_with_its_scan_and_golden_section: projects targets on every
+        curve and behind the ends of open ones to the same arc lengths
+"""
+
+from collections.abc import Callable
+
+from e8s._core import geo
+from e8s.geo import curve_base
+from tests.parity.run import AreaRun
+
+PREFIX = "geo."
+SERVED = (
+    "curve_length",
+    "curve_point_at",
+    "curve_tangent_at",
+    "curve_points",
+    "curve_breaks",
+    "curve_chord_error",
+    "curve_project",
+    "curve_to_polyline",
+)
+
+
+def _passed(run: AreaRun, case: str) -> None:
+    report = run.reports[f"{PREFIX}{case}"]
+    assert report.discrete_mismatches == ()
+    assert report.past_gate == ()
+    assert report.values > 0
+
+
+def test_curve_points_match_v040_for_every_kind(parity_area: Callable[[str], AreaRun]) -> None:
+    for name in SERVED:
+        assert vars(curve_base)[name] is getattr(geo, name)
+    run = parity_area("geo")
+    for case in (
+        "curve_points_for_every_kind",
+        "curve_polylines_for_every_kind",
+        "point_at_batches_timed",
+        "point_at_small_batches_timed",
+    ):
+        _passed(run, case)
+
+
+def test_curve_inverse_keeps_np_interp_edge_rules(parity_area: Callable[[str], AreaRun]) -> None:
+    _passed(parity_area("geo"), "curve_inverse_edge_rules")
+
+
+def test_projection_matches_v040_with_its_scan_and_golden_section(
+    parity_area: Callable[[str], AreaRun],
+) -> None:
+    assert vars(curve_base)["curve_project"] is geo.curve_project
+    _passed(parity_area("geo"), "curve_projection_scan_and_golden_section")

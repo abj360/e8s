@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+
+"""
+test_curve_base_core.py --- tests the core boundary of CurveBase: NaN inputs and unknown kinds
+
+Contains:
+    test_regression_curve_methods_reject_nan_with_schema_error: raises SchemaError for a NaN arc
+        length or target, never a GeometryError or a finite answer
+    test_regression_curve_kind_outside_the_core_raises_geometry_error: raises GeometryError
+        naming the kind for a CurveModel subclass the core does not evaluate
+"""
+
+from collections.abc import Callable
+from typing import Literal
+
+import numpy as np
+import numpy.typing as npt
+import pytest
+
+from e8s.core.errors import GeometryError, SchemaError
+from e8s.geo.curves import CircleCurve, CurveModel, Segment, SplineCurve
+
+NAN = float("nan")
+CURVES = (
+    Segment(a=(0.0, 0.0), b=(4.0, 0.0)),
+    CircleCurve(center=(0.0, 0.0), radius=1.0),
+    SplineCurve(points=((0.0, 0.0), (1.0, 1.0), (2.0, 0.0))),
+)
+
+
+class _Wave(CurveModel):
+    kind: Literal["wave"] = "wave"
+
+    def _native(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        return np.stack([4.0 * t, np.sin(t)], axis=1)
+
+
+@pytest.mark.parametrize("curve", CURVES, ids=lambda curve: curve.kind)
+def test_regression_curve_methods_reject_nan_with_schema_error(curve: CurveModel) -> None:
+    """Raises SchemaError for NaN; v0.4.0 raised GeometryError or answered."""
+    calls: tuple[Callable[[], object], ...] = (
+        lambda: curve.point_at(NAN),
+        lambda: curve.tangent_at(np.array([0.0, NAN])),
+        lambda: curve.project((NAN, 0.0)),
+    )
+    for call in calls:
+        with pytest.raises(SchemaError):
+            call()
+
+
+def test_regression_curve_kind_outside_the_core_raises_geometry_error() -> None:
+    """Raises GeometryError naming the kind; v0.4.0 sampled the subclass's own _native."""
+    for call in (_Wave().length, lambda: _Wave().point_at(0.5)):
+        with pytest.raises(GeometryError) as raised:
+            call()
+        assert raised.value.context == {"kind": "wave"}

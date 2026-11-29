@@ -63,3 +63,33 @@ expect = { surrogate_errors = [
   { error = "TypeError", detail = "" },
   { error = "TypeError", detail = "" },
 ] }
+
+[[case]]
+name = "geo.curve_nan_inputs"
+reason = """\
+  a NaN arc length or projection target raises SchemaError at the core boundary; v0.4.0 \
+  raised GeometryError for some, ignored a NaN arc length in a segment tangent and projected \
+  a NaN target to a finite arc length"""
+expect = { nan_inputs = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+] }
+
+[[case]]
+name = "geo.custom_curve_subclass"
+reason = """\
+  the core evaluates the eleven curve kinds only; a CurveModel subclass of another kind \
+  raises GeometryError, as substring() already did, instead of being sampled through its \
+  Python _native"""
+expect = { custom_curve = [
+  { error = "GeometryError", code = "GEOMETRY" },
+  { error = "GeometryError", code = "GEOMETRY" },
+  { error = "GeometryError", code = "GEOMETRY" },
+] }
