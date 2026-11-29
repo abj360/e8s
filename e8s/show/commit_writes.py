@@ -96,12 +96,26 @@ def place_file(temp_folder: Path, show_id: str, target: Path, data: bytes) -> bo
         durable_io.remove_file(temp)
 
 
+def _discard_temp(temp: Path) -> None:
+    """Removes a temp file this writer did not publish, leaving it to gc while it is held.
+
+    A scanner that holds the file makes Windows refuse the removal for a moment; the temp file is
+    never read, so gc removes it once it is old. Any other refusal raises.
+    """
+    try:
+        durable_io.remove_file(temp)
+    except PermissionError as error:
+        if not exclusive_rename.is_held(error):
+            raise
+
+
 def rename_file(show_id: str, target: Path, data: bytes) -> bool | None:
     """Writes `data` to a temp file beside `target`, flushes it and renames it to `target`.
 
     The rename never replaces an entry, so the name shows nothing or the whole file. A writer
     that stops first leaves only the temp file, which gc removes once it is old; a name that
-    turns out taken, or a rename the system cannot make, removes it at once.
+    turns out taken, or a rename the system cannot make, removes it at once, unless a scanner
+    holds it on Windows, which leaves it to gc.
 
     Args:
         show_id: Show the write belongs to, named in errors.
@@ -124,7 +138,7 @@ def rename_file(show_id: str, target: Path, data: bytes) -> bool | None:
             is_placed = exclusive_rename.rename_new(temp, target)
         finally:
             if is_placed is not True:
-                durable_io.remove_file(temp)
+                _discard_temp(temp)
         return is_placed
 
 

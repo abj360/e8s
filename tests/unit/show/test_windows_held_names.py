@@ -12,6 +12,8 @@ Contains:
     test_regression_rename_onto_a_held_name_ends_in_a_conflict: lands the first commit and gives
         the second, whose layout file and slot renames are refused as access denied, a
         ConflictError
+    test_temp_held_by_a_scanner_is_left_for_gc: lands or conflicts as usual and leaves the temp
+        file, which fsck reports as stale and gc removes
     test_temp_removal_refused_for_another_reason_fails_closed: raises IO on a refusal that is not
         a Windows sharing error
 """
@@ -31,6 +33,7 @@ from e8s.show.document_repository import revision_id
 from e8s.show.durable_io import TEMP_PREFIX
 from e8s.show.file_backend import FileBackend
 from e8s.show.fsck import fsck
+from e8s.show.gc import gc
 from e8s.show.history_models import Revision
 from tests.fixtures.no_hard_links import refuse_hard_links
 
@@ -38,10 +41,16 @@ AT = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 SHOW_ID = "held"
 SHARED = b"shared"
 ACCESS_DENIED = 5
+SHARING_VIOLATION = 32
+LATER = datetime(2200, 1, 1, tzinfo=UTC)
 
 
 class _AccessDeniedError(PermissionError):
     winerror = ACCESS_DENIED
+
+
+class _SharingViolationError(PermissionError):
+    winerror = SHARING_VIOLATION
 
 
 def _change(parent: str, path: str) -> tuple[Revision, dict[str, str], dict[str, bytes]]:
@@ -100,6 +109,22 @@ def test_regression_rename_onto_a_held_name_ends_in_a_conflict(
     assert {path.parent.name for path in refused} == {tmp_path.name, "log"}
     assert list(tmp_path.rglob(f"{TEMP_PREFIX}*")) == []
     assert fsck(tmp_path).findings == ()
+
+
+def test_temp_held_by_a_scanner_is_left_for_gc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _as_windows(monkeypatch)
+    held = _hold_temps(monkeypatch, _SharingViolationError(errno.EACCES, "in use"))
+    _first_lands_second_conflicts(tmp_path)
+    assert held
+    assert all(path.exists() for path in held)
+    report = fsck(tmp_path)
+    assert report.ok, report.findings
+    assert {item.code for item in report.findings} <= {"STALE_TEMP", "UNREACHABLE"}
+    monkeypatch.undo()
+    gc(tmp_path, at=LATER, confirm=True)
+    assert not any(path.exists() for path in held)
 
 
 def test_temp_removal_refused_for_another_reason_fails_closed(
