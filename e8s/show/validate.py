@@ -23,7 +23,6 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import NamedTuple
 
 from e8s.choreo.engine import PathEngine
-from e8s.choreo.match_ops import forms_of_set
 from e8s.choreo.models import Placement, Set
 from e8s.choreo.path_models import TransitionSpec
 from e8s.core.error_codes import ErrorCode
@@ -116,12 +115,6 @@ def _pins(show: Show, candidate: Set) -> list[ValidationIssue]:
     ]
 
 
-def _unlisted_hint(candidate: Set) -> str:
-    if candidate.forms:
-        return "re-place the set with the form, or clear the placement's form"
-    return "rebuild the form to list it on the set, or clear the placement's form"
-
-
 def _form_issue(show: Show, candidate: Set, p: Placement) -> ValidationIssue | None:
     """Reports a placement naming a missing form, a form it is not in, or an unlisted form."""
     if p.form is None:
@@ -151,7 +144,7 @@ def _form_issue(show: Show, candidate: Set, p: Placement) -> ValidationIssue | N
             ErrorCode.UNLISTED_FORM,
             f"set {candidate.id} {p.entity}",
             f"set {candidate.id} does not list form {p.form}",
-            _unlisted_hint(candidate),
+            "rebuild the form to list it on the set, or clear the placement's form",
             _placement_item(candidate, p.entity, DRILL, form=p.form),
         )
     return None
@@ -163,18 +156,20 @@ def _forms(show: Show, candidate: Set) -> list[ValidationIssue]:
 
 
 def _stale_forms(show: Show, candidate: Set) -> list[ValidationIssue]:
-    listed = forms_of_set(show, candidate.id)
+    """Warns about each form of the set with members, none of which stands on it in the set."""
+    carried = {p.form for p in candidate.placements if p.form is not None}
     return [
         make_issue(
             WARNING,
             ErrorCode.STALE_FORM,
             f"set {candidate.id} form {form_id}",
-            f"set {candidate.id} no longer lists form {form_id}",
-            "re-place the set's forms, or remove the form",
+            f"no spot of set {candidate.id} stands on form {form_id}",
+            "place the set again with the form (rebuild works unless other forms took its spots),"
+            " or delete it with delete_form()",
             _set_item(candidate, FORMS, form=form_id),
         )
         for form_id, form in show.forms.items()
-        if form.set == candidate.id and form_id not in listed
+        if form.set == candidate.id and form.spots and form_id not in carried
     ]
 
 

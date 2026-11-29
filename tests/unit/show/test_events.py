@@ -24,6 +24,8 @@ Contains:
         documents a revision changed from its tree, not from its record's changed list
     test_regression_a_proposal_on_a_form_deleted_at_head_is_stale: refuses accepting an edit of
         a form the head deleted
+    test_regression_replay_of_a_form_stored_without_rebuild_equals_head: lists a form stored by
+        `Show.replace` alone on its set, so the save replays to the head
 """
 
 import json
@@ -61,7 +63,7 @@ from e8s.show.manage import add_set
 from e8s.show.models import Pin, Show
 from e8s.show.pinning import pin
 from e8s.show.proposals import accept, is_stale, propose
-from e8s.show.show_io import load_show, save_show
+from e8s.show.show_io import load_show, load_show_at, save_show
 from e8s.show.storage import ROOT_REVISION
 from e8s.show.structured import COMMENTS_DOC
 from e8s.show.workspace import Workspace
@@ -317,6 +319,25 @@ def test_regression_a_proposal_on_a_form_deleted_at_head_is_stale() -> None:
     with pytest.raises(ConflictError, match="form f1"):
         accept(designer, "p1", AT + 3 * STEP)
     assert "f1" not in load_show(designer).forms
+
+
+def _replayed_and_head(designer: Workspace, agent: Workspace, start: str) -> tuple[Show, Show]:
+    """Replays the events saved since `start` onto the show at `start`, beside the head show."""
+    replayed = load_show_at(designer, start)
+    for event in events_since(agent, start):
+        replayed = apply_event(replayed, event)
+    head = load_show(designer)
+    return replayed.replace(revision=head.revision), head
+
+
+def test_regression_replay_of_a_form_stored_without_rebuild_equals_head() -> None:
+    """Lists a form stored by `Show.replace` alone on its set, so the save replays to head."""
+    _, agent, designer = open_session(two_set_show(), AT)
+    start = designer.revision
+    save_show(designer, load_show(designer).replace(forms={"f1": FORM}), AT + STEP)
+    replayed, head = _replayed_and_head(designer, agent, start)
+    assert head.set("2").forms == ("f1",)
+    assert replayed == head
 
 
 def _edit(show: Show, kind: str, number: int) -> Show:

@@ -74,6 +74,8 @@ Contains:
         lists
     test_validate_show_accepts_a_set_whose_forms_are_all_listed: raises no stale-form warning when
         every form is listed
+    test_regression_validate_show_warns_about_a_form_no_spot_stands_on: warns about a form its
+        set was re-placed without when no other form took its spots, and about a stored-only form
     test_regression_transition_pin_allows_a_spot_added_after_it: reports nothing when a spot joins
         a transition-pinned pair
     test_regression_transition_pin_reports_an_existing_unlocked_row: reports a transition pin whose
@@ -90,7 +92,7 @@ Contains:
     test_regression_validate_show_reports_placements_naming_a_form_their_set_does_not_list: reports
         a placement naming a stored form of its set that the set does not list
     test_regression_unlisted_form_hint_names_rebuild_only_where_rebuild_lists_the_form: names
-        rebuild for a set that lists no forms, and re-placing or clearing for one listing others
+        rebuild, which lists the form on its set whatever else the set lists, or clearing
 """
 
 import math
@@ -101,8 +103,9 @@ import pytest
 
 from e8s.cast.spots import add_spot
 from e8s.choreo.form_models import Form
-from e8s.choreo.form_place import rebuild
+from e8s.choreo.form_place import place, rebuild
 from e8s.choreo.forms import line_form
+from e8s.choreo.match_ops import with_set
 from e8s.choreo.models import Placement, PlacementPatch, Set
 from e8s.choreo.path_models import (
     FacingMode,
@@ -114,7 +117,7 @@ from e8s.choreo.path_models import (
     Waypoint,
 )
 from e8s.core.caps import MAX_COUNTS
-from e8s.core.errors import E8sError, SchemaError
+from e8s.core.errors import SchemaError
 from e8s.core.ids import FormId, NoteId, SetId, SpotId, make_tid
 from e8s.core.validation import ValidationIssue, ValidationReport
 from e8s.sheet.templates import InMemorySheetStore
@@ -581,13 +584,30 @@ def test_regression_validate_show_reports_counts_whose_sum_overflows() -> None:
 
 
 def test_regression_validate_show_warns_about_stale_forms() -> None:
-    """Warns about a form its set no longer lists, naming the form and the set (ruling L-G3)."""
+    """Warns about a form its set was re-placed without, naming the form and set (ruling L-G3)."""
     report = validate_show(replaced_form_show())
     (issue,) = [i for i in report.issues if i.code == "STALE_FORM"]
     assert issue.level == "warning"
     assert "a" in issue.message
     assert "set 2" in issue.where
     assert report.ok
+
+
+def test_regression_validate_show_warns_about_a_form_no_spot_stands_on() -> None:
+    """Warns about a form no spot of its set stands on, however its spots left it."""
+    show = two_set_show()
+    first, (a,) = place(show, SET_TWO, [line_form("a", ["T1", "T2"], (0, 9), (2, 9))])
+    show = with_set(show, first).replace(forms={"a": a})
+    second, (c,) = place(show, SET_TWO, [line_form("c", ["T3", "T4"], (0, 5), (2, 5))])
+    disjoint = with_set(show, second).replace(forms={"a": a, "c": c})
+    stale = [i.where for i in validate_show(disjoint).issues if i.code == "STALE_FORM"]
+    assert stale == ["set 2 form a"]
+    stored = two_set_show().replace(
+        forms={"row": line_form("row", ["T1"], (0, 9), (2, 9), set_id=SET_TWO)}
+    )
+    (issue,) = [i for i in validate_show(stored).issues if i.code == "STALE_FORM"]
+    assert issue.level == "warning"
+    assert issue.where == "set 2 form row"
 
 
 def test_validate_show_accepts_a_set_whose_forms_are_all_listed() -> None:
@@ -714,7 +734,7 @@ def test_pin_mismatch_names_every_unflagged_item_of_each_pin() -> None:
     """Names, per pin, its unflagged placements in show order, then its unlocked forms.
 
     An entity pin skips the other spots of a set whose ID equals the spot's, and a set pin skips a
-    stale form, one stamped with the set that the set no longer lists.
+    stale form, one stamped with the set whose spots stand on another form.
     """
     row = line_form("row", ["T1", "T2"], (0, 12), (2, 12), set_id=SET_TWO)
     pins = (
@@ -736,7 +756,8 @@ def test_pin_mismatch_names_every_unflagged_item_of_each_pin() -> None:
         ("entity", "T1"): "the entity pin on T1 leaves 2 locked item(s) unflagged: 1 T1, T1 T1",
     }
     stale = row.replace(id=FormId("stale"))
-    listing = base.sets[1].replace(forms=("row",))
+    on_row = {e: PlacementPatch(form=FormId("row"), order=i) for i, e in enumerate(("T1", "T2"))}
+    listing = base.sets[1].replace(forms=("row",)).with_placements(on_row)
     with_stale = base.replace(
         sets=(base.sets[0], listing), forms={"row": row, "stale": stale}, pins=pins[1:2]
     )
@@ -787,7 +808,7 @@ def test_regression_validate_show_reports_placements_naming_a_form_their_set_doe
     show = two_set_show()
     form = Form(id=FormId("f"), set=SetId("2"), recipe=LINE_RECIPE, members=(SpotId("T1"),))
     placed = show.set("2").with_placements({"T1": PlacementPatch(form=FormId("f"), order=0)})
-    unlisted = show.replace(forms={"f": form}, sets=(show.sets[0], placed))
+    unlisted = show._copied(update={"forms": {"f": form}, "sets": (show.sets[0], placed)})
     issues = [i for i in validate_show(unlisted).issues if i.code == "UNLISTED_FORM"]
     assert [(i.level, i.where) for i in issues] == [("error", "set 2 T1")]
     assert "rebuild" in issues[0].hint
@@ -802,20 +823,21 @@ def _unlisted_hint(show: Show) -> str:
 
 
 def test_regression_unlisted_form_hint_names_rebuild_only_where_rebuild_lists_the_form() -> None:
-    """Names rebuild where it lists the form, else re-placing the set or clearing the form."""
+    """Names rebuild, which lists the form whatever else its set lists, or clearing the form."""
     show = two_set_show()
     form = Form(id=FormId("f"), set=SetId("2"), recipe=LINE_RECIPE, members=(SpotId("T1"),))
     placed = show.set("2").with_placements({"T1": PlacementPatch(form=FormId("f"), order=0)})
-    unlisted = show.replace(forms={"f": form}, sets=(show.sets[0], placed))
+    unlisted = show._copied(update={"forms": {"f": form}, "sets": (show.sets[0], placed)})
     assert _unlisted_hint(unlisted).startswith("rebuild the form")
     assert "UNLISTED_FORM" not in _codes(validate_show(rebuild(unlisted, "f")))
     other = form.replace(id=FormId("g"), members=(SpotId("T2"),))
-    listing = unlisted.replace(
-        forms={"f": form, "g": other}, sets=(show.sets[0], placed.replace(forms=("g",)))
+    listing = unlisted._copied(
+        update={
+            "forms": {"f": form, "g": other},
+            "sets": (show.sets[0], placed.replace(forms=("g",))),
+        }
     )
     hint = _unlisted_hint(listing)
-    assert hint.startswith("re-place the set")
+    assert hint.startswith("rebuild the form")
     assert "clear" in hint
-    assert "rebuild" not in hint
-    with pytest.raises(E8sError, match="STALE_FORM"):
-        rebuild(listing, "f")
+    assert rebuild(listing, "f").set("2").forms == ("g", "f")

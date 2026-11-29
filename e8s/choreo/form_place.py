@@ -20,7 +20,6 @@ from e8s.choreo.match_ops import (
     clear_rows,
     forms_of_set,
     is_elsewhere,
-    list_owned_forms,
     with_set,
 )
 from e8s.choreo.models import Placement, Set
@@ -256,12 +255,13 @@ def _form_of(forms: Mapping[FormId, Form], form_id: str) -> Form:
 
 
 def _check_placed(show: Show, form: Form) -> None:
-    if form.id not in forms_of_set(show, form.set):
-        listed = list(show.set(form.set).forms)
+    placed = forms_of_set(show, form.set)
+    if form.id not in placed:
+        names = sorted(placed)
         raise E8sError(
-            f"set {form.set} no longer places form {form.id}; it places {', '.join(listed)}",
+            f"set {form.set} no longer places form {form.id}; it places {', '.join(names)}",
             hint="re-place the set with this form, or delete the form",
-            context={"form": form.id, "set": form.set, "set_forms": listed},
+            context={"form": form.id, "set": form.set, "set_forms": names},
             code=ErrorCode.STALE_FORM,
         )
 
@@ -282,10 +282,7 @@ def rebuild(
     are dropped, so they move straight; rows of unmoved members are kept, since a facing
     change does not alter a row's geometry. A locked row of a moved member needs force=True.
     Pinned members stay where they are unless force=True moves them; they keep their pin.
-    A form its set no longer lists (the set was re-placed without it) raises STALE_FORM. A set
-    that listed no forms owned every form stamped with its ID; once a member is placed, it lists
-    them all by ID, so the placements name a form the set lists and replaying the edit's events
-    gives the same set.
+    A form its set was re-placed without (its members stand on another form) raises STALE_FORM.
     `font_registry` holds a text form's fonts; None means `bundled_fonts()`.
 
     >>> from e8s.choreo.forms import line_form
@@ -307,7 +304,7 @@ def rebuild(
     updates = {p.entity: _placement(target.get(p.entity), p) for p in fresh}
     moved = [e for e, p in updates.items() if is_elsewhere(target.get(e), p.x, p.y)]
     placed = target.with_placements(updates, force=force)
-    edited = with_set(show, list_owned_forms(show, placed) if fresh else placed)
+    edited = with_set(show, placed)
     for tid in edited.transition_ids():
         if form.set in tid:
             edited = clear_rows(edited, tid, moved, force=force)

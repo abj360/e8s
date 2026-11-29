@@ -124,7 +124,7 @@ def test_diff_paths_treats_default_rows_as_missing() -> None:
 
 def test_diff_show_summarizes_structure_and_paths() -> None:
     a = two_set_show()
-    form = Form(id=FormId("f"), set=SetId("2"), recipe=LINE_RECIPE, members=(SpotId("T1"),))
+    form = Form(id=FormId("f"), set=SetId("3"), recipe=LINE_RECIPE, members=(SpotId("T1"),))
     spec = TransitionSpec(
         id=make_tid("1", "2"),
         counts=8.0,

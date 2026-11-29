@@ -28,6 +28,7 @@ from typing import Annotated, ClassVar, Literal
 
 from pydantic import (
     Field,
+    ModelWrapValidatorHandler,
     SerializerFunctionWrapHandler,
     ValidationInfo,
     field_validator,
@@ -39,6 +40,7 @@ from e8s.cast.models import Cast
 from e8s.choreo.form_models import Form
 from e8s.choreo.models import Set
 from e8s.choreo.path_models import FacingOverride, TransitionSpec
+from e8s.choreo.set_forms import listed_forms
 from e8s.core.caps import MAX_EXTENSION_BYTES, MAX_SETS
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import SchemaError, TimeRangeError, UnknownRefError
@@ -140,6 +142,25 @@ def _extension_bytes(extensions: Mapping[str, JsonValue | FrozenJsonValue]) -> i
 
 def _no_dependencies() -> ReadOnlyMap[str, str]:
     return ReadOnlyMap({})
+
+
+def _with_listed_forms(
+    sets: tuple[Set, ...], forms: Mapping[FormId, Form]
+) -> tuple[Set, ...] | None:
+    """Returns `sets` each listing its forms by `listed_forms`, or None when all already do."""
+    stamped: dict[SetId, list[FormId]] = {}
+    for form_id, form in forms.items():
+        stamped.setdefault(form.set, []).append(form_id)
+    listed = list(sets)
+    for position, owner in enumerate(sets):
+        if not (owner.forms or owner.id in stamped):
+            continue
+        forms_of = listed_forms(owner.forms, stamped.get(owner.id, ()))
+        if forms_of != owner.forms:
+            listed[position] = owner.replace(forms=forms_of)
+    if all(new is old for new, old in zip(listed, sets, strict=True)):
+        return None
+    return tuple(listed)
 
 
 def require_set_count(count: int) -> None:
@@ -286,6 +307,20 @@ class Show(FrozenModel):
                 code=ErrorCode.UNKNOWN_SPOT,
             )
         return self
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _sets_list_their_forms(
+        cls, data: object, handler: ModelWrapValidatorHandler["Show"]
+    ) -> "Show":
+        """Lists on each set exactly the forms stamped with it, in `listed_forms` order."""
+        show = handler(data)
+        listed = _with_listed_forms(show.sets, show.forms)
+        if listed is None:
+            return show
+        # The relisted sets were validated by Set.replace and only gain forms the show stores,
+        # which no other show rule reads, so a trusted copy skips running every rule again.
+        return show._copied(update={"sets": listed})
 
     def set_ids(self) -> list[SetId]:
         """Returns set IDs in show order."""
