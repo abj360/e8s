@@ -55,6 +55,8 @@ Contains:
     test_geo_layering_scan_allows_only_listed_function_imports: proves an unlisted import is flagged
     test_geo_layering_scan_flags_a_foreign_import: proves the layering scan can fail
     test_geo_layering_scan_resolves_relative_imports: checks `from ..cast import x` against layers
+    test_geo_layering_scan_accepts_only_the_compiled_core_and_geo: allows e8s._core.core and
+        e8s._core.geo, the compiled counterparts of the two lower layers, and nothing else there
     test_show_modules_stay_under_500_lines: fails on any e8s/show module over 500 lines
 """
 
@@ -88,6 +90,7 @@ ERROR_CODE_DOCS_PATH = REPO_ROOT / "docs" / "error-codes.md"
 ERROR_CODE_GENERATOR_PATH = REPO_ROOT / "scripts" / "gen_error_codes.py"
 RUST_ERROR_CODES_PATH = REPO_ROOT / "crates" / "e8s-core" / "src" / "base" / "error_codes.rs"
 GEO_PACKAGE = "e8s.geo"
+COMPILED_GEO_LAYERS = ("e8s._core.core", "e8s._core.geo")
 LITERAL = "literal"
 MODEL_COPY = "model_copy"
 MODEL_COPY_OVERRIDE = Path("core") / "types.py"
@@ -719,6 +722,9 @@ def find_geo_foreign_imports(
 ) -> list[str]:
     """Lists `name:line:module` for each import outside e8s.core and e8s.geo.
 
+    The compiled counterparts of those two layers, e8s._core.core and e8s._core.geo, sit in
+    the same layers and pass; any other e8s._core module is flagged.
+
     Args:
         source: The text of a geo module.
         name: The label to report for the module.
@@ -735,7 +741,7 @@ def find_geo_foreign_imports(
             f"{name}:{node.lineno}:{module}"
             for module in _imported_modules(node, package)
             if module.split(".")[0] == "e8s"
-            and module not in ("e8s.core", "e8s.geo")
+            and module not in ("e8s.core", "e8s.geo", *COMPILED_GEO_LAYERS)
             and not module.startswith(("e8s.core.", "e8s.geo."))
             and (function is None or (name, module, function) not in allowed)
         )
@@ -785,6 +791,19 @@ def test_geo_layering_scan_flags_a_foreign_import() -> None:
     assert find_geo_foreign_imports(source, "x.py") == [
         "x.py:4:e8s.cast.models",
         "x.py:5:e8s.choreo.models",
+    ]
+
+
+def test_geo_layering_scan_accepts_only_the_compiled_core_and_geo() -> None:
+    source = (
+        "from e8s._core.geo import curve_length\n"
+        "from e8s._core.core import jcs\n"
+        "from e8s._core.engine import compile_plan\n"
+        "from e8s._core import geo\n"
+    )
+    assert find_geo_foreign_imports(source, "x.py") == [
+        "x.py:3:e8s._core.engine",
+        "x.py:4:e8s._core",
     ]
 
 
