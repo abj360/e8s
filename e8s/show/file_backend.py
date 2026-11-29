@@ -60,7 +60,7 @@ from e8s.show.history_models import Revision
 from e8s.show.layout import HOUSEKEEPING_NAMES, TEMP_DIR, require_usable_path
 from e8s.show.layout1 import BLOB_MAX_BYTES, TREE_MAX_BYTES
 from e8s.show.legacy_checks import require_legacy_bound_at, require_legacy_prefix
-from e8s.show.manifests import Manifest, parsed_manifest
+from e8s.show.manifests import Manifest, stored_manifest
 from e8s.show.show_folders import SHOW_FOLDER_PATTERN, show_folder
 from e8s.show.stale_temps import remove_stale_temps_before
 from e8s.show.storage import ROOT_REVISION
@@ -146,8 +146,7 @@ class FileBackend:
         """Reads a manifest: the show ID its folder must encode and its legacy prefix."""
         path = folder / MANIFEST_FILE
         read = partial(self._read_raw, show_id, path, "manifest", MANIFEST_MAX_BYTES, None)
-        stored = parsed_json(show_id, path, "manifest", read_settled(read, is_unfinished_json))
-        return parsed_manifest(show_id, path, stored)
+        return stored_manifest(show_id, path, read_settled(read, is_unfinished_json))
 
     def _check_manifest(self, show_id: str) -> None:
         """Checks once per backend that no folder is a link and the manifest names this show."""
@@ -222,11 +221,18 @@ class FileBackend:
     def _has_slot(self, show_id: str, seq: int) -> bool:
         return lstat_mode(show_id, self._slot_path(show_id, seq)) is not None
 
-    def _read_slot(self, show_id: str, seq: int, budget: ReadBudget | None = None) -> Revision:
-        """Reads a slot, rereading it while it is not yet one finished line."""
+    def _read_slot(
+        self, show_id: str, seq: int, budget: ReadBudget | None = None, *, is_last: bool = True
+    ) -> Revision:
+        """Reads a slot, rereading it while it is not yet one finished line.
+
+        Only the last slot can be one a writer is still filling: a later slot lands only after
+        its writer read this one whole. A slot before the last is read once.
+        """
         path = self._slot_path(show_id, seq)
         read = partial(self._read_raw, show_id, path, "slot", SLOT_MAX_BYTES, budget)
-        return parsed_slot(show_id, path, read_settled(read, is_unfinished_line))
+        raw = read_settled(read, is_unfinished_line, may_be_unfinished=is_last)
+        return parsed_slot(show_id, path, raw)
 
     def _remember(self, show_id: str, seq: int, revision_id: str) -> None:
         if seq >= self._seen.get(show_id, (0, ROOT_REVISION))[0]:
@@ -300,7 +306,7 @@ class FileBackend:
         """Returns the slot number of a landed revision, read from its record and its slot."""
         if self._has_record(show_id, revision_id):
             seq = self._record(show_id, revision_id).seq
-            if seq <= last and self._read_slot(show_id, seq).id == revision_id:
+            if seq <= last and self._read_slot(show_id, seq, is_last=seq == last).id == revision_id:
                 return seq
         raise unknown_revision_error(show_id, revision_id, [])
 
@@ -326,7 +332,7 @@ class FileBackend:
         budget = ReadBudget(show_id, LOG_READ_MAX_BYTES)
         landed: list[Revision] = []
         for seq in range(first + 1, last + 1):
-            revision = self._read_slot(show_id, seq, budget)
+            revision = self._read_slot(show_id, seq, budget, is_last=seq == last)
             path = self._slot_path(show_id, seq)
             if revision.parent != parent:
                 raise corrupt(show_id, path, "slot's parent is not the revision of the slot before")
