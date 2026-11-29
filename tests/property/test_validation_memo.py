@@ -6,6 +6,8 @@ test_validation_memo.py --- checks that checks cached per frozen model refuse ex
 A set's repeated-spot check reads its cached spot index, and a transition's key check is
 cached on the spec. Each property compares the outcome with the rule computed from scratch,
 for valid and invalid inputs, built validated or unvalidated, then checked again inside a show.
+The stale-form check asks the base revision before reading a form's spots; its property
+compares every listed form against the original order.
 
 Contains:
     test_key_check_refuses_exactly_the_mismatched_keys: a spec whose row or route keys name
@@ -13,6 +15,8 @@ Contains:
         a show, and an accepted spec stays accepted when its show is validated again
     test_repeated_spot_check_refuses_exactly_the_repeats: a set placing a spot twice is refused,
         built directly or checked by a show, and an accepted set stays accepted
+    test_stale_form_check_asks_the_base_first_with_the_same_answer: reading the base set
+        before the form's spots gives the stale-form answer of the original order
 """
 
 from collections.abc import Mapping
@@ -21,10 +25,14 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from e8s.choreo.form_models import Form
 from e8s.choreo.models import Placement, Set
 from e8s.choreo.path_models import PathRow, TransitionSpec
+from e8s.choreo.set_forms import is_carried
 from e8s.core.errors import SchemaError
+from e8s.core.ids import FormId
 from e8s.show.models import Show
+from e8s.show.storable import BaseRevision, ShowBase, _left_since_base
 from tests.fixtures.generators import seeded_show
 
 SEED = 3
@@ -100,3 +108,24 @@ def test_repeated_spot_check_refuses_exactly_the_repeats(repeated: list[str]) ->
     show = _revalidated(BASE.replace(sets=others))
     assert _revalidated(show).sets[SET_INDEX] is current
     assert _revalidated(BASE.replace(sets=sets)).sets[SET_INDEX] is unvalidated
+
+
+def _left_in_original_order(form_id: FormId, form: Form, owner: Set, base: BaseRevision) -> bool:
+    if not form.spots or is_carried(form_id, form, owner):
+        return False
+    was = base.stored_set(owner)
+    return was is not None and any(p.form == form_id for p in was.placements)
+
+
+@given(st.integers(min_value=0, max_value=2**16), st.integers(min_value=0, max_value=SETS - 1))
+def test_stale_form_check_asks_the_base_first_with_the_same_answer(seed: int, index: int) -> None:
+    show = seeded_show(seed, SPOTS, SETS)
+    owner = show.sets[index]
+    untagged = owner.replace(placements=tuple(p.replace(form=None) for p in owner.placements))
+    edited = show.replace(sets=(*show.sets[:index], untagged, *show.sets[index + 1 :]))
+    for base in (ShowBase(None), ShowBase(show), ShowBase(edited)):
+        for current in edited.sets:
+            for form_id in current.forms:
+                form = edited.forms[form_id]
+                expected = _left_in_original_order(form_id, form, current, base)
+                assert _left_since_base(form_id, form, current, base) is expected

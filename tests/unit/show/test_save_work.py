@@ -14,14 +14,18 @@ Contains:
         save, not once per form
     test_regression_one_spot_save_rechecks_no_unchanged_path_rows: the commit check validates
         the whole show without walking the rows of transitions it already checked
+    test_regression_one_spot_save_reads_spots_only_of_forms_in_changed_sets: the stale-form
+        check reads a form's spots only where the save changes its set
 """
 
+import inspect
 from collections.abc import Callable, ItemsView
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from e8s.choreo.form_models import Form
 from e8s.choreo.models import PlacementPatch
 from e8s.choreo.path_models import PathRow
 from e8s.core.readonly import ReadOnlyMap
@@ -158,3 +162,20 @@ def test_regression_one_spot_save_rechecks_no_unchanged_path_rows(
     monkeypatch.setattr(ReadOnlyMap, "items", counted_items)
     save_show(ws, edited, AT + STEP)
     assert counter.calls.get("row walks", 0) <= MAX_ROW_WALKS
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_regression_one_spot_save_reads_spots_only_of_forms_in_changed_sets(
+    backend: str,
+    sized_show: Show,
+    counter: Counter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws, edited = _saved_and_edited(backend, sized_show, tmp_path)
+    spots = inspect.getattr_static(Form, "spots")
+    assert isinstance(spots, property)
+    assert spots.fget is not None
+    monkeypatch.setattr(Form, "spots", property(counter.wrap("spots", spots.fget)))
+    save_show(ws, edited, AT + STEP)
+    assert counter.calls.get("spots", 0) <= len(edited.sets[EDITED_SET].forms)
