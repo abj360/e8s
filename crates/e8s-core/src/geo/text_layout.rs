@@ -327,8 +327,9 @@ fn reject_nans(frame: &LayoutFrame) -> CoreResult<()> {
 /// # Errors
 ///
 /// Returns a SchemaError for a NaN frame number, the SchemaError of a stroke that does not
-/// parse, a FontError for a stroke of other than one subpath, a SchemaError past a piece cap, and a GeometryError for a stroke past the
-/// layout extent or a layout that overflows the float range.
+/// parse, a FontError for a stroke of other than one subpath, a SchemaError past a piece cap,
+/// and a GeometryError for a stroke past the layout extent or a layout that overflows the float
+/// range.
 pub fn lay_out_strokes(
     host: &dyn TextHost,
     glyphs: &[LayoutGlyph],

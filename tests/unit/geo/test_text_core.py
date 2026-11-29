@@ -207,7 +207,8 @@ class _NamedLine(LinePiece):
 
 def test_regression_sample_subpaths_takes_only_parsed_pieces() -> None:
     for piece in (_DuckPiece(), _NamedLine((0.0, 0.0), (1.0, 0.0))):
-        subpath = Subpath((0.0, 0.0), (piece,), closed=False)  # type: ignore[arg-type]  # on purpose
+        pieces: tuple[Piece, ...] = (piece,)  # type: ignore[assignment]  # not a Piece on purpose
+        subpath = Subpath((0.0, 0.0), pieces, closed=False)
         with pytest.raises(GeometryError) as caught:
             sample_subpaths([subpath])
         assert caught.value.context == {"piece": type(piece).__name__}
