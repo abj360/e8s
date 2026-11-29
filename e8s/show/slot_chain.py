@@ -84,7 +84,10 @@ def slots_after(slots: ShowSlots, first: int, last: int, parent: str) -> list[Re
 
 
 def landed_revision(slots: ShowSlots, record: Record, last: int) -> Revision | None:
-    """Reads the slot a record names, checked as slots_after() checks it, with the slot before.
+    """Reads the slot a record names and checks its parent link and record as slots_after() does.
+
+    The slot is the one the record's seq names, so only the revision half of the record check
+    can fail here; the parent link is checked against the slot before.
 
     Args:
         slots: The show's slot and record reads.

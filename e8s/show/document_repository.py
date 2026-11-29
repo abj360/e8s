@@ -177,7 +177,10 @@ class DocumentRepository:
         """Returns one revision, raising UnknownRefError with close matches.
 
         The backend reads it without reading the log, so the cost does not grow with the
-        history; only an unknown revision reads the whole log, to list close matches.
+        history. An unknown revision, and one whose record names a slot that does not hold it,
+        read the whole log, so they fail as a log lookup does, close matches included. Damage to
+        the revision's own slot or record fails CORRUPT or TORN_SLOT; damage elsewhere is
+        reported by revisions() and fsck, not here.
         """
         _require_show_id(show_id)
         return self._backend.revision(show_id, revision_id)
