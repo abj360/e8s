@@ -27,7 +27,6 @@ from e8s.show.backend import (
     RepositoryBackend,
     conflict_error,
     digest,
-    unknown_revision_error,
 )
 from e8s.show.decode_cache import DecodeCache
 from e8s.show.documents import (
@@ -177,13 +176,11 @@ class DocumentRepository:
     def get_revision(self, show_id: str, revision_id: str) -> Revision:
         """Returns one revision, raising UnknownRefError with close matches.
 
-        The cost grows with the history; reads and writes at the head never call this.
+        The backend reads it without reading the log, so the cost does not grow with the
+        history; only an unknown revision reads the whole log, to list close matches.
         """
-        log = self.revisions(show_id)
-        for revision in log:
-            if revision.id == revision_id:
-                return revision
-        raise unknown_revision_error(show_id, revision_id, [r.id for r in log])
+        _require_show_id(show_id)
+        return self._backend.revision(show_id, revision_id)
 
     def _tree(self, show_id: str, revision: str | None) -> Mapping[str, str]:
         rev = self.head(show_id) if revision is None else revision

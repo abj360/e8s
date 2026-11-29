@@ -12,6 +12,12 @@ Contains:
     test_regression_file_revision_reads_a_bounded_number_of_files_at_1000_revisions: reads the
         record, its slot and the slot before, never the whole log
     test_regression_memory_revision_reads_one_index_entry_at_1000_revisions: looks up one entry
+    test_get_revision_matches_revisions: returns each entry revisions() lists, and its error
+    test_regression_get_revision_reads_a_bounded_number_of_files_at_1000_revisions: reads the
+        record and two slots per call through the repository
+    test_regression_proposals_and_revert_read_a_bounded_number_of_slots_at_1000_revisions:
+        previews and accepts a proposal made 1,000 revisions back, and reverts to it, without
+        reading the log
 """
 
 import json
@@ -21,15 +27,23 @@ from pathlib import Path
 
 import pytest
 
+from e8s.choreo.models import Placement
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import E8sError, UnknownRefError
+from e8s.core.ids import SetId, SpotId
+from e8s.examples import two_set_show
 from e8s.show import durable_io
 from e8s.show.backend import RepositoryBackend, unknown_revision_error
 from e8s.show.backend_checks import ReadBudget
+from e8s.show.collab_models import PlacementOp
+from e8s.show.document_repository import DocumentRepository
 from e8s.show.file_backend import FileBackend
+from e8s.show.history import revert
 from e8s.show.history_models import Revision
 from e8s.show.layout1 import Layout1Reader
 from e8s.show.memory_backend import InMemoryRepository, _MemoryBackend
+from e8s.show.proposals import accept, preview_proposal, propose
+from e8s.show.workspace import Workspace, open_workspace
 from tests.fixtures.histories import fill_history
 from tests.fixtures.layout1 import write_layout1_root
 
@@ -46,6 +60,10 @@ WARM_READS = 3
 COLD_READS = 5
 # Two reads when the target is the first revision: no slot comes before it.
 FIRST_READS = 2
+# Each of preview, accept and revert reads the base revision's slot and the one before, plus the
+# slots its own commit and head lookups touch; a log read takes 1,000.
+WORKFLOW_SLOT_READS = 8
+PROPOSAL_ID = "p1"
 
 type BackendFactory = Callable[[], RepositoryBackend]
 type Failure = tuple[type[E8sError], ErrorCode | None, str]
@@ -237,3 +255,80 @@ def test_regression_memory_revision_reads_one_index_entry_at_1000_revisions() ->
         index.reads = 0
         assert backend.revision(SHOW_ID, revision_id).id == revision_id
         assert index.reads == 1
+
+
+def test_get_revision_matches_revisions(backend_factory: BackendFactory) -> None:
+    repo = DocumentRepository(backend_factory())
+    ids = fill_history(repo.backend, SHOW_ID, SHORT_HISTORY, at=AT)
+    for revision in repo.revisions(SHOW_ID):
+        assert repo.get_revision(SHOW_ID, revision.id) == revision
+    near = _near_miss(ids[MIDDLE])
+    with pytest.raises(UnknownRefError) as caught:
+        repo.get_revision(SHOW_ID, near)
+    assert caught.value.hint == unknown_revision_error(SHOW_ID, near, ids).hint
+
+
+def test_regression_get_revision_reads_a_bounded_number_of_files_at_1000_revisions(
+    long_history: tuple[Path, list[str]], file_reads: list[Path]
+) -> None:
+    root, ids = long_history
+    repo = DocumentRepository(FileBackend(root))
+    repo.head(SHOW_ID)
+    for revision_id in (ids[-1], ids[-2], ids[LONG_HISTORY // 2], ids[1]):
+        file_reads.clear()
+        assert repo.get_revision(SHOW_ID, revision_id).id == revision_id
+        assert len(file_reads) <= WARM_READS
+
+
+@pytest.fixture
+def slot_reads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Records the number of every slot the file backend reads."""
+    read: list[int] = []
+    real = FileBackend._read_slot
+
+    def counted(
+        backend: FileBackend,
+        show_id: str,
+        seq: int,
+        budget: ReadBudget | None = None,
+        *,
+        is_last: bool = True,
+    ) -> Revision:
+        read.append(seq)
+        return real(backend, show_id, seq, budget, is_last=is_last)
+
+    monkeypatch.setattr(FileBackend, "_read_slot", counted)
+    return read
+
+
+def _proposal_far_back(tmp_path: Path) -> tuple[DocumentRepository, str]:
+    """Saves a show, lands 1,000 revisions on it, then proposes an edit against the first."""
+    repo = DocumentRepository(FileBackend(tmp_path / "repo"))
+    first = repo.put_show(SHOW_ID, two_set_show(), expected_revision="", at=AT)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(durable_io, "flush_file", lambda _descriptor: None)
+        patch.setattr(durable_io, "flush_directory", lambda _path, **_flags: None)
+        tree = repo.backend.tree(SHOW_ID, first.id)
+        fill_history(repo.backend, SHOW_ID, LONG_HISTORY, at=OTHER_AT, parent=first.id, tree=tree)
+    op = PlacementOp(set_id=SetId("2"), placement=Placement(entity=SpotId("T1"), x=-2.0, y=9.0))
+    propose(Workspace(repo, SHOW_ID, first.id), [op], "", PROPOSAL_ID, OTHER_AT)
+    return repo, first.id
+
+
+def test_regression_proposals_and_revert_read_a_bounded_number_of_slots_at_1000_revisions(
+    tmp_path: Path, slot_reads: list[int]
+) -> None:
+    repo, first = _proposal_far_back(tmp_path)
+    slot_reads.clear()
+    preview = preview_proposal(open_workspace(repo, SHOW_ID), PROPOSAL_ID)
+    assert [p.entity for moved in preview.placements.values() for p in moved] == ["T1"]
+    assert len(slot_reads) <= WORKFLOW_SLOT_READS
+    slot_reads.clear()
+    accepted = accept(open_workspace(repo, SHOW_ID), PROPOSAL_ID, OTHER_AT)
+    assert repo.head(SHOW_ID) == accepted.id
+    assert len(slot_reads) <= WORKFLOW_SLOT_READS
+    slot_reads.clear()
+    reverted = revert(open_workspace(repo, SHOW_ID), first, OTHER_AT)
+    assert repo.get_show(SHOW_ID).sets == repo.get_show(SHOW_ID, first).sets
+    assert reverted.parent == accepted.id
+    assert len(slot_reads) <= WORKFLOW_SLOT_READS
