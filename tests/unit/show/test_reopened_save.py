@@ -9,7 +9,8 @@ Contains:
         documents the commit check decodes and the blobs it reads on a new FileRepository after
         load_show and a one-spot edit, at two show sizes
     test_seeded_commit_check_refuses_what_a_cold_one_refuses(): checks that a commit writing an
-        invalid or misplaced document fails with the same error seeded by load_show as cold
+        invalid or misplaced document fails with the same error seeded by load_show, whole or
+        within a byte budget that keeps part of the show, as cold
     test_seeded_commit_check_refuses_a_missing_blob_as_a_cold_one_does(): checks that a tree
         naming a blob neither sent nor stored fails the same way, seeded or cold
     test_seeded_commit_refuses_a_misnamed_blob_as_a_cold_one_does(): checks that bytes sent
@@ -36,6 +37,7 @@ from e8s.core.ids import SetId
 from e8s.show import backend, document_repository
 from e8s.show.changes import apply_change
 from e8s.show.collab_models import PlacementOp
+from e8s.show.decode_cache import DECODE_CACHE_BYTES, DecodeCache
 from e8s.show.file_backend import OBJECT_DIR, FileBackend
 from e8s.show.file_repository import FileRepository
 from e8s.show.files import show_changes
@@ -70,6 +72,8 @@ EXTRA_DECODES = 1
 # with the commit, never read.
 EXTRA_READS = 4
 MISSING_DIGEST = "f" * 64
+# The 6 x 20 show is estimated at about 0.8 MiB decoded; this keeps about a third of it.
+PARTIAL_BUDGET = 256 * 2**10
 UNCAST_SPOT = "Z9"
 
 type Change = Callable[[dict[str, bytes]], dict[str, bytes]]
@@ -104,11 +108,15 @@ def _stored(root: Path, sets: int = SETS) -> str:
     return save_show(ws, seeded_show(SEED, SPOTS, sets), AT).id
 
 
-def _seeded(root: Path) -> FileRepository:
-    """Opens a new repository on `root` and loads the head through it, seeding its caches."""
+def _seeded(root: Path, budget: int = DECODE_CACHE_BYTES) -> FileRepository:
+    """Opens a new repository on `root` and loads the head through it, seeding its caches.
+
+    A budget below the show's estimate keeps only the documents the load read last.
+    """
     repo = FileRepository(root)
+    repo._decode_cache = DecodeCache(max_bytes=budget)
     load_show(open_workspace(repo, SHOW_ID))
-    assert len(repo._decode_cache) > SETS
+    assert len(repo._decode_cache) > (SETS if budget == DECODE_CACHE_BYTES else 0)
     return repo
 
 
@@ -195,8 +203,11 @@ def test_regression_first_save_after_reopening_decodes_only_changed_documents(
     assert len(set(reads)) <= EXTRA_READS
 
 
+@pytest.mark.parametrize("budget", [DECODE_CACHE_BYTES, PARTIAL_BUDGET], ids=["whole", "part"])
 @pytest.mark.parametrize("case", sorted(BAD_CHANGES))
-def test_seeded_commit_check_refuses_what_a_cold_one_refuses(case: str, tmp_path: Path) -> None:
+def test_seeded_commit_check_refuses_what_a_cold_one_refuses(
+    case: str, budget: int, tmp_path: Path
+) -> None:
     head = _stored(tmp_path)
     cold = FileRepository(tmp_path)
     changes = BAD_CHANGES[case](dict(cold.documents(SHOW_ID, head)))
@@ -204,7 +215,7 @@ def test_seeded_commit_check_refuses_what_a_cold_one_refuses(case: str, tmp_path
     def attempt(repo: FileRepository) -> Callable[[], object]:
         return lambda: repo.transaction(SHOW_ID, changes, expected_revision=head, at=AT + STEP)
 
-    assert _refusal(attempt(_seeded(tmp_path))) == _refusal(attempt(cold))
+    assert _refusal(attempt(_seeded(tmp_path, budget))) == _refusal(attempt(cold))
     assert cold.head(SHOW_ID) == head
 
 

@@ -109,8 +109,9 @@ class Workspace:
         self._parts = RevisionCache[TreeParts](WORKSPACE_SHOWS)
         self._blobs = BlobCache(WORKSPACE_BLOB_BYTES)
         # Serves show_at and the part reader, which validate with one context, so entries never
-        # mix contexts.
-        self._decode_cache = DecodeCache(WORKSPACE_DECODE_CACHE_SIZE)
+        # mix contexts. Bounded by entries only; the weights it records go to the repository's
+        # cache, which load_show seeds within that cache's byte budget.
+        self._decode_cache = DecodeCache(WORKSPACE_DECODE_CACHE_SIZE, max_bytes=None)
         self._canonical_revisions = RevisionCache[bool](WORKSPACE_CANONICAL_REVISIONS)
 
     @property

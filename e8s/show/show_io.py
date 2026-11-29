@@ -95,7 +95,9 @@ def _seed_decode_cache(ws: Workspace, revision: str) -> None:
 
     The commit check of the next save then decodes only the documents that save changes, and
     still validates the whole show. Unchanged documents were read, checked against their
-    digests and decoded by this load; the commit check does not read them again.
+    digests and decoded by this load; the commit check does not read them again. The cache
+    keeps them within its byte budget: a show whose decoded estimate passes it keeps only the
+    documents read last, and the commit check decodes the others from their bytes.
     """
     cache = decode_cache_of(ws.repo)
     if cache is not None:

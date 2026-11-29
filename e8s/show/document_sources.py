@@ -22,6 +22,10 @@ type JsonObject = dict[str, JsonValue]
 type JsonArray = list[JsonValue]
 
 
+def _unsized(_path: str) -> int | None:
+    return None
+
+
 class Source(NamedTuple):
     """Reads the show documents of one stored tree as parsed JSON, by stored path.
 
@@ -29,18 +33,34 @@ class Source(NamedTuple):
         has: Tells whether the tree holds a document.
         load: Returns the parsed JSON of a document the tree holds.
         paths: Lists every path the tree holds.
+        size: Returns the stored byte size of a document this source has parsed, else None.
     """
 
     has: Callable[[str], bool]
     load: Callable[[str], JsonValue]
     paths: Callable[[], Iterable[str]]
+    size: Callable[[str], int | None] = _unsized
 
 
 def raw_source(docs: Mapping[str, bytes]) -> Source:
-    """Reads stored bytes, parsing each document strictly when it is first asked for."""
-    return Source(
-        docs.__contains__, lambda path: parse_strict_json(docs[path], document=path), docs.__iter__
-    )
+    """Reads stored bytes, parsing each document strictly when it is first asked for.
+
+    The source remembers the byte size of each document it parsed, so a cache can weigh what a
+    decode read without reading it again.
+
+    >>> source = raw_source({"/show/sheet.json": b"{}"})
+    >>> before = source.size("/show/sheet.json")
+    >>> before, source.load("/show/sheet.json"), source.size("/show/sheet.json")
+    (None, {}, 2)
+    """
+    sizes: dict[str, int] = {}
+
+    def load(path: str) -> JsonValue:
+        raw = docs[path]
+        sizes[path] = len(raw)
+        return parse_strict_json(raw, document=path)
+
+    return Source(docs.__contains__, load, docs.__iter__, sizes.get)
 
 
 def object_source(objects: Mapping[str, JsonValue]) -> Source:
