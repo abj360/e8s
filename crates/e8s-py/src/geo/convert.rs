@@ -225,7 +225,7 @@ fn svg_piece(piece: &Bound<'_, PyAny>) -> PyResult<SvgPiece> {
             c2: point(piece, "c2")?,
             end: point(piece, "end")?,
         },
-        _ => SvgPiece::Arc {
+        "ArcPiece" => SvgPiece::Arc {
             center: point(piece, "center")?,
             rx: number(piece, "rx")?,
             ry: number(piece, "ry")?,
@@ -233,5 +233,15 @@ fn svg_piece(piece: &Bound<'_, PyAny>) -> PyResult<SvgPiece> {
             theta1_deg: number(piece, "theta1_deg")?,
             dtheta_deg: number(piece, "dtheta_deg")?,
         },
+        other => {
+            let err = CoreError::new(
+                ErrorKind::Geometry,
+                ErrorCode::Geometry,
+                format!("an SVG piece of type {other} is not one the core evaluates"),
+                "use the pieces parse_path makes: LinePiece, QuadPiece, CubicPiece, ArcPiece",
+            )
+            .with_context("piece", other.to_owned());
+            return Err(to_py_err(piece.py(), &err));
+        }
     })
 }

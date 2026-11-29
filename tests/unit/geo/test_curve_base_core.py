@@ -10,17 +10,22 @@ Contains:
         naming the kind for a CurveModel subclass the core does not evaluate
     test_regression_non_finite_curve_error_says_the_result_is_not_finite: names the same reason
         for every overflow, whichever operation overflowed first
+    test_regression_svg_piece_of_unknown_type_raises_geometry_error: refuses a subpath piece the
+        core does not know, instead of reading it as an elliptical arc
 """
 
 from collections.abc import Callable
-from typing import Literal
+from dataclasses import dataclass
+from functools import cached_property
+from typing import Literal, cast
 
 import numpy as np
 import numpy.typing as npt
 import pytest
 
 from e8s.core.errors import GeometryError, SchemaError
-from e8s.geo.curves import CircleCurve, CurveModel, Segment, SplineCurve
+from e8s.geo.curves import CircleCurve, CurveModel, Segment, SplineCurve, SvgCurve
+from e8s.geo.svg import Piece, Subpath
 
 NAN = float("nan")
 CURVES = (
@@ -83,3 +88,22 @@ def test_regression_non_finite_curve_error_says_the_result_is_not_finite(operati
     assert raised.value.message == (
         f"spline curve {operation} is not finite: the result is not finite"
     )
+
+
+@dataclass(frozen=True)
+class _SpiralPiece:
+    start: tuple[float, float] = (0.0, 0.0)
+    end: tuple[float, float] = (1.0, 0.0)
+
+
+class _OddSvg(SvgCurve):
+    @cached_property
+    def _subpath(self) -> Subpath:
+        return Subpath(start=(0.0, 0.0), pieces=(cast("Piece", _SpiralPiece()),), closed=False)
+
+
+def test_regression_svg_piece_of_unknown_type_raises_geometry_error() -> None:
+    """Raises GeometryError naming the piece type; the binding read it as an arc's fields."""
+    with pytest.raises(GeometryError) as raised:
+        _OddSvg(d="M0 0 L1 0").length()
+    assert raised.value.context == {"piece": "_SpiralPiece"}
