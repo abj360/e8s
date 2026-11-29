@@ -19,6 +19,10 @@ Contains:
         and the default bound holds several shows of MAX_SETS sets
     test_a_document_whose_stored_digest_differs_is_encoded: a cached group still encodes when
         the tree to compare with stores other bytes
+    test_checked_contents_stay_under_the_group_cap: seeding past the cap forgets the oldest
+        checked contents, so seeding them again encodes
+    test_normalizing_check_finds_the_same_documents_with_and_without_a_cache: a non-canonical
+        stored document is found by digest through a seeded cache and by bytes without one
     test_encode_documents_returns_only_the_named_documents: picks documents out of their groups
     test_loaded_show_edited_at_one_spot_encodes_only_the_edited_set_documents: a show loaded
         through a fresh workspace and edited at one spot encodes only that set's documents; a
@@ -54,12 +58,12 @@ from e8s.show.encode_cache import (
     EncodeCache,
     document_groups,
 )
-from e8s.show.integrity import blob_digest
+from e8s.show.integrity import LazyBlobs, blob_digest
 from e8s.show.memory_backend import InMemoryRepository
 from e8s.show.models import Show
 from e8s.show.set_keys import set_key
 from e8s.show.show_io import load_show, save_show
-from e8s.show.workspace import open_workspace
+from e8s.show.workspace import _normalizing_changes, open_workspace
 from tests.fixtures.generators import seeded_show
 
 SHOW_ID = "encoded_show"
@@ -320,3 +324,32 @@ def test_regression_seeding_skips_documents_that_do_not_encode_back() -> None:
     before = cache.misses
     assert cache.changed(decoded, _digests(reformatted)).changed == {SHEET_DOC: docs[SHEET_DOC]}
     assert cache.misses - before == 1
+
+
+def test_checked_contents_stay_under_the_group_cap() -> None:
+    docs = encode_show(seeded_show(SEED, SPOTS, SETS))
+    digests = _digests(docs)
+    for cap, is_rechecked in ((SMALL_CAP_GROUPS, True), (None, False)):
+        cache = EncodeCache() if cap is None else EncodeCache(cap)
+        first = decode_show(docs)
+        cache.seed(first, docs, digests)
+        checks = cache.checks
+        second = decode_show(docs)
+        cache.seed(second, docs, digests)
+        assert (cache.checks > checks) is is_rechecked
+
+
+def test_normalizing_check_finds_the_same_documents_with_and_without_a_cache() -> None:
+    docs = encode_show(seeded_show(SEED, SPOTS, SETS))
+    reformatted = {**docs, SHEET_DOC: json.dumps(json.loads(docs[SHEET_DOC]), indent=4).encode()}
+    digests = _digests(reformatted)
+    by_digest = {digest: reformatted[path] for path, digest in digests.items()}
+    tree = LazyBlobs(digests, by_digest.__getitem__)
+    stored = decode_show(reformatted)
+    cache = EncodeCache()
+    cache.seed(stored, reformatted, digests)
+    before = cache.misses
+    expected = {SHEET_DOC: docs[SHEET_DOC]}
+    assert _normalizing_changes(stored, tree, list(reformatted), cache) == expected
+    assert cache.misses - before == 1
+    assert _normalizing_changes(stored, reformatted, list(reformatted)) == expected
