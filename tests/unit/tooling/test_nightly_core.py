@@ -69,6 +69,7 @@ from tests.unit.tooling.test_noxfile import (
     uv_runs,
     workflow_section,
 )
+from tests.unit.tooling.test_run_mutants import fake_rustc
 
 FUZZ_TARGETS = ("refs", "strict_json", "svg_path", "font", "selection", "timeline")
 FUZZ_ROOT = ROOT / "fuzz"
@@ -274,7 +275,10 @@ def test_mutants_session_reports_without_gating(tmp_path: Path) -> None:
     ]
     (tmp_path / "ported").mkdir()
     tool = _fake_cargo_mutants(tmp_path, MISSED_MUTANTS)
-    assert record_scores(tool, tmp_path, ported_root=tmp_path / "ported") == 0
+    exit_code = record_scores(
+        tool, tmp_path, ported_root=tmp_path / "ported", rustc=fake_rustc(tmp_path)
+    )
+    assert exit_code == 0
     summary = json.loads((tmp_path / SUMMARY).read_text(encoding="utf-8"))
     assert summary["rust"]["status"] == SCORED
     assert summary["rust"]["missed"] == 6
@@ -285,7 +289,10 @@ def test_mutants_session_reports_without_gating(tmp_path: Path) -> None:
 def test_mutants_session_fails_when_a_tool_cannot_run(tmp_path: Path) -> None:
     (tmp_path / "ported").mkdir()
     tool = _fake_cargo_mutants(tmp_path, BASELINE_FAILED)
-    assert record_scores(tool, tmp_path, ported_root=tmp_path / "ported") == 1
+    exit_code = record_scores(
+        tool, tmp_path, ported_root=tmp_path / "ported", rustc=fake_rustc(tmp_path)
+    )
+    assert exit_code == 1
     summary = json.loads((tmp_path / SUMMARY).read_text(encoding="utf-8"))
     assert summary["rust"] == {"status": CANNOT_RUN, "detail": "cargo-mutants exited 4"}
     assert summary["python"] == {"status": NO_KEPT_MODULES}
