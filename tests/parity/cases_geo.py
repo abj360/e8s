@@ -442,11 +442,15 @@ def custom_curve_subclass(e8s: ModuleType) -> Mapping[str, Output]:
 def non_finite_curves_raise_geometry_errors(e8s: ModuleType) -> Mapping[str, Output]:
     """Records the error of each method on curves whose lengths or points overflow.
 
+    Also builds a one-part join of an overflowing SVG curve and records whether building it,
+    then each method on it, raises.
+
     Args:
         e8s: The e8s module under test.
 
     Returns:
-        outputs: One record per call: the error class, code, context and message, or "ok".
+        outputs: One record per call: the error class, code, context and message, or "ok";
+            `one_part_join` holds the build's record, then one per method when it was built.
     """
     square = ((0.0, 0.0), (5.0, 0.0), (5.0, 5.0), (0.0, 5.0))
     curves = [
@@ -456,23 +460,40 @@ def non_finite_curves_raise_geometry_errors(e8s: ModuleType) -> Mapping[str, Out
     ]
     records: list[JsonValue] = []
     for curve in curves:
-        for run in (
-            curve.length,
-            lambda curve=curve: curve.point_at(0.5),
-            lambda curve=curve: curve.tangent_at(0.5),
-            lambda curve=curve: curve.to_polyline(0.1),
-            lambda curve=curve: curve.project((0.0, 0.0)),
-        ):
-            try:
-                run()
-            except Exception as error:
-                record = describe_error(error)
-                record["context"] = getattr(error, "context", None)
-                record["message"] = getattr(error, "message", None)
-                records.append(record)
-            else:
-                records.append("ok")
-    return {"non_finite": records}
+        records.extend(
+            _outcome(run)
+            for run in (
+                curve.length,
+                lambda curve=curve: curve.point_at(0.5),
+                lambda curve=curve: curve.tangent_at(0.5),
+                lambda curve=curve: curve.to_polyline(0.1),
+                lambda curve=curve: curve.project((0.0, 0.0)),
+            )
+        )
+    join_records: list[JsonValue] = []
+    try:
+        join = e8s.CompositeCurve(parts=(e8s.SvgCurve(d=EXTREME_SVG_PATHS[0]),))
+    except Exception as error:
+        join_records.append(_error_record(error))
+    else:
+        join_records.append("ok")
+        join_records.extend(_outcome(run) for run in (join.length, lambda: join.point_at(0.5)))
+    return {"non_finite": records, "one_part_join": join_records}
+
+
+def _error_record(error: Exception) -> JsonValue:
+    record = describe_error(error)
+    record["context"] = getattr(error, "context", None)
+    record["message"] = getattr(error, "message", None)
+    return record
+
+
+def _outcome(run: Callable[[], object]) -> JsonValue:
+    try:
+        run()
+    except Exception as error:
+        return _error_record(error)
+    return "ok"
 
 
 NESTINGS = (("trimmed", 200), ("trimmed", 2000), ("composite", 200))

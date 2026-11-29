@@ -134,7 +134,8 @@ name = "geo.non_finite_curves_raise_geometry_errors"
 reason = """\
   a non-finite curve result names its reason as "the result is not finite"; v0.4.0 named \
   numpy's floating-point error, such as "overflow encountered in power"; class, code, hint \
-  and context are unchanged"""
+  and context are unchanged. A one-part join of a part whose length overflows is refused \
+  while it is built, where v0.4.0 built it and raised on its first use"""
 
 [[case.expect.non_finite]]
 error = "GeometryError"
@@ -281,6 +282,12 @@ message = "svg curve to_polyline is not finite: the result is not finite"
 context = { kind = "svg", operation = "to_polyline" }
 
 [[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve length is not finite: the result is not finite"
+context = { kind = "svg", operation = "length" }
+
+[[case.expect.one_part_join]]
 error = "GeometryError"
 code = "GEOMETRY"
 message = "svg curve length is not finite: the result is not finite"

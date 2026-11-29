@@ -12,6 +12,8 @@ Contains:
         for every overflow, whichever operation overflowed first
     test_regression_svg_piece_of_unknown_type_raises_geometry_error: refuses a subpath piece the
         core does not know, instead of reading it as an elliptical arc
+    test_regression_composite_with_non_finite_length_is_refused_while_built: refuses a one-part
+        join whose part's length overflows when the join is built, not at its first use
 """
 
 from collections.abc import Callable
@@ -24,7 +26,14 @@ import numpy.typing as npt
 import pytest
 
 from e8s.core.errors import GeometryError, SchemaError
-from e8s.geo.curves import CircleCurve, CurveModel, Segment, SplineCurve, SvgCurve
+from e8s.geo.curves import (
+    CircleCurve,
+    CompositeCurve,
+    CurveModel,
+    Segment,
+    SplineCurve,
+    SvgCurve,
+)
 from e8s.geo.svg import Piece, Subpath
 
 NAN = float("nan")
@@ -107,3 +116,15 @@ def test_regression_svg_piece_of_unknown_type_raises_geometry_error() -> None:
     with pytest.raises(GeometryError) as raised:
         _OddSvg(d="M0 0 L1 0").length()
     assert raised.value.context == {"piece": "_SpiralPiece"}
+
+
+OVERFLOWING_PATH = "M0 0 L1e308 0 L-1e308 0"
+
+
+def test_regression_composite_with_non_finite_length_is_refused_while_built() -> None:
+    """Raises GeometryError from the constructor; v0.4.0 built the join and failed on use."""
+    part = SvgCurve(d=OVERFLOWING_PATH)
+    with pytest.raises(GeometryError) as raised:
+        CompositeCurve(parts=(part,))
+    assert raised.value.context == {"kind": "svg", "operation": "length"}
+    assert raised.value.message == "svg curve length is not finite: the result is not finite"
