@@ -50,12 +50,24 @@ def test_regression_curve_methods_reject_nan_with_schema_error(curve: CurveModel
             call()
 
 
-def test_regression_curve_kind_outside_the_core_raises_geometry_error() -> None:
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda curve: curve.length(),
+        lambda curve: curve.point_at(0.5),
+        lambda curve: curve.tangent_at(0.5),
+        lambda curve: curve.project((0.5, 1.0)),
+        lambda curve: curve.to_polyline(0.1),
+    ],
+    ids=["length", "point_at", "tangent_at", "project", "to_polyline"],
+)
+def test_regression_curve_kind_outside_the_core_raises_geometry_error(
+    call: Callable[[_Wave], object],
+) -> None:
     """Raises GeometryError naming the kind; v0.4.0 sampled the subclass's own _native."""
-    for call in (_Wave().length, lambda: _Wave().point_at(0.5)):
-        with pytest.raises(GeometryError) as raised:
-            call()
-        assert raised.value.context == {"kind": "wave"}
+    with pytest.raises(GeometryError) as raised:
+        call(_Wave())
+    assert raised.value.context == {"kind": "wave"}
 
 
 OVERFLOWING_SPLINE = SplineCurve(

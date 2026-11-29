@@ -303,15 +303,23 @@ mod tests {
         assert_eq!(dist([0.0, 0.0], [1e200, 1e200]), 1.414_213_562_373_095e200);
     }
 
+    /// Builds a float of either sign with random mantissa bits and a binary exponent in
+    /// [-450, 450]: the split cannot overflow, and the product's rounding error stays a normal
+    /// float, so it is exact (a subnormal error loses bits with any method).
+    fn spread(bits: u64) -> f64 {
+        let exponent = (bits >> 52) % 901 + 1023 - 450;
+        f64::from_bits((bits & 0x800F_FFFF_FFFF_FFFF) | (exponent << 52))
+    }
+
     #[test]
     fn exact_product_matches_the_fused_error_free_product() {
         let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
-        for _ in 0..100_000 {
+        for _ in 0..1_000_000 {
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
-            let a = f64::from_bits((state >> 12) | 0x3FE0_0000_0000_0000);
-            let b = f64::from_bits((state.rotate_left(29) >> 12) | 0x3FE0_0000_0000_0000);
+            let a = spread(state);
+            let b = spread(state.rotate_left(29));
             let high = a * b;
             assert_eq!(exact_product(a, b), (high, libm::fma(a, b, -high)));
         }
