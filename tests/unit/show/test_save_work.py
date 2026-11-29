@@ -10,6 +10,8 @@ entry points and documents written.
 Contains:
     test_regression_one_spot_save_encodes_only_the_changed_documents: encodes and writes the
         edited set's documents plus a small constant, at either size
+    test_regression_one_spot_save_lists_set_ids_a_few_times: Show.set_ids runs a few times per
+        save, not once per form
 """
 
 from collections.abc import Callable
@@ -27,7 +29,7 @@ from e8s.show.models import Show
 from e8s.show.set_keys import set_key
 from e8s.show.show_io import load_show, save_show
 from e8s.show.storage import Repository
-from e8s.show.workspace import open_workspace
+from e8s.show.workspace import Workspace, open_workspace
 from tests.fixtures.generators import seeded_show
 
 SHOW_ID = "work_show"
@@ -40,6 +42,7 @@ EDITED_SET = 3
 EDIT_X = -3.0
 BASE_CHECK_ENCODES = 1
 BACKENDS = ("memory", "files")
+MAX_SET_ID_LISTS = 6
 
 
 class Counter:
@@ -96,17 +99,36 @@ def _edited_documents(show: Show) -> set[str]:
     return {set_doc(folder), *role_docs(folder)}
 
 
+def _saved_and_edited(backend: str, show: Show, root: Path) -> tuple[Workspace, Show]:
+    """Saves a show, loads it through a fresh workspace and moves one spot."""
+    repo = _repository(backend, root)
+    save_show(open_workspace(repo, SHOW_ID), show, AT)
+    ws = open_workspace(repo, SHOW_ID)
+    return ws, _one_spot_edit(load_show(ws))
+
+
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_regression_one_spot_save_encodes_only_the_changed_documents(
     backend: str, sized_show: Show, counter: Counter, tmp_path: Path
 ) -> None:
-    repo = _repository(backend, tmp_path)
-    save_show(open_workspace(repo, SHOW_ID), sized_show, AT)
-    ws = open_workspace(repo, SHOW_ID)
-    edited = _one_spot_edit(load_show(ws))
+    ws, edited = _saved_and_edited(backend, sized_show, tmp_path)
     counter.reset()
     revision = save_show(ws, edited, AT + STEP)
     changed = _edited_documents(sized_show)
     assert set(revision.changed) <= changed
     assert revision.changed
     assert counter.calls["encodes"] <= len(changed) * (1 + BASE_CHECK_ENCODES)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_regression_one_spot_save_lists_set_ids_a_few_times(
+    backend: str,
+    sized_show: Show,
+    counter: Counter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws, edited = _saved_and_edited(backend, sized_show, tmp_path)
+    monkeypatch.setattr(Show, "set_ids", counter.wrap("set_ids", Show.set_ids))
+    save_show(ws, edited, AT + STEP)
+    assert counter.calls["set_ids"] <= MAX_SET_ID_LISTS

@@ -34,7 +34,7 @@ def require_storable(show: Show) -> None:
     bad += [set_key(s) for s in show.sets if not is_storable_folder(set_key(s))]
     pairs = set(show.transition_ids())
     loose = [spec.id for spec in show.transitions if spec.id not in pairs]
-    orphans = [f for f, form in show.forms.items() if form.set not in show.set_ids()]
+    orphans = [f for f, form in show.forms.items() if form.set not in show.lookup.positions]
     if bad or loose or orphans:
         raise SchemaError(
             "show cannot be stored",
