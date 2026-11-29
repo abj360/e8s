@@ -85,6 +85,7 @@ def _four_sets() -> Show:
             "timeline": timeline,
             "facing_overrides": (override,),
             "forms": {"f3": form},
+            "sets": (*show.sets[:2], show.sets[2].replace(forms=(form.id,)), show.sets[3]),
             "transitions": (TransitionSpec(id=make_tid("3", "4"), counts=8.0),),
             "pins": (Pin(target="set", id="4"), Pin(target="entity", id="T2")),
         }

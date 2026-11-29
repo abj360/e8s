@@ -32,6 +32,7 @@ from e8s.examples import two_set_show
 from e8s.geo.fonts import bundled_fonts, register_font
 from e8s.show.document_paths import role_docs, set_doc
 from e8s.show.document_repository import encode_cache_of
+from e8s.show.events import delete_form
 from e8s.show.font_documents import load_fonts
 from e8s.show.font_paths import FONTS_ROOT
 from e8s.show.history_models import Revision
@@ -153,7 +154,7 @@ def test_unused_font_documents_are_deleted() -> None:
     repo, show, _, data = _saved()
     ws = open_workspace(repo, show.id)
     loaded = load_show(ws)
-    save_show(ws, loaded.replace(forms={}), AT + timedelta(seconds=1))
+    save_show(ws, delete_form(loaded, TINY_FORM), AT + timedelta(seconds=1))
     assert _font_path(data) not in ws.tree_at(ws.revision)
     first = repo.revisions(show.id)[0]
     assert _font_path(data) in ws.tree_at(first.id)
@@ -185,7 +186,7 @@ def test_regression_one_spot_save_keeps_the_font_and_encodes_only_the_edit() -> 
         "tiny", members, "I", fonts=[uri], height=2.0, at=(0, 5), n=12,
         set_id=base.sets[0].id, font_registry=registry,
     )  # fmt: skip
-    show = base.replace(forms={TINY_FORM: form})
+    show = base.replace(forms={**base.forms, TINY_FORM: form})
     repo = InMemoryRepository()
     ws = open_workspace(repo, show.id)
     saved = save_show(ws, show, AT, font_registry=registry)

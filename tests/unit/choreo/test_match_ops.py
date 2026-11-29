@@ -38,7 +38,11 @@ Contains:
     test_apply_match_trims_trailing_empty_slots: drops trailing holes from members
     test_regression_clear_rows_keeps_transition_order: leaves show.transitions in their original
         order when rows are cleared
+    test_regression_apply_match_lists_the_forms_of_a_set_that_listed_none: lists the matched form
+        on its set, so validation passes and the events replay to the head show
 """
+
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -52,12 +56,16 @@ from e8s.choreo.path_models import TransitionSpec
 from e8s.core.errors import LockedError, MatchError, SpacingError, UnknownRefError
 from e8s.core.ids import FormId, SpotId, make_tid
 from e8s.core.util import approx_equal
+from e8s.show.events import apply_event, events_since
 from e8s.show.models import Show
+from e8s.show.show_io import load_show, save_show
+from e8s.show.validate import validate_show
 from tests.fixtures.shows import two_set_show
-from tests.helpers import pin_spot, replaced_form_show, with_curve_rows
+from tests.helpers import open_session, pin_spot, replaced_form_show, with_curve_rows
 
 TID = ("1", "2")
 ROW_SPOTS = ("T1", "T2")
+AT = datetime(2026, 11, 28, tzinfo=UTC)
 
 
 def test_apply_match_writes_targets_and_drops_rows() -> None:
@@ -337,6 +345,7 @@ def test_apply_match_trims_trailing_empty_slots() -> None:
     show, smaller = _ring_without("T4")
     row = line_form("row", [], (0, 14), (2, 14), n=2, set_id="2")
     show = show.replace(forms={"ring": smaller, "row": row})
+    show = with_set(show, show.set("2").replace(forms=("ring", "row")))
     result = match_by_order(["T3"], row, show.set("1"))
     matched = apply_match(show, TID, result)
     assert matched.forms[FormId("ring")].members == ("T1", "T2")
@@ -373,3 +382,21 @@ def test_regression_apply_match_rejects_a_text_form_left_short() -> None:
         apply_match(stored, TID, moved)
     assert caught.value.code == "MEMBER_COUNT_MISMATCH"
     assert caught.value.context == {"form": "dash", "n": 4, "members": 3}
+
+
+def test_regression_apply_match_lists_the_forms_of_a_set_that_listed_none() -> None:
+    """A match onto a form of a set that listed none lists it, and its events replay to head."""
+    _, agent, designer = open_session(two_set_show(), AT)
+    start = designer.revision
+    base = load_show(designer)
+    row = line_form("row", [], (0, 14), (6, 14), n=4, set_id="2")
+    stored = base.replace(forms={"row": row})
+    matched = apply_match(stored, TID, match_by_order(["T1", "T2"], row, stored.set("1")))
+    assert matched.set("2").forms == ("row",)
+    assert validate_show(matched).ok
+    save_show(designer, matched, AT + timedelta(minutes=1))
+    replayed = base
+    for event in events_since(agent, start):
+        replayed = apply_event(replayed, event)
+    head = load_show(designer)
+    assert replayed.replace(revision=head.revision) == head
