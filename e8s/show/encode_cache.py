@@ -234,8 +234,6 @@ class _Entry(NamedTuple):
     def holds(self, sources: tuple[object, ...]) -> bool:
         """Tells whether the entry was made from exactly these source objects, all still live."""
         live = tuple(ref() for ref in self.refs) if self.refs else self.held
-        if len(live) != len(sources):
-            return False
         return all(a is b for a, b in zip(live, sources, strict=True))
 
     def is_alive(self) -> bool:
