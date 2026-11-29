@@ -768,7 +768,7 @@ head, `preview_proposal` and `accept` on an old base, and `revert` read every sl
 about 2,000 files and 71 ms at 1,000 revisions on macOS (320 ms in the Phase 3 scenario, whose
 records are larger).
 
-- **Files.** The record names its seq (decision 3), so no index is added and the format does
+- **Files.** The record names its seq (decision 2), so no index is added and the format does
   not change. `revision()` reads the record, the slot it names and the slot before, and checks
   them as `log()` checks that slot: the slot holds the record's revision, its parent is the
   revision of the slot before, the record's ID recomputes outside the legacy prefix, the
