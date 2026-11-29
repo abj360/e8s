@@ -825,7 +825,8 @@ only=None)` and `seed(...)`; `ENCODE_CACHE_BYTES` and `documents()` are gone, an
   cache from the workspace head's tree, so after the head's contents were checked, an older
   show's objects were recorded with the head's digests, and putting an older set back into the
   head show and saving dropped the restore. This predates the digest cache. The seed now reads
-  the tree of the revision the show was decoded at.
+  the tree of the revision the show was decoded at. A set's seed content also
+  holds the digest of its forms document, which decoding relists the set's forms from.
 - **The canonical check before a save** asks the same cache. It encodes a base document only
   when the cache lacks its sources.
 - **The commit check still validates the whole show.** Decision 9's second point does not ship
