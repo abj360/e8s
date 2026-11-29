@@ -4,7 +4,7 @@
 //!     KNOWN_KINDS: lists the curve classes the core evaluates
 //!     curve_of(): returns the core curve of a curve model, converting it on a cache miss
 
-use std::cell::Cell;
+use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 
 use e8s_core::base::{CoreError, ErrorCode, ErrorKind};
@@ -26,36 +26,11 @@ const AFFINE_ROWS: usize = 2;
 
 static CURVES: LazyLock<PartCache<Curve>> = LazyLock::new(PartCache::new);
 
-thread_local! {
-    /// Counts the conversions running on this thread, one per level of an uncached chain.
-    static CONVERTING: Cell<u32> = const { Cell::new(0) };
-}
-
-/// Marks one conversion level as running; dropping it ends the level.
-struct Level;
-
-impl Level {
-    /// Starts one more conversion level, refusing a chain nested past `MAX_CURVE_DEPTH`
-    /// before the recursion can exhaust the stack; the innermost curve is no nesting level.
-    fn enter(curve: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let depth = CONVERTING.with(|count| {
-            let depth = count.get().saturating_add(1);
-            count.set(depth);
-            depth
-        });
-        let level = Self;
-        require_depth(depth.saturating_sub(1)).map_err(|err| to_py_err(curve.py(), &err))?;
-        Ok(level)
-    }
-}
-
-impl Drop for Level {
-    fn drop(&mut self) {
-        CONVERTING.with(|count| count.set(count.get().saturating_sub(1)));
-    }
-}
-
 /// Returns the core curve of a curve model, converting it, and its parts, on a cache miss.
+///
+/// A join or trim missing from the cache is converted without recursion: its uncached joins
+/// and trims are collected by an iterative walk and converted innermost first, so each finds
+/// its parts cached and the stack holds one conversion at a time, however deep the nesting.
 ///
 /// # Errors
 ///
@@ -63,9 +38,63 @@ impl Drop for Level {
 /// SchemaError for a NaN field, or the error of reading a field or of the core's conversion.
 pub fn curve_of(curve: &Bound<'_, PyAny>) -> PyResult<Arc<Curve>> {
     CURVES.get_or_insert_with(curve, |curve| {
-        let _level = Level::enter(curve)?;
+        for nested in nested_innermost_first(curve)? {
+            CURVES.get_or_insert_with(&nested, convert)?;
+        }
         convert(curve)
     })
+}
+
+/// Returns the parts of a join, or the base of a trim, or None for a curve of no parts.
+fn nested_parts<'py>(curve: &Bound<'py, PyAny>) -> PyResult<Option<Vec<Bound<'py, PyAny>>>> {
+    let kind = curve
+        .getattr(intern!(curve.py(), "kind"))
+        .ok()
+        .and_then(|kind| kind.cast_into::<PyString>().ok());
+    let Some(kind) = kind else {
+        return Ok(None);
+    };
+    match kind.to_str()? {
+        "composite" => Ok(Some(
+            curve
+                .getattr("parts")?
+                .try_iter()?
+                .collect::<PyResult<Vec<_>>>()?,
+        )),
+        "trimmed" => Ok(Some(vec![curve.getattr("base")?])),
+        _ => Ok(None),
+    }
+}
+
+/// Lists the joins and trims nested inside `curve`, each once and after every one inside it.
+///
+/// The walk keeps its own stack, and refuses a nesting past `MAX_CURVE_DEPTH` as soon as it
+/// reaches it, so a chain of any depth is neither recursed into nor walked to its end.
+fn nested_innermost_first<'py>(curve: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    let mut pending: Vec<(Bound<'py, PyAny>, u32)> = nested_parts(curve)?
+        .unwrap_or_default()
+        .into_iter()
+        .map(|part| (part, 1))
+        .collect();
+    while let Some((part, level)) = pending.pop() {
+        if !seen.insert(part.as_ptr().addr()) {
+            continue;
+        }
+        let Some(inner) = nested_parts(&part)? else {
+            continue;
+        };
+        require_depth(level.saturating_add(1)).map_err(|err| to_py_err(curve.py(), &err))?;
+        pending.extend(
+            inner
+                .into_iter()
+                .map(|inner| (inner, level.saturating_add(1))),
+        );
+        found.push(part);
+    }
+    found.reverse();
+    Ok(found)
 }
 
 fn point(curve: &Bound<'_, PyAny>, field: &str) -> PyResult<Point> {
@@ -104,8 +133,7 @@ fn unknown_kind(curve: &Bound<'_, PyAny>, kind: Option<&str>) -> PyErr {
     to_py_err(curve.py(), &err)
 }
 
-/// Converts one model, dispatching joins and trims to small functions of their own: they are
-/// the frames an uncached chain stacks, one per level.
+/// Converts one model whose nested joins and trims are already cached.
 fn convert(curve: &Bound<'_, PyAny>) -> PyResult<Curve> {
     let kind = curve
         .getattr(intern!(curve.py(), "kind"))

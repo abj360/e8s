@@ -24,11 +24,12 @@ pub const ZERO_TANGENT_TOL: f64 = 1e-15;
 
 /// Bounds how deep joins and trims of curves nest, so no operation on one overflows a stack.
 ///
-/// Each level of an uncached chain stacks one conversion, about 1.8 KiB in the Python
-/// binding, and each level of an evaluation up to about 300 bytes. On a 512 KiB thread stack,
-/// the smallest platform default, conversions overflowed at about 290 levels, evaluations at
-/// about 1,750, so 128 levels keep more than twice the stack in reserve. v0.4.0 evaluated
-/// trims about 900 levels deep and joins 100 to 300 deep before Python's recursion limit.
+/// The binding converts a chain without recursion, and each level of an evaluation stacks up
+/// to about 300 bytes (measured on macOS arm64 with the cap lifted: evaluations overflowed a
+/// 512 KiB thread stack at about 1,750 levels). At 128 levels every operation on trims, joins
+/// and both alternating runs on a 52 KiB thread stack, the stack a curve with no nesting
+/// needs, well under musl's 128 KiB thread default. v0.4.0 evaluated trims about 900 levels
+/// deep and joins 100 to 300 deep before Python's recursion limit stopped it.
 pub const MAX_CURVE_DEPTH: u32 = 128;
 
 /// Reports that `operation` on a curve of `kind` gave a result that is not finite.
