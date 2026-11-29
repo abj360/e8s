@@ -35,6 +35,7 @@ from e8s.show.file_backend import FileBackend
 from e8s.show.fsck import fsck
 from e8s.show.gc import gc
 from e8s.show.history_models import Revision
+from e8s.show.layout import TEMP_DIR
 from tests.fixtures.no_hard_links import refuse_hard_links
 
 AT = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
@@ -76,13 +77,14 @@ def _as_windows(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     return refused
 
 
-def _hold_temps(monkeypatch: pytest.MonkeyPatch, error: PermissionError) -> list[Path]:
+def _hold_temps(monkeypatch: pytest.MonkeyPatch, root: Path, error: PermissionError) -> list[Path]:
     """Makes the removal of every temp file fail with `error`, as while a scanner holds it."""
     held: list[Path] = []
     real_remove = durable_io.remove_file
 
     def remove_file(path: Path) -> None:
-        if path.name.startswith(TEMP_PREFIX) and path.exists() and path.parent.name != "tmp":
+        is_published_temp = path.parent != root / TEMP_DIR and path.name.startswith(TEMP_PREFIX)
+        if is_published_temp and path.exists():
             held.append(path)
             raise error
         real_remove(path)
@@ -115,7 +117,7 @@ def test_temp_held_by_a_scanner_is_left_for_gc(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _as_windows(monkeypatch)
-    held = _hold_temps(monkeypatch, _SharingViolationError(errno.EACCES, "in use"))
+    held = _hold_temps(monkeypatch, tmp_path, _SharingViolationError(errno.EACCES, "in use"))
     _first_lands_second_conflicts(tmp_path)
     assert held
     assert all(path.exists() for path in held)
@@ -131,7 +133,7 @@ def test_temp_removal_refused_for_another_reason_fails_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _as_windows(monkeypatch)
-    _hold_temps(monkeypatch, PermissionError(errno.EACCES, "Permission denied"))
+    _hold_temps(monkeypatch, tmp_path, PermissionError(errno.EACCES, "Permission denied"))
     FileBackend(tmp_path).commit(SHOW_ID, *_change("", "/renders/a.txt"))
     with pytest.raises(StorageError) as caught:
         FileBackend(tmp_path).commit(SHOW_ID, *_change("", "/renders/b.txt"))
