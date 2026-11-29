@@ -38,7 +38,6 @@ from e8s.show.backend_checks import (
     require_plain_folders,
     require_readable_sizes,
     require_sent_blob_digests,
-    require_slot_record,
 )
 from e8s.show.blob_checks import require_unsent_blobs, stored_blob
 from e8s.show.commit_writes import (
@@ -62,6 +61,7 @@ from e8s.show.layout1 import BLOB_MAX_BYTES, TREE_MAX_BYTES
 from e8s.show.legacy_checks import require_legacy_bound_at, require_legacy_prefix
 from e8s.show.manifests import Manifest, stored_manifest
 from e8s.show.show_folders import SHOW_FOLDER_PATTERN, show_folder
+from e8s.show.slot_chain import ShowSlots, slots_after
 from e8s.show.stale_temps import remove_stale_temps_before
 from e8s.show.storage import ROOT_REVISION
 from e8s.show.torn_reads import is_unfinished_json, is_unfinished_line, read_settled
@@ -298,7 +298,8 @@ class FileBackend:
             if since == head:
                 return []
             first = 0 if since == ROOT_REVISION else self._landed_seq(show_id, since, last)
-            landed = self._slots_after(show_id, first, last, since)
+            budget = ReadBudget(show_id, LOG_READ_MAX_BYTES)
+            landed = slots_after(self._slots(show_id, budget), first, last, since)
             if first < self._legacy_before(show_id) - FIRST_SEQ:
                 self._require_legacy_prefix(show_id, landed if first == 0 else None)
             return landed
@@ -328,29 +329,22 @@ class FileBackend:
             raise missing_file(show_id, path, "the head slot names a revision that has no record")
         return False
 
-    def _slots_after(self, show_id: str, first: int, last: int, parent: str) -> list[Revision]:
-        """Reads slots `first + 1` to `last`, checking each against its parent and its record."""
-        budget = ReadBudget(show_id, LOG_READ_MAX_BYTES)
-        landed: list[Revision] = []
-        for seq in range(first + 1, last + 1):
-            revision = self._read_slot(show_id, seq, budget, is_last=seq == last)
-            path = self._slot_path(show_id, seq)
-            if revision.parent != parent:
-                raise corrupt(show_id, path, "slot's parent is not the revision of the slot before")
-            self._check_slot_record(show_id, path, seq, revision, budget)
-            landed.append(revision)
-            parent = revision.id
-        return landed
-
-    def _check_slot_record(
-        self, show_id: str, path: Path, seq: int, revision: Revision, budget: ReadBudget
-    ) -> None:
-        """Requires the slot's revision to have a record that holds the same revision and seq."""
-        if lstat_mode(show_id, self._record_path(show_id, revision.id)) is None:
-            raise missing_file(show_id, path, "slot names a revision that has no record")
-        require_slot_record(
-            show_id, path, seq, revision, self._record(show_id, revision.id, budget)
+    def _slots(self, show_id: str, budget: ReadBudget | None = None) -> ShowSlots:
+        """Binds the slot and record reads of one show, spending `budget` when given."""
+        return ShowSlots(
+            show_id,
+            partial(self._slot_path, show_id),
+            lambda seq, is_last: self._read_slot(show_id, seq, budget, is_last=is_last),
+            partial(self._record_if_present, show_id, budget),
         )
+
+    def _record_if_present(
+        self, show_id: str, budget: ReadBudget | None, revision_id: str
+    ) -> Record | None:
+        """Reads a revision record, or returns None when the revision has no record file."""
+        if lstat_mode(show_id, self._record_path(show_id, revision_id)) is None:
+            return None
+        return self._record(show_id, revision_id, budget)
 
     def _record(self, show_id: str, revision_id: str, budget: ReadBudget | None = None) -> Record:
         """Reads a revision record, checking it names itself and that its ID is verified."""
