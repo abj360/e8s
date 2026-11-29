@@ -18,6 +18,7 @@ from e8s.core.ids import FormId, SpotId
 from e8s.core.json_types import JsonValue
 from e8s.core.units import angle_diff
 from e8s.core.util import approx_equal, natural_sort
+from e8s.show.backend import revisions_after
 from e8s.show.diff_render import render_changes
 from e8s.show.files import require_writable
 from e8s.show.history_models import PathDiff, Revision, SetDiff
@@ -190,8 +191,5 @@ def changelog(ws: Workspace, since: str = ROOT_REVISION) -> str:
     >>> changelog(ws, first.id).split(" ", 1)[1]
     '2026-11-11 00:05 (/sets/1/set.py)'
     """
-    log = ws.repo.revisions(ws.show_id)
-    if since != ROOT_REVISION:
-        ws.repo.get_revision(ws.show_id, since)
-        log = log[[r.id for r in log].index(since) + 1 :]
+    log = revisions_after(ws.show_id, ws.repo.revisions(ws.show_id), since)
     return "\n".join(map(_line, log))

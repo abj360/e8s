@@ -17,6 +17,7 @@ from e8s.core.errors import (
 )
 from e8s.core.ids import FormId
 from e8s.core.json_types import JsonValue
+from e8s.show.backend import revisions_after
 from e8s.show.changes import apply_change
 from e8s.show.collab_models import (
     CanvasEvent,
@@ -238,10 +239,8 @@ def events_since(ws: Workspace, revision: str) -> list[CanvasEvent]:
     Returns:
         events: Pin, path, count, placement, form and comment events of each later revision.
     """
-    log = ws.repo.revisions(ws.show_id)
+    log = revisions_after(ws.show_id, ws.repo.revisions(ws.show_id), revision)
     if revision != ROOT_REVISION:
-        ws.repo.get_revision(ws.show_id, revision)
-        log = log[[r.id for r in log].index(revision) + 1 :]
         ws.show_at(revision)
     events: list[CanvasEvent] = []
     for r in log:
