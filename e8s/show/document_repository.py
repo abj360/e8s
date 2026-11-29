@@ -8,6 +8,7 @@ Contains:
     require_new_show_id(): refuses an ID no new show may take
     DocumentRepository: implements Repository over a backend of revisions, trees and blobs
     encode_cache_of(): returns the encode cache a repository shares across its saves
+    decode_cache_of(): returns the decode cache a repository's commit check reads through
 """
 
 import functools
@@ -389,3 +390,13 @@ def encode_cache_of(repo: object) -> EncodeCache | None:
     (True, None)
     """
     return repo._encode_cache if isinstance(repo, DocumentRepository) else None
+
+
+def decode_cache_of(repo: object) -> DecodeCache | None:
+    """Returns the decode cache a DocumentRepository's commit check reads through, else None.
+
+    >>> from e8s.show.memory_backend import InMemoryRepository
+    >>> decode_cache_of(InMemoryRepository()) is not None, decode_cache_of(object())
+    (True, None)
+    """
+    return repo._decode_cache if isinstance(repo, DocumentRepository) else None

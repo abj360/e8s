@@ -13,7 +13,7 @@ from datetime import datetime
 from e8s.core.errors import StorageError
 from e8s.geo.fonts import FontRegistry
 from e8s.show.backend import SHORT_ID
-from e8s.show.document_repository import encode_cache_of
+from e8s.show.document_repository import decode_cache_of, encode_cache_of
 from e8s.show.documents import is_older_tree
 from e8s.show.files import (
     show_changes,
@@ -33,7 +33,9 @@ def load_show(ws: Workspace) -> Show:
     migrate_documents() returns that report, with every renamed ID and dropped stored field, and
     the repository history keeps the older revision's bytes. Through a DocumentRepository, a
     show in the current format seeds its encode cache, so saving it after a small edit encodes
-    only the documents whose sources the edit replaced.
+    only the documents whose sources the edit replaced, and its decode cache, so the commit
+    check of that save decodes only the documents the edit changed, even on a repository object
+    opened afresh.
 
     >>> from datetime import UTC, datetime
     >>> from e8s.examples import two_set_show
@@ -69,6 +71,7 @@ def load_show_at(ws: Workspace, revision: str) -> Show:
             context={"show": ws.show_id},
         )
     _seed_encode_cache(ws, show, revision)
+    _seed_decode_cache(ws, revision)
     return show
 
 
@@ -85,6 +88,18 @@ def _seed_encode_cache(ws: Workspace, show: Show, revision: str) -> None:
     if cache is None or not isinstance(tree, LazyBlobs) or is_older_tree(tree):
         return
     cache.seed(show, tree, tree.digests)
+
+
+def _seed_decode_cache(ws: Workspace, revision: str) -> None:
+    """Seeds the repository's decode cache with the documents the loaded show was decoded from.
+
+    The commit check of the next save then decodes only the documents that save changes, and
+    still validates the whole show. Unchanged documents were read, checked against their
+    digests and decoded by this load; the commit check does not read them again.
+    """
+    cache = decode_cache_of(ws.repo)
+    if cache is not None:
+        cache.seed(ws._decoded_documents(revision))
 
 
 def save_show(
