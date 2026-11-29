@@ -3,6 +3,9 @@ decode_cache.py --- keeps decoded documents by path and digest so unchanged ones
 
 Contains:
     DECODE_CACHE_SIZE: default bound on cached documents
+    DecodedEntry: path, key and decoded document of one cache entry
+    DocumentCache: the lookup a decode reads documents through
+    DocumentCache.get_or_decode(): returns a document for (path, key), decoding it when needed
     DecodeCache: bounded, thread-safe LRU of decoded documents keyed by path and blob digest
     DecodeCache.get_or_decode(): returns a cached document or decodes and stores it
     DecodeCache.seed(): stores documents another cache of the same validation context decoded
@@ -13,7 +16,7 @@ Contains:
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
-from typing import cast, override
+from typing import Protocol, cast
 
 # Default for a repository-wide cache shared by every show it stores, filled by commit checks and
 # seeded by each load_show: with three documents per set (set, forms, paths), 4096 holds about
@@ -21,6 +24,14 @@ from typing import cast, override
 DECODE_CACHE_SIZE = 4096
 
 type DecodedEntry = tuple[str, str, object]
+
+
+class DocumentCache(Protocol):
+    """Looks up decoded documents by path and key; DecodeCache and DecodeRecording both do."""
+
+    def get_or_decode[T](self, path: str, digest: str, decode: Callable[[], T]) -> T:
+        """Returns the document for (path, digest), calling `decode` when it is not cached."""
+        ...
 
 
 class DecodeCache:
@@ -101,7 +112,7 @@ class DecodeCache:
                 self._entries.popitem(last=False)
 
 
-class DecodeRecording(DecodeCache):
+class DecodeRecording:
     """Reads through another cache and lists every document it returns, hit or miss.
 
     A decode run through it leaves the documents it read, keyed as the cache keys them, so a
@@ -110,7 +121,6 @@ class DecodeRecording(DecodeCache):
     """
 
     def __init__(self, inner: DecodeCache) -> None:
-        super().__init__(max_entries=0)
         self._inner = inner
         self._read: list[DecodedEntry] = []
 
@@ -119,7 +129,6 @@ class DecodeRecording(DecodeCache):
         """Returns the documents read so far, in the order they were read."""
         return tuple(self._read)
 
-    @override
     def get_or_decode[T](self, path: str, digest: str, decode: Callable[[], T]) -> T:
         """Returns the inner cache's document for (path, digest) and lists it.
 

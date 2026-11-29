@@ -71,7 +71,13 @@ WORKSPACE_CANONICAL_REVISIONS = 256
 
 
 class _DecodedShow(NamedTuple):
-    """Holds a revision's show and the cached documents its decode read, hit or miss."""
+    """Holds a revision's show and the cached documents its decode read, hit or miss.
+
+    Attributes:
+        show: The show at the revision, or None before the first save.
+        entries: Path, cache key and decoded document of each entry the decode read; none for a
+            show migrated from an older format.
+    """
 
     show: Show | None
     entries: tuple[DecodedEntry, ...] = ()

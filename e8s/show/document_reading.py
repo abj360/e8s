@@ -30,7 +30,7 @@ from e8s.core.errors import SchemaError, field_errors
 from e8s.core.ids import TransitionId
 from e8s.core.json_types import JsonValue
 from e8s.sheet.models import Sheet
-from e8s.show.decode_cache import DecodeCache
+from e8s.show.decode_cache import DocumentCache
 from e8s.show.document_parts import (
     OlderTreeError,
     PartReading,
@@ -242,7 +242,7 @@ def read_show(
     docs: Mapping[str, bytes],
     revision: str = "",
     *,
-    cache: DecodeCache | None = None,
+    cache: DocumentCache | None = None,
     digests: Mapping[str, str] | None = None,
 ) -> Show:
     """Assembles a show from stored documents of any readable format version.

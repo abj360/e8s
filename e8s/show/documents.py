@@ -33,7 +33,7 @@ from typing import NamedTuple
 from e8s.core.errors import StorageError
 from e8s.core.json_types import JsonValue
 from e8s.show.canvas_renames import renamed_canvas
-from e8s.show.decode_cache import DecodeCache
+from e8s.show.decode_cache import DocumentCache
 from e8s.show.document_dump import dump_dumped_json as dump_dumped_json
 from e8s.show.document_dump import dump_headed_json as dump_headed_json
 from e8s.show.document_dump import dump_json as dump_json
@@ -128,7 +128,7 @@ def decode_show(
     docs: Mapping[str, bytes],
     revision: str = "",
     *,
-    cache: DecodeCache | None = None,
+    cache: DocumentCache | None = None,
     digests: Mapping[str, str] | None = None,
 ) -> Show:
     """Assembles a show from documents of any readable format; paths take the target's counts.
