@@ -7,11 +7,15 @@ Every curve kind is built on the side under test from the same fields, and seede
 from `e8s.seeded_rng(SEED)`, so the oracle and the working tree evaluate the same curves.
 Positions and arc lengths are `pos:` keys; vertex counts, break counts and errors are discrete.
 
-Projection targets lie on the curve or behind an open curve's ends, where the distance grows
-linearly away from the closest point. A target off the curve makes the distance flat near its
-minimum: there the golden-section search stops on 1-ulp differences in the distance (the
-oracle's `np.interp` fuses its multiply and add on arm64, the core does not), which moves the
-answer by up to about 4e-8 m, inside the search's own precision but past the 1e-9 m gate.
+Projection targets for arc lengths lie on the curve or behind an open curve's ends, where the
+distance grows linearly away from the closest point. For a target off the curve the distance
+is flat at its minimum, so the golden-section search ends on last-bit differences in the
+distance: sin, cos and pow from the platform's libm or numpy's SIMD loops against libm, BLAS
+matrix products, and `np.interp`'s fused multiply-add on arm64 (polylines differ by 8e-9 m
+with none of the others). That moves the arc length by up to about 7e-8 m on every platform,
+inside the search's own precision but past the 1e-9 m gate, while the distance from the
+target to the projected point, flat in the same way, moves by far less than the gate. Off
+the curve, that distance is the gated output.
 
 Contains:
     describe_error(): records the class and code of an error a call raised
@@ -23,6 +27,7 @@ Contains:
     curve_inverse_edge_rules(): evaluates arc lengths on table nodes, plateaus and both ends
     curve_projection_scan_and_golden_section(): projects targets on every curve and behind the
         ends of open ones
+    curve_projection_off_curve(): projects targets off every curve, gating the distance found
     curve_polylines_for_every_kind(): flattens every curve within two tolerances
     point_at_batches_timed(): samples large batches of arc lengths on fresh curves
     point_at_small_batches_timed(): samples many small batches, where per-call cost dominates
@@ -50,6 +55,7 @@ SEEDED_POINTS = (3, 9)
 SEEDED_SPAN_M = 20.0
 PROJECTION_TARGETS = 13
 PROJECTION_OFFSET_M = 0.05
+OFF_CURVE_OFFSETS_M = (0.05, 0.3, -0.3)
 POLYLINE_TOLS = (0.05, 0.002)
 TIMED_BATCH = 20_000
 TIMED_REPEATS = 3
@@ -307,6 +313,26 @@ def curve_projection_scan_and_golden_section(e8s: ModuleType) -> Mapping[str, Ou
     }
 
 
+def curve_projection_off_curve(e8s: ModuleType) -> Mapping[str, Output]:
+    """Projects targets 5 cm and 30 cm to the left and 30 cm to the right of every curve.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: `pos:` distance from each target to the point its projection lands on.
+    """
+    distances: list[float] = []
+    for curve in every_kind(e8s).values():
+        s = np.linspace(0.0, curve.length(), PROJECTION_TARGETS)
+        points, normals = curve.point_at(s), curve.normal_at(s)
+        for offset in OFF_CURVE_OFFSETS_M:
+            for x, y in points + offset * normals:
+                closest = curve.point_at(curve.project((float(x), float(y))))
+                distances.append(float(np.hypot(closest[0] - x, closest[1] - y)))
+    return {"pos:distance": np.array(distances, dtype=np.float64)}
+
+
 def curve_polylines_for_every_kind(e8s: ModuleType) -> Mapping[str, Output]:
     """Flattens every curve within two chord tolerances.
 
@@ -495,6 +521,7 @@ CASES = (
         name="curve_projection_scan_and_golden_section",
         run=curve_projection_scan_and_golden_section,
     ),
+    Case(area="geo", name="curve_projection_off_curve", run=curve_projection_off_curve),
     Case(area="geo", name="curve_polylines_for_every_kind", run=curve_polylines_for_every_kind),
     Case(area="geo", name="point_at_batches_timed", run=point_at_batches_timed, timed=True),
     Case(

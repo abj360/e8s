@@ -10,7 +10,8 @@ Contains:
     test_curve_inverse_keeps_np_interp_edge_rules: maps arc lengths on table nodes, plateaus and
         both ends to the same points as `np.interp` did
     test_projection_matches_v040_with_its_scan_and_golden_section: projects targets on every
-        curve and behind the ends of open ones to the same arc lengths
+        curve and behind the ends of open ones to the same arc lengths, and targets off every
+        curve to points at the same distance
 """
 
 from collections.abc import Callable
@@ -60,4 +61,6 @@ def test_projection_matches_v040_with_its_scan_and_golden_section(
     parity_area: Callable[[str], AreaRun],
 ) -> None:
     assert vars(curve_base)["curve_project"] is geo.curve_project
-    _passed(parity_area("geo"), "curve_projection_scan_and_golden_section")
+    run = parity_area("geo")
+    _passed(run, "curve_projection_scan_and_golden_section")
+    _passed(run, "curve_projection_off_curve")
