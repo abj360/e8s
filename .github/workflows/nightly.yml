@@ -43,6 +43,18 @@ jobs:
       - name: fuzz
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         run: uv run nox -s fuzz
+      # Five fresh-process timings of the bench's reference workload, logged before the bench;
+      # `scripts/runner_reference.py --write` turns these lines into the committed reference.
+      - name: runner reference
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: |
+          log="$RUNNER_TEMP/runner-reference.log"
+          for _ in 1 2 3 4 5; do
+            line="$(uv run python -m scripts.runner_reference)"
+            echo "$line"
+            echo "$line" >> "$log"
+          done
+          uv run python -m scripts.runner_reference --summarize "$log"
       - name: bench
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         run: uv run nox -s bench -- --tier L
