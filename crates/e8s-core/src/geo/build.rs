@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use super::arc_length::{TABLE_SAMPLES, Table};
 use super::curve::{Curve, Kind, Shape};
-use super::errors::{reject_nan, require_geometry_size};
+use super::errors::{reject_nan, require_depth, require_geometry_size};
 use super::native::{
     MAX_BEZIER_DEGREE, Native, SPIRAL_SAMPLES_PER_TURN, SPLINE_SAMPLES_PER_SEGMENT,
     SVG_SAMPLES_PER_PIECE, SplineSegment, SvgPiece, binomials,
@@ -73,6 +73,7 @@ fn sampled(
     let table = Table::build(&native, samples)?;
     Ok(Curve {
         kind,
+        depth: 0,
         closed,
         shape: Shape::Sampled {
             native,
@@ -92,6 +93,7 @@ impl Curve {
         let (a, b) = (point("a", a)?, point("b", b)?);
         Ok(Self {
             kind: Kind::Segment,
+            depth: 0,
             closed: false,
             shape: Shape::Segment {
                 a,
@@ -116,6 +118,7 @@ impl Curve {
         let cumulative = cumulative(&vertices);
         Ok(Self {
             kind: Kind::Polyline,
+            depth: 0,
             closed,
             shape: Shape::Polyline {
                 xs: vertices.iter().map(|vertex| vertex[0]).collect(),
@@ -136,6 +139,7 @@ impl Curve {
         let sweep_deg = reject_nan("sweep_deg", sweep_deg)?;
         Ok(Self {
             kind: Kind::Arc,
+            depth: 0,
             closed: false,
             shape: Shape::CircularArc {
                 center: point("center", center)?,
@@ -156,6 +160,7 @@ impl Curve {
         let radius = reject_nan("radius", radius)?;
         Ok(Self {
             kind: Kind::Circle,
+            depth: 0,
             closed: true,
             shape: Shape::Circle {
                 center: point("center", center)?,
@@ -307,7 +312,8 @@ impl Curve {
     ///
     /// # Errors
     ///
-    /// Returns a GeometryError for no parts, or for a part whose length is not finite.
+    /// Returns a GeometryError for no parts, for parts nested `MAX_CURVE_DEPTH` deep, or for a
+    /// part whose length is not finite.
     pub fn composite(parts: Vec<Arc<Self>>, closed: bool) -> CoreResult<Self> {
         if parts.is_empty() {
             return Err(CoreError::new(
@@ -317,6 +323,7 @@ impl Curve {
                 "pass one or more curves",
             ));
         }
+        let depth = nested_depth(parts.iter().map(|part| part.depth))?;
         let mut offsets = Vec::with_capacity(parts.len() + 1);
         let mut total = 0.0;
         offsets.push(total);
@@ -326,6 +333,7 @@ impl Curve {
         }
         Ok(Self {
             kind: Kind::Composite,
+            depth,
             closed,
             shape: Shape::Composite { parts, offsets },
         })
@@ -335,10 +343,12 @@ impl Curve {
     ///
     /// # Errors
     ///
-    /// Returns a SchemaError for a NaN arc length.
+    /// Returns a SchemaError for a NaN arc length and a GeometryError for a base nested
+    /// `MAX_CURVE_DEPTH` deep.
     pub fn trimmed(base: Arc<Self>, s0: f64, s1: f64) -> CoreResult<Self> {
         Ok(Self {
             kind: Kind::Trimmed,
+            depth: nested_depth([base.depth])?,
             closed: false,
             shape: Shape::Trimmed {
                 base,
@@ -347,6 +357,17 @@ impl Curve {
             },
         })
     }
+}
+
+/// Returns the nesting depth of a join or trim of curves at `depths`: one more than the deepest.
+fn nested_depth(depths: impl IntoIterator<Item = u32>) -> CoreResult<u32> {
+    let depth = depths
+        .into_iter()
+        .max()
+        .unwrap_or_default()
+        .saturating_add(1);
+    require_depth(depth)?;
+    Ok(depth)
 }
 
 /// Returns the spline's controls: the points with a phantom at each open end mirrored through
@@ -366,4 +387,29 @@ fn spline_controls(through: &[Point], closed: bool) -> Vec<Point> {
         controls.push(mirror(*last, *before));
     }
     controls
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::errors::MAX_CURVE_DEPTH;
+    use super::*;
+
+    #[test]
+    fn a_trim_past_the_depth_cap_is_refused() {
+        let Ok(mut curve) = Curve::segment([0.0, 0.0], [1.0, 0.0]).map(Arc::new) else {
+            unreachable!("a finite segment builds");
+        };
+        for level in 1..=MAX_CURVE_DEPTH {
+            let Ok(trimmed) = Curve::trimmed(curve, 0.0, 1.0) else {
+                unreachable!("level {level} is within the cap");
+            };
+            assert_eq!(trimmed.depth(), level);
+            curve = Arc::new(trimmed);
+        }
+        let Err(err) = Curve::trimmed(Arc::clone(&curve), 0.0, 1.0) else {
+            unreachable!("a trim past the cap was built");
+        };
+        assert_eq!(err.code(), ErrorCode::Geometry);
+        assert!(Curve::composite(vec![curve], false).is_err());
+    }
 }

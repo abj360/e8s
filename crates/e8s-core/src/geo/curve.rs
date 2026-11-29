@@ -10,6 +10,7 @@
 //!     Kind.name(): returns the kind's name, such as "segment"
 //!     Curve: one curve, converted from its model, with its compiled tables
 //!     Curve.kind(): returns the curve's kind
+//!     Curve.depth(): returns how deep joins and trims nest in the curve
 //!     Curve.is_closed(): tells whether the curve loops back to its start
 //!     Curve.raw_length(): returns the arc length, unchecked
 //!     Curve.wrap(): clamps an arc length to an open curve or wraps it around a closed one
@@ -134,6 +135,7 @@ pub(super) enum Shape {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Curve {
     pub(super) kind: Kind,
+    pub(super) depth: u32,
     pub(super) closed: bool,
     pub(super) shape: Shape,
 }
@@ -171,6 +173,12 @@ impl Curve {
     #[must_use]
     pub const fn kind(&self) -> Kind {
         self.kind
+    }
+
+    /// Returns how deep joins and trims nest in the curve: 0 for a curve of no parts.
+    #[must_use]
+    pub const fn depth(&self) -> u32 {
+        self.depth
     }
 
     /// Tells whether the curve loops back to its start.

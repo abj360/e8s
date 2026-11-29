@@ -18,6 +18,7 @@ Contains:
     KNOT_FLOOR: the smallest knot gap of a Catmull-Rom segment
     MAX_BEZIER_DEGREE: bounds the degree of one Bézier curve
     BREAK_MERGE_TOL_M: how close to a trim end an inner break is merged away
+    MAX_CURVE_DEPTH: bounds how deep joins and trims of curves nest
 """
 
 import numpy as np
@@ -32,6 +33,7 @@ __all__ = [
     "INITIAL_SPLITS",
     "KNOT_FLOOR",
     "MAX_BEZIER_DEGREE",
+    "MAX_CURVE_DEPTH",
     "MAX_SUBDIVISION_DEPTH",
     "PROJECT_REFINE_STEPS",
     "PROJECT_SAMPLES",
@@ -62,6 +64,7 @@ GOLDEN: float
 DERIVATIVE_STEP: float
 KNOT_FLOOR: float
 BREAK_MERGE_TOL_M: float
+MAX_CURVE_DEPTH: int
 
 def curve_length(curve: CurveBase) -> float: ...
 def curve_point_at(curve: CurveBase, s: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]: ...

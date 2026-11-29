@@ -4,10 +4,12 @@
 //!     KNOWN_KINDS: lists the curve classes the core evaluates
 //!     curve_of(): returns the core curve of a curve model, converting it on a cache miss
 
+use std::cell::Cell;
 use std::sync::{Arc, LazyLock};
 
 use e8s_core::base::{CoreError, ErrorCode, ErrorKind};
 use e8s_core::geo::curve::Curve;
+use e8s_core::geo::errors::require_depth;
 use e8s_core::geo::native::SvgPiece;
 use e8s_core::geo::numeric::Point;
 use pyo3::intern;
@@ -24,14 +26,46 @@ const AFFINE_ROWS: usize = 2;
 
 static CURVES: LazyLock<PartCache<Curve>> = LazyLock::new(PartCache::new);
 
+thread_local! {
+    /// Counts the conversions running on this thread, one per level of an uncached chain.
+    static CONVERTING: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Marks one conversion level as running; dropping it ends the level.
+struct Level;
+
+impl Level {
+    /// Starts one more conversion level, refusing a chain nested past `MAX_CURVE_DEPTH`
+    /// before the recursion can exhaust the stack; the innermost curve is no nesting level.
+    fn enter(curve: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let depth = CONVERTING.with(|count| {
+            let depth = count.get().saturating_add(1);
+            count.set(depth);
+            depth
+        });
+        let level = Self;
+        require_depth(depth.saturating_sub(1)).map_err(|err| to_py_err(curve.py(), &err))?;
+        Ok(level)
+    }
+}
+
+impl Drop for Level {
+    fn drop(&mut self) {
+        CONVERTING.with(|count| count.set(count.get().saturating_sub(1)));
+    }
+}
+
 /// Returns the core curve of a curve model, converting it, and its parts, on a cache miss.
 ///
 /// # Errors
 ///
-/// Returns a GeometryError for a model of no known kind, a SchemaError for a NaN field, or
-/// the error of reading a field or of the core's conversion.
+/// Returns a GeometryError for a model of no known kind or nested past `MAX_CURVE_DEPTH`, a
+/// SchemaError for a NaN field, or the error of reading a field or of the core's conversion.
 pub fn curve_of(curve: &Bound<'_, PyAny>) -> PyResult<Arc<Curve>> {
-    CURVES.get_or_insert_with(curve, convert)
+    CURVES.get_or_insert_with(curve, |curve| {
+        let _level = Level::enter(curve)?;
+        convert(curve)
+    })
 }
 
 fn point(curve: &Bound<'_, PyAny>, field: &str) -> PyResult<Point> {
@@ -70,6 +104,8 @@ fn unknown_kind(curve: &Bound<'_, PyAny>, kind: Option<&str>) -> PyErr {
     to_py_err(curve.py(), &err)
 }
 
+/// Converts one model, dispatching joins and trims to small functions of their own: they are
+/// the frames an uncached chain stacks, one per level.
 fn convert(curve: &Bound<'_, PyAny>) -> PyResult<Curve> {
     let kind = curve
         .getattr(intern!(curve.py(), "kind"))
@@ -78,7 +114,35 @@ fn convert(curve: &Bound<'_, PyAny>) -> PyResult<Curve> {
     let Some(kind) = kind else {
         return Err(unknown_kind(curve, None));
     };
-    let kind = kind.to_str()?;
+    match kind.to_str()? {
+        "composite" => convert_composite(curve),
+        "trimmed" => convert_trimmed(curve),
+        other => convert_part_free(curve, other),
+    }
+}
+
+#[inline(never)]
+fn convert_composite(curve: &Bound<'_, PyAny>) -> PyResult<Curve> {
+    let parts = curve
+        .getattr("parts")?
+        .try_iter()?
+        .map(|part| curve_of(&part?))
+        .collect::<PyResult<Vec<_>>>()?;
+    let closed = flag(curve, "closed")?;
+    guard("curve_of", move || Curve::composite(parts, closed))
+}
+
+#[inline(never)]
+fn convert_trimmed(curve: &Bound<'_, PyAny>) -> PyResult<Curve> {
+    let base = curve_of(&curve.getattr("base")?)?;
+    let (s0, s1) = (number(curve, "s0")?, number(curve, "s1")?);
+    guard("curve_of", move || Curve::trimmed(base, s0, s1))
+}
+
+/// Converts a curve kind that holds no other curve, kept out of line so its locals never sit
+/// on the stack of a chain's conversion.
+#[inline(never)]
+fn convert_part_free(curve: &Bound<'_, PyAny>, kind: &str) -> PyResult<Curve> {
     match kind {
         "segment" => {
             let (a, b) = (point(curve, "a")?, point(curve, "b")?);
@@ -122,24 +186,11 @@ fn convert(curve: &Bound<'_, PyAny>) -> PyResult<Curve> {
             let (turns, start) = (number(curve, "turns")?, number(curve, "start_deg")?);
             guard("curve_of", || Curve::spiral(center, r0, r1, turns, start))
         }
-        "composite" => {
-            let parts = curve
-                .getattr("parts")?
-                .try_iter()?
-                .map(|part| curve_of(&part?))
-                .collect::<PyResult<Vec<_>>>()?;
-            let closed = flag(curve, "closed")?;
-            guard("curve_of", move || Curve::composite(parts, closed))
-        }
-        "trimmed" => {
-            let base = curve_of(&curve.getattr("base")?)?;
-            let (s0, s1) = (number(curve, "s0")?, number(curve, "s1")?);
-            guard("curve_of", move || Curve::trimmed(base, s0, s1))
-        }
         other => Err(unknown_kind(curve, Some(other))),
     }
 }
 
+#[inline(never)]
 fn convert_svg(curve: &Bound<'_, PyAny>) -> PyResult<Curve> {
     let pieces = curve
         .getattr("_subpath")?

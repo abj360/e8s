@@ -22,6 +22,7 @@ use std::borrow::Cow;
 
 use e8s_core::geo::arc_length::TABLE_SAMPLES;
 use e8s_core::geo::curve::{BREAK_MERGE_TOL_M, DERIVATIVE_STEP};
+use e8s_core::geo::errors::MAX_CURVE_DEPTH;
 use e8s_core::geo::flatten::{INITIAL_SPLITS, MAX_SUBDIVISION_DEPTH};
 use e8s_core::geo::native::{
     KNOT_FLOOR, MAX_BEZIER_DEGREE, SPIRAL_SAMPLES_PER_TURN, SPLINE_SAMPLES_PER_SEGMENT,
@@ -198,6 +199,7 @@ pub fn add_all(module: &Bound<'_, PyModule>) -> PyResult<()> {
     }
     module.add("INITIAL_SPLITS", INITIAL_SPLITS)?;
     module.add("MAX_SUBDIVISION_DEPTH", MAX_SUBDIVISION_DEPTH)?;
+    module.add("MAX_CURVE_DEPTH", MAX_CURVE_DEPTH)?;
     module.add("PROJECT_SAMPLES", PROJECT_SAMPLES)?;
     module.add("PROJECT_REFINE_STEPS", PROJECT_REFINE_STEPS)?;
     module.add("GOLDEN", GOLDEN)?;

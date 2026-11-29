@@ -93,3 +93,36 @@ expect = { custom_curve = [
   { error = "GeometryError", code = "GEOMETRY" },
   { error = "GeometryError", code = "GEOMETRY" },
 ] }
+
+[[case]]
+name = "geo.deep_curve_nesting"
+reason = """\
+  trims and joins nest at most MAX_CURVE_DEPTH = 128 levels; past that every operation, and \
+  building a trim on a too-deep base, raises GeometryError, where v0.4.0 evaluated trims to \
+  about 900 levels and raised RecursionError past Python's recursion limit"""
+
+[[case.expect.nesting]]
+kind = "trimmed"
+levels = 200
+build = "GeometryError"
+length = "GeometryError"
+point_at = "GeometryError"
+tangent_at = "GeometryError"
+project = "GeometryError"
+
+[[case.expect.nesting]]
+kind = "trimmed"
+levels = 2000
+build = "GeometryError"
+length = "GeometryError"
+point_at = "GeometryError"
+tangent_at = "GeometryError"
+project = "GeometryError"
+
+[[case.expect.nesting]]
+kind = "composite"
+levels = 200
+length = "GeometryError"
+point_at = "GeometryError"
+tangent_at = "GeometryError"
+project = "GeometryError"

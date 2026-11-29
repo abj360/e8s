@@ -19,6 +19,7 @@ Contains:
     SpiralCurve: draws an Archimedean spiral
     CompositeCurve: joins curves end to end
     BREAK_MERGE_TOL_M: sets how close to a trim end an inner break is merged away
+    MAX_CURVE_DEPTH: bounds how deep joins and trims of curves nest
     TrimmedCurve: views a piece of another curve, reversed when s0 > s1
     AnyCurve: discriminates every curve model by its `kind`
     curve_from_construction(): rebuilds a curve from its JSON recipe
@@ -34,6 +35,7 @@ from pydantic import Field, TypeAdapter, field_validator, model_validator
 from e8s._core.geo import BREAK_MERGE_TOL_M as BREAK_MERGE_TOL_M
 from e8s._core.geo import KNOT_FLOOR as KNOT_FLOOR
 from e8s._core.geo import MAX_BEZIER_DEGREE as MAX_BEZIER_DEGREE
+from e8s._core.geo import MAX_CURVE_DEPTH as MAX_CURVE_DEPTH
 from e8s._core.geo import SPIRAL_SAMPLES_PER_TURN as SPIRAL_SAMPLES_PER_TURN
 from e8s._core.geo import SPLINE_SAMPLES_PER_SEGMENT as SPLINE_SAMPLES_PER_SEGMENT
 from e8s._core.geo import SVG_SAMPLES_PER_PIECE as SVG_SAMPLES_PER_PIECE

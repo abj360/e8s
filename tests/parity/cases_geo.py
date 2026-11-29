@@ -29,6 +29,7 @@ Contains:
     curve_nan_inputs(): records the error class of NaN arc lengths and targets
     custom_curve_subclass(): records what a curve subclass outside the known kinds does
     non_finite_curves_raise_geometry_errors(): records the error of curves whose results overflow
+    deep_curve_nesting(): records what deeply nested trims and joins do
     CASES: the geo area's cases
 """
 
@@ -447,6 +448,45 @@ def non_finite_curves_raise_geometry_errors(e8s: ModuleType) -> Mapping[str, Out
     return {"non_finite": records}
 
 
+NESTINGS = (("trimmed", 200), ("trimmed", 2000), ("composite", 200))
+
+
+def deep_curve_nesting(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records what trims and joins nested 200 and 2,000 levels deep do.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: Per nesting, the class of the error that stopped the build, if one did, and
+            the outcome of each operation.
+    """
+    records: list[JsonValue] = []
+    for kind, levels in NESTINGS:
+        curve = e8s.Segment(a=(0.0, 0.0), b=(1.0, 0.0))
+        record: dict[str, JsonValue] = {"kind": kind, "levels": levels}
+        try:
+            for _ in range(levels):
+                nested = curve.substring(0.0, 1.0) if kind == "trimmed" else None
+                curve = nested or e8s.CompositeCurve(parts=(curve,))
+        except Exception as error:
+            record["build"] = type(error).__name__
+        for name, run in (
+            ("length", curve.length),
+            ("point_at", lambda curve=curve: curve.point_at(0.5)),
+            ("tangent_at", lambda curve=curve: curve.tangent_at(0.5)),
+            ("project", lambda curve=curve: curve.project((0.5, 1.0))),
+        ):
+            try:
+                run()
+            except Exception as error:
+                record[name] = type(error).__name__
+            else:
+                record[name] = "ok"
+        records.append(record)
+    return {"nesting": records}
+
+
 CASES = (
     Case(area="geo", name="curve_points_for_every_kind", run=curve_points_for_every_kind),
     Case(area="geo", name="curve_inverse_edge_rules", run=curve_inverse_edge_rules),
@@ -470,4 +510,5 @@ CASES = (
         name="non_finite_curves_raise_geometry_errors",
         run=non_finite_curves_raise_geometry_errors,
     ),
+    Case(area="geo", name="deep_curve_nesting", run=deep_curve_nesting),
 )

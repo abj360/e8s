@@ -7,6 +7,8 @@
 //!     require_geometry_size(): rejects a size that is negative or over its cap as a GeometryError
 //!     zero_length_tangent(): reports the undefined tangent of a zero-length piece
 //!     reject_nan(): rejects a NaN input number with a SchemaError
+//!     MAX_CURVE_DEPTH: bounds how deep joins and trims of curves nest
+//!     require_depth(): rejects a curve nested deeper than MAX_CURVE_DEPTH
 
 use std::borrow::Cow;
 
@@ -19,6 +21,15 @@ pub const NON_FINITE_HINT: &str =
 const NON_FINITE_REASON: &str = "the result is not finite";
 /// The length under which a tangent's direction is undefined.
 pub const ZERO_TANGENT_TOL: f64 = 1e-15;
+
+/// Bounds how deep joins and trims of curves nest, so no operation on one overflows a stack.
+///
+/// Each level of an uncached chain stacks one conversion, about 1.8 KiB in the Python
+/// binding, and each level of an evaluation up to about 300 bytes. On a 512 KiB thread stack,
+/// the smallest platform default, conversions overflowed at about 290 levels, evaluations at
+/// about 1,750, so 128 levels keep more than twice the stack in reserve. v0.4.0 evaluated
+/// trims about 900 levels deep and joins 100 to 300 deep before Python's recursion limit.
+pub const MAX_CURVE_DEPTH: u32 = 128;
 
 /// Reports that `operation` on a curve of `kind` gave a result that is not finite.
 #[must_use]
@@ -90,4 +101,26 @@ pub fn reject_nan(field: &'static str, value: f64) -> CoreResult<f64> {
         "pass a number; NaN has no place on a curve",
     )
     .with_context("field", field))
+}
+
+/// Rejects a curve whose joins and trims nest deeper than `MAX_CURVE_DEPTH`.
+///
+/// # Errors
+///
+/// Returns a GeometryError naming the depth and the cap.
+pub fn require_depth(depth: u32) -> CoreResult<()> {
+    if depth <= MAX_CURVE_DEPTH {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        ErrorKind::Geometry,
+        ErrorCode::Geometry,
+        format!(
+            "curve joins and trims nest {depth} levels deep, over the cap of {MAX_CURVE_DEPTH}"
+        ),
+        "trim or join the original curve instead of a trim or join of it; substring() of a \
+         substring() nests one level deeper each time",
+    )
+    .with_context("depth", i64::from(depth))
+    .with_context("cap", i64::from(MAX_CURVE_DEPTH)))
 }
