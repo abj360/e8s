@@ -12,15 +12,26 @@ Contains:
     test_projection_matches_v040_with_its_scan_and_golden_section: projects targets on every
         curve and behind the ends of open ones to the same arc lengths, and targets off every
         curve to points at the same distance
+    test_regression_off_curve_arc_lengths_stay_within_their_v040_bound: projects targets off
+        every curve to arc lengths within OFF_CURVE_ARC_LENGTH_BOUND_M of v0.4.0's, recorded as
+        intended
 """
 
 from collections.abc import Callable
+
+import numpy as np
 
 from e8s._core import geo
 from e8s.geo import curve_base
 from tests.parity.run import AreaRun
 
 PREFIX = "geo."
+# Off the curve the distance is flat at its minimum, so golden-section search ends on last-bit
+# differences of libm, numpy's SIMD loops, BLAS and np.interp's arm64 FMA: G1 measured arc
+# lengths 6.2e-8 m to 7.4e-8 m from v0.4.0's. The bound keeps a small margin over that.
+OFF_CURVE_ARC_LENGTH_BOUND_M = 1e-7
+OFF_CURVE_CASE = "geo.curve_projection_off_curve_arc_length"
+OFF_CURVE_KEY = "pos:arc_length"
 SERVED = (
     "curve_length",
     "curve_point_at",
@@ -64,3 +75,14 @@ def test_projection_matches_v040_with_its_scan_and_golden_section(
     run = parity_area("geo")
     _passed(run, "curve_projection_scan_and_golden_section")
     _passed(run, "curve_projection_off_curve")
+
+
+def test_regression_off_curve_arc_lengths_stay_within_their_v040_bound(
+    parity_area: Callable[[str], AreaRun],
+) -> None:
+    run = parity_area("geo")
+    assert run.reports[OFF_CURVE_CASE].past_gate == ()
+    core = np.asarray(run.core[OFF_CURVE_CASE][OFF_CURVE_KEY])
+    oracle = np.asarray(run.oracle[OFF_CURVE_CASE][OFF_CURVE_KEY])
+    assert core.shape == oracle.shape
+    assert float(np.abs(core - oracle).max()) <= OFF_CURVE_ARC_LENGTH_BOUND_M

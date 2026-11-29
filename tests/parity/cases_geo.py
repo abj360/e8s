@@ -28,6 +28,7 @@ Contains:
     curve_projection_scan_and_golden_section(): projects targets on every curve and behind the
         ends of open ones
     curve_projection_off_curve(): projects targets off every curve, gating the distance found
+    curve_projection_off_curve_arc_length(): records the arc lengths those projections land on
     curve_polylines_for_every_kind(): flattens every curve within two tolerances
     point_at_batches_timed(): samples large batches of arc lengths on fresh curves
     point_at_small_batches_timed(): samples many small batches, where per-call cost dominates
@@ -333,6 +334,26 @@ def curve_projection_off_curve(e8s: ModuleType) -> Mapping[str, Output]:
     return {"pos:distance": np.array(distances, dtype=np.float64)}
 
 
+def curve_projection_off_curve_arc_length(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records the arc length each off-curve target projects to, the ill-conditioned output.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: `pos:` arc length of each projection, targets as in curve_projection_off_curve.
+    """
+    arc_lengths: list[float] = []
+    for curve in every_kind(e8s).values():
+        s = np.linspace(0.0, curve.length(), PROJECTION_TARGETS)
+        points, normals = curve.point_at(s), curve.normal_at(s)
+        for offset in OFF_CURVE_OFFSETS_M:
+            arc_lengths.extend(
+                curve.project((float(x), float(y))) for x, y in points + offset * normals
+            )
+    return {"pos:arc_length": np.array(arc_lengths, dtype=np.float64)}
+
+
 def curve_polylines_for_every_kind(e8s: ModuleType) -> Mapping[str, Output]:
     """Flattens every curve within two chord tolerances.
 
@@ -544,6 +565,11 @@ CASES = (
         run=curve_projection_scan_and_golden_section,
     ),
     Case(area="geo", name="curve_projection_off_curve", run=curve_projection_off_curve),
+    Case(
+        area="geo",
+        name="curve_projection_off_curve_arc_length",
+        run=curve_projection_off_curve_arc_length,
+    ),
     Case(area="geo", name="curve_polylines_for_every_kind", run=curve_polylines_for_every_kind),
     Case(area="geo", name="point_at_batches_timed", run=point_at_batches_timed, timed=True),
     Case(
