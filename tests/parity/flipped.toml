@@ -11,3 +11,7 @@
 # UP-9.1-17 and UP-9.1-18 were flipped in L0.4 (commit c56df2b1, `is_similarity` judges with a
 # scale-relative tolerance) before any geo parity case existed. Lane G lists its
 # `is_similarity` cases here with those two ledger IDs.
+#
+# UP-9.1-67 was flipped in G1 (`to_polyline(tol=1e-300)` is refused within 1 s, where v0.4.0
+# needed 20 s to 27 s) with no entry here: both sides raise the same GeometryError, so no
+# parity output differs, and a case would add those 20 s to 27 s to every oracle run.
