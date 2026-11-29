@@ -8,7 +8,15 @@ Contains:
     test_revision_of_an_unknown_id_keeps_the_log_error: raises the log lookup's UnknownRefError
     test_revision_of_another_show_is_unknown: refuses a revision only another show holds
     test_layout1_revision_matches_its_chain: returns each chain entry and the log's error
-    test_file_revision_fails_closed_as_the_log_does: raises the log's error for damaged files
+    test_file_revision_fails_closed_as_the_log_does: raises the log's error for damaged files,
+        a slot whose changed paths or parent were edited included
+    test_regression_file_revision_refuses_a_slot_after_a_replaced_slot: raises CORRUPT when the
+        slot before no longer holds the parent
+    test_regression_file_revision_of_a_commit_in_flight_is_unknown: looks up the log when the
+        record names a slot after the last
+    test_regression_file_revision_keeps_the_history_cap: raises TOO_LARGE as log() does
+    test_regression_file_revision_rereads_a_torn_head_slot_on_a_warm_backend: waits out each
+        pause before it fails TORN_SLOT
     test_regression_file_revision_reads_a_bounded_number_of_files_at_1000_revisions: reads the
         record, its slot and the slot before, never the whole log
     test_regression_memory_revision_reads_one_index_entry_at_1000_revisions: looks up one entry
@@ -21,6 +29,7 @@ Contains:
 """
 
 import json
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,11 +37,12 @@ from pathlib import Path
 import pytest
 
 from e8s.choreo.models import Placement
+from e8s.core.canonical import jcs
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import E8sError, UnknownRefError
 from e8s.core.ids import SetId, SpotId
 from e8s.examples import two_set_show
-from e8s.show import durable_io
+from e8s.show import durable_io, file_backend
 from e8s.show.backend import RepositoryBackend, unknown_revision_error
 from e8s.show.backend_checks import ReadBudget
 from e8s.show.collab_models import PlacementOp
@@ -43,6 +53,7 @@ from e8s.show.history_models import Revision
 from e8s.show.layout1 import Layout1Reader
 from e8s.show.memory_backend import InMemoryRepository, _MemoryBackend
 from e8s.show.proposals import accept, preview_proposal, propose
+from e8s.show.torn_reads import TORN_READ_PAUSES_S
 from e8s.show.workspace import Workspace, open_workspace
 from tests.fixtures.histories import fill_history
 from tests.fixtures.layout1 import write_layout1_root
@@ -161,6 +172,20 @@ def _tear_last_slot(backend: FileBackend, _ids: list[str]) -> None:
     path.write_bytes(path.read_bytes()[:-1])
 
 
+def _edit_slot(backend: FileBackend, seq: int, **fields: object) -> None:
+    path = backend._slot_path(SHOW_ID, seq)
+    stored = json.loads(path.read_bytes())
+    path.write_bytes(jcs({**stored, **fields}) + b"\n")
+
+
+def _edit_slot_changed(backend: FileBackend, _ids: list[str]) -> None:
+    _edit_slot(backend, MIDDLE + 1, changed=["/b"])
+
+
+def _edit_slot_parent(backend: FileBackend, ids: list[str]) -> None:
+    _edit_slot(backend, MIDDLE + 1, parent=ids[0])
+
+
 @pytest.mark.usefixtures("no_reread_pauses")
 @pytest.mark.parametrize(
     "damage",
@@ -171,6 +196,8 @@ def _tear_last_slot(backend: FileBackend, _ids: list[str]) -> None:
         _delete_slot,
         _copy_next_slot,
         _tear_last_slot,
+        _edit_slot_changed,
+        _edit_slot_parent,
     ],
 )
 def test_file_revision_fails_closed_as_the_log_does(
@@ -182,6 +209,54 @@ def test_file_revision_fails_closed_as_the_log_does(
     from_log = _failure(lambda: FileBackend(root).log(SHOW_ID))
     assert _failure(lambda: FileBackend(root).revision(SHOW_ID, ids[MIDDLE])) == from_log
     assert from_log[1] in (ErrorCode.CORRUPT, ErrorCode.TORN_SLOT)
+
+
+def test_regression_file_revision_refuses_a_slot_after_a_replaced_slot(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    ids = fill_history(FileBackend(root), SHOW_ID, SHORT_HISTORY, at=AT)
+    first = FileBackend(root)._slot_path(SHOW_ID, 1).read_bytes()
+    FileBackend(root)._slot_path(SHOW_ID, MIDDLE).write_bytes(first)
+    with pytest.raises(E8sError) as caught:
+        FileBackend(root).revision(SHOW_ID, ids[MIDDLE])
+    assert caught.value.code == ErrorCode.CORRUPT
+    assert "slot's parent is not the revision of the slot before" in str(caught.value)
+    assert _failure(lambda: FileBackend(root).log(SHOW_ID))[1] == ErrorCode.CORRUPT
+
+
+def test_regression_file_revision_of_a_commit_in_flight_is_unknown(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    ids = fill_history(FileBackend(root), SHOW_ID, SHORT_HISTORY, at=AT)
+    FileBackend(root)._slot_path(SHOW_ID, SHORT_HISTORY).unlink()
+    with pytest.raises(UnknownRefError) as caught:
+        FileBackend(root).revision(SHOW_ID, ids[-1])
+    assert caught.value.hint == unknown_revision_error(SHOW_ID, ids[-1], ids[:-1]).hint
+
+
+def test_regression_file_revision_keeps_the_history_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    ids = fill_history(FileBackend(root), SHOW_ID, SHORT_HISTORY, at=AT)
+    monkeypatch.setattr(file_backend, "MAX_REVISIONS", SHORT_HISTORY - 1)
+    from_log = _failure(lambda: FileBackend(root).log(SHOW_ID))
+    assert from_log[1] == ErrorCode.TOO_LARGE
+    assert _failure(lambda: FileBackend(root).revision(SHOW_ID, ids[0])) == from_log
+
+
+def test_regression_file_revision_rereads_a_torn_head_slot_on_a_warm_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    ids = fill_history(FileBackend(root), SHOW_ID, SHORT_HISTORY, at=AT)
+    warm = FileBackend(root)
+    assert warm.head(SHOW_ID) == ids[-1]
+    _tear_last_slot(warm, ids)
+    pauses: list[float] = []
+    monkeypatch.setattr(time, "sleep", pauses.append)
+    with pytest.raises(E8sError) as caught:
+        warm.revision(SHOW_ID, ids[-1])
+    assert caught.value.code == ErrorCode.TORN_SLOT
+    assert pauses == list(TORN_READ_PAUSES_S)
 
 
 @pytest.fixture(scope="module")
