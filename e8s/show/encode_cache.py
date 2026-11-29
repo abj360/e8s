@@ -29,14 +29,15 @@ Contains:
     encode_groups(): encodes every document of some groups, without a cache
     ShowEncoding: holds every stored path of a show and the documents that differ from a tree
     EncodeCache: bounded, thread-safe cache of document digests keyed by source identity
-    EncodeCache.changed(): encodes only the documents of a show that differ from stored digests
+    EncodeCache.changed(): encodes only the documents of a show that differ from stored digests,
+        optionally among named paths
     EncodeCache.seed(): records the digests of a decoded show, where its documents encode back
 """
 
 import threading
 import weakref
 from collections import OrderedDict, deque
-from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, Sequence
 from functools import partial
 from typing import NamedTuple
 
@@ -278,7 +279,9 @@ class EncodeCache:
             self._purge()
             return len(self._entries) + len(self._held)
 
-    def changed(self, show: Show, stored: Mapping[str, str]) -> ShowEncoding:
+    def changed(
+        self, show: Show, stored: Mapping[str, str], *, only: Collection[str] | None = None
+    ) -> ShowEncoding:
         """Encodes only the documents of a show whose digests differ from the stored ones.
 
         A group whose sources are cached is compared by digest without encoding; any other
@@ -287,6 +290,7 @@ class EncodeCache:
         Args:
             show: Show to encode; one that cannot be stored raises, cached or not.
             stored: Stored path to the blob digest of each document of the tree to compare with.
+            only: Paths to compare, or None for every document; groups writing none are skipped.
 
         Returns:
             encoding: Every path of the show, and the bytes of each document `stored` lacks,
@@ -304,7 +308,10 @@ class EncodeCache:
             self._purge()
         paths: list[str] = []
         changed: dict[str, bytes] = {}
+        wanted = None if only is None else set(only)
         for group in document_groups(show):
+            if wanted is not None and wanted.isdisjoint(group.paths):
+                continue
             paths.extend(group.paths)
             cached = self._cached(group)
             if cached is not None and _is_stored(group.paths, cached, stored):
@@ -317,7 +324,7 @@ class EncodeCache:
             changed.update(
                 (path, raw)
                 for path, raw, digest in zip(group.paths, documents, digests, strict=True)
-                if stored.get(path) != digest
+                if stored.get(path) != digest and (wanted is None or path in wanted)
             )
         return ShowEncoding(frozenset(paths), changed)
 

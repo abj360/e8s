@@ -8,8 +8,8 @@ sizes, on both backends. Work is counted, not timed: documents encoded through t
 entry points and documents written.
 
 Contains:
-    test_regression_one_spot_save_encodes_only_the_changed_documents: encodes and writes the
-        edited set's documents plus a small constant, at either size
+    test_regression_one_spot_save_encodes_only_the_changed_documents: encodes and writes only the
+        edited set's documents at either size, its base version checked by cached digest
     test_regression_one_spot_save_lists_set_ids_a_few_times: Show.set_ids runs a few times per
         save, not once per form
     test_regression_one_spot_save_rechecks_no_unchanged_path_rows: the commit check validates
@@ -44,7 +44,6 @@ SPOTS = 8
 SIZES = (40, 160)
 EDITED_SET = 3
 EDIT_X = -3.0
-BASE_CHECK_ENCODES = 1
 BACKENDS = ("memory", "files")
 MAX_SET_ID_LISTS = 6
 MAX_ROW_WALKS = 2
@@ -122,7 +121,7 @@ def test_regression_one_spot_save_encodes_only_the_changed_documents(
     changed = _edited_documents(sized_show)
     assert set(revision.changed) <= changed
     assert revision.changed
-    assert counter.calls["encodes"] <= len(changed) * (1 + BASE_CHECK_ENCODES)
+    assert counter.calls["encodes"] <= len(changed)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

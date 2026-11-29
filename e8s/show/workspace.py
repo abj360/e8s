@@ -29,6 +29,7 @@ from e8s.core.errors import UnknownRefError
 from e8s.core.util import close_matches
 from e8s.show.decode_cache import DecodeCache
 from e8s.show.document_reading import read_migrated
+from e8s.show.document_repository import encode_cache_of
 from e8s.show.documents import (
     SHOW_DOC,
     MigratedRead,
@@ -40,6 +41,7 @@ from e8s.show.documents import (
     migrated_view,
     split_path,
 )
+from e8s.show.encode_cache import EncodeCache
 from e8s.show.files import (
     all_files,
     directories,
@@ -351,7 +353,9 @@ class Workspace:
             paths = [p for p, d in changes.items() if d is not None and p in tree and tree[p] != d]
         else:
             paths = [p for p in tree if is_show_doc(p)]
-        normalizing = _normalizing_changes(self.show_at(base), tree, paths)
+        normalizing = _normalizing_changes(
+            self.show_at(base), tree, paths, encode_cache_of(self.repo)
+        )
         if not normalizing:
             self._canonical_revisions[base] = True
         return normalizing
@@ -403,14 +407,20 @@ def open_workspace(repo: Repository, show_id: str) -> Workspace:
 
 
 def _normalizing_changes(
-    stored: Show | None, tree: Mapping[str, bytes], paths: Collection[str]
+    stored: Show | None,
+    tree: Mapping[str, bytes],
+    paths: Collection[str],
+    cache: EncodeCache | None = None,
 ) -> dict[str, bytes | None]:
     """Lists the named stored show documents whose bytes differ from their canonical encoding.
 
     Only documents are listed, never scripts or other files, and nothing is deleted, so the
-    decoded show is the same before and after.
+    decoded show is the same before and after. With a cache and a digest tree, a document whose
+    sources the cache holds is compared by digest without encoding.
     """
     if stored is None:
         return {}
+    if cache is not None and isinstance(tree, LazyBlobs):
+        return dict(cache.changed(stored, tree.digests, only=paths).changed)
     canonical = encode_documents(stored, paths)
     return {p: d for p, d in canonical.items() if tree[p] != d}

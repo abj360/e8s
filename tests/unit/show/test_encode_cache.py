@@ -21,7 +21,9 @@ Contains:
         the tree to compare with stores other bytes
     test_encode_documents_returns_only_the_named_documents: picks documents out of their groups
     test_loaded_show_edited_at_one_spot_encodes_only_the_edited_set_documents: a show loaded
-        through a fresh workspace and edited at one spot encodes only that set's documents
+        through a fresh workspace and edited at one spot encodes only that set's documents; a
+        save through another workspace, which decodes the base itself, also encodes the base
+        version once to check it is canonical
     test_a_second_load_seeds_by_content_without_encoding: a fresh decode of checked documents
         is seeded with no encode
     test_regression_seeding_never_stores_bytes_a_decoded_spec_does_not_encode_to: paths whose
@@ -250,13 +252,22 @@ def _saved_and_loaded(show: Show) -> tuple[InMemoryRepository, Show]:
     return repo, load_show(open_workspace(repo, SHOW_ID))
 
 
-def test_loaded_show_edited_at_one_spot_encodes_only_the_edited_set_documents() -> None:
+@pytest.mark.parametrize(
+    ("is_loading_workspace", "base_checks"), [(True, 0), (False, 1)], ids=["same", "other"]
+)
+def test_loaded_show_edited_at_one_spot_encodes_only_the_edited_set_documents(
+    *, is_loading_workspace: bool, base_checks: int
+) -> None:
     show = seeded_show(SEED, SPOTS, SETS)
-    repo, loaded = _saved_and_loaded(show)
+    repo = InMemoryRepository()
+    save_show(open_workspace(repo, SHOW_ID), show, AT)
+    loading = open_workspace(repo, SHOW_ID)
+    loaded = load_show(loading)
     cache = _repository_cache(repo)
     before = cache.misses
-    revision = save_show(open_workspace(repo, SHOW_ID), _one_spot_edit(loaded, -1.0), AT + STEP)
-    assert cache.misses - before == len(_edited_set_documents(show))
+    ws = loading if is_loading_workspace else open_workspace(repo, SHOW_ID)
+    revision = save_show(ws, _one_spot_edit(loaded, -1.0), AT + STEP)
+    assert cache.misses - before == len(_edited_set_documents(show)) * (1 + base_checks)
     assert set(revision.changed) <= _edited_set_documents(show)
     assert revision.changed
 
