@@ -789,6 +789,77 @@ revision_id)`. The kit's `revision_matches_log` check fails a backend whose `rev
 - **Still O(n).** `events_since` and `changelog` read the whole log once (twice before): they
   need the revisions after `since`, and `Repository.revisions()` takes no `since`.
 
+### Addendum 2026-11-29: a one-spot save encodes only what changed, at any show size
+
+Decision 9's encode cache changes shape. The X2 benchmarks found a one-spot save of 3.6 to
+4.9 s at 300 spots x 1,000 sets and at 5,000 x 60: those shows store 222 to 235 MB, more than
+the 64 MiB byte bound, so the least recently used groups left before the save reached them and
+the save re-encoded nearly the whole show.
+
+- **Digests, not bytes.** The cache keeps, per group of sources, the blob digest of each
+  document it encodes to. A save compares those digests with the base tree's and encodes only
+  groups whose sources the cache lacks or whose stored digest differs. The cache keeps no
+  encoded bytes.
+- **Weak references.** Sources are referenced weakly, so the cache keeps no show alive, and an
+  entry leaves once one of its sources is freed. This replaces "held strongly". Identity is
+  still safe: an entry is used only while its referents are the very objects asked about.
+  show.json's field values (strings, tuples) cannot be referenced weakly; their entries hold
+  them, and at most 4 such entries are kept.
+- **Bounded by groups, not bytes.** Each `DocumentRepository` owns one cache, and the cap is
+  per cache, not per process. Entries, and the contents seeding checked, are capped at
+  4 x (4 + 3 x `MAX_SETS`) = 12,016 groups each, least recently used first out. One show at
+  the caps has at most 3,004 groups, so it always fits. The caps count entries, not bytes.
+  Measured with `tracemalloc` at 300 x 1,000, an entry and its checked content average 1.4 KiB
+  together, 4.2 MB for the show's 3,002 groups. That is an average, not a bound: a forms group
+  adds about 130 bytes per form beyond the first, and forms per set have no cap. At about
+  1.5 KiB per entry and per content, both caps full come to about 35 MiB per repository; sets
+  with many forms raise that. The 4 held show.json entries keep up to 4 versions of the
+  show-level fields alive. The old cache held 64 MiB of encoded bytes (67.6 MB traced at
+  300 x 1,000), plus the source objects of every cached group.
+- **The planned interface changed.** The Phase 3 plan names `EncodeCache(max_bytes:
+int = ENCODE_CACHE_BYTES)` holding encoded bytes. The cache is now
+  `EncodeCache(max_groups: int = ENCODE_CACHE_GROUPS)` with `changed(show, stored_digests,
+only=None)` and `seed(...)`; `ENCODE_CACHE_BYTES` and `documents()` are gone, and
+  `encode_show` takes no `cache`. None of these names is public.
+- **Seeding reads the revision the show came from.** `load_show_at(ws, revision)` seeded the
+  cache from the workspace head's tree, so after the head's contents were checked, an older
+  show's objects were recorded with the head's digests, and putting an older set back into the
+  head show and saving dropped the restore. This predates the digest cache. The seed now reads
+  the tree of the revision the show was decoded at. A set's seed content also
+  holds the digest of its forms document, which decoding relists the set's forms from.
+- **The canonical check before a save** asks the same cache. It encodes a base document only
+  when the cache lacks its sources.
+- **The commit check still validates the whole show.** Decision 9's second point does not ship
+  here. Instead, two per-object rules that every revalidation re-ran are now computed once per
+  frozen object: a set's repeated-spot check and a transition's key check. A property test
+  compares both with the rule computed from scratch. The stale-form check asks the base
+  revision before it reads a form's spots, and `require_storable` looks up a form's set in the
+  show's cached lookup instead of listing set IDs once per form.
+
+Measured on 2026-11-29 on an Apple M4, Python 3.14.8, with the X2 `session` rows (min of 3
+rounds, median in brackets, load 2.2 to 4.7, nothing else running):
+
+| One-spot save       | Before (714cb958) | After          | Budget   |
+| ------------------- | ----------------- | -------------- | -------- |
+| 300 x 1,000, memory | 3,641 ms          | 58.6 (61.9) ms | < 100 ms |
+| 300 x 1,000, files  | 3,958 ms          | 89.4 (91.4) ms | < 100 ms |
+| 5,000 x 60, memory  | 4,855 ms          | 53.5 (54.6) ms | < 100 ms |
+| 5,000 x 60, files   | 3,705 ms          | 63.0 (65.5) ms | < 100 ms |
+
+The files row at 300 x 1,000 has about 10 ms of margin: a run beside another lane's test suite
+(load 5) measured 167 ms.
+
+Work is counted per save, at 8 x 40 and 8 x 160, by `test_save_work`. A save encodes 4
+documents, the edited set's: 8 before, and 246 and 966 with the old byte cap cut to 256 KiB. It
+lists set IDs 6 times (357 and 1,437 before), walks the rows of at most 2 transitions (39
+and 159 before) and reads the spots of at most the edited set's forms (117 and 477 before).
+
+What remains O(sets) per save is cheap but not free. At 300 x 1,000, building 3,002 document
+groups and looking them up takes about 20 ms, and the whole-show validation takes 21 ms. The
+files backend adds about 30 ms of tree, record and `F_FULLFSYNC` writes, which this addendum
+does not change. The first save after a repository is reopened is separate work: it decodes the
+whole base show through a cold decode cache.
+
 ### Addendum 2026-11-29: the first save after reopening a repository decodes only what it changed
 
 Decision 9 left the cold first commit of a process without a budget. Measured by the storage

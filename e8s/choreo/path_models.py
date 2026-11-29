@@ -37,6 +37,7 @@ import itertools
 import math
 from collections.abc import Mapping
 from enum import StrEnum
+from functools import cached_property
 from typing import Annotated, Final, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
@@ -557,19 +558,26 @@ class TransitionSpec(FrozenModel):
     notes: str = ""
     source_hash: str = ""
 
+    # A spec is frozen, so its keys are walked once: a show validated again, as every commit
+    # check does, finds the answer cached on each spec it already holds.
+    @cached_property
+    def _has_matching_keys(self) -> bool:
+        rows = all(key == row.entity for key, row in self.rows.items())
+        return rows and all(key == route.id for key, route in self.routes.items())
+
     @model_validator(mode="after")
     def _keys_match(self) -> "TransitionSpec":
+        if self._has_matching_keys:
+            return self
         for key, row in self.rows.items():
             if key != row.entity:
                 raise SchemaError(f"row key {key} holds {row.entity}", hint="key rows by entity")
-        for route_key, route in self.routes.items():
-            if route_key != route.id:
-                raise SchemaError(
-                    f"route key {route_key} holds {route.id}",
-                    hint="key routes by their ID",
-                    context={"key": route_key, "id": route.id},
-                )
-        return self
+        route_key, route = next((k, r) for k, r in self.routes.items() if k != r.id)
+        raise SchemaError(
+            f"route key {route_key} holds {route.id}",
+            hint="key routes by their ID",
+            context={"key": route_key, "id": route.id},
+        )
 
     def row(self, entity: str) -> PathRow:
         """Returns the spot's row, or a default straight row when it has none."""

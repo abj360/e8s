@@ -19,6 +19,7 @@ Contains:
     SpiralCurve: draws an Archimedean spiral
     CompositeCurve: joins curves end to end
     BREAK_MERGE_TOL_M: sets how close to a trim end an inner break is merged away
+    MAX_CURVE_DEPTH: bounds how deep joins and trims of curves nest
     TrimmedCurve: views a piece of another curve, reversed when s0 > s1
     AnyCurve: discriminates every curve model by its `kind`
     curve_from_construction(): rebuilds a curve from its JSON recipe
@@ -29,25 +30,23 @@ from functools import cached_property
 from numbers import Real
 from typing import Annotated, Any, ClassVar, Literal, cast, override
 
-import numpy as np
 from pydantic import Field, TypeAdapter, field_validator, model_validator
-from scipy.special import comb
 
+from e8s._core.geo import BREAK_MERGE_TOL_M as BREAK_MERGE_TOL_M
+from e8s._core.geo import KNOT_FLOOR as KNOT_FLOOR
+from e8s._core.geo import MAX_BEZIER_DEGREE as MAX_BEZIER_DEGREE
+from e8s._core.geo import MAX_CURVE_DEPTH as MAX_CURVE_DEPTH
+from e8s._core.geo import SPIRAL_SAMPLES_PER_TURN as SPIRAL_SAMPLES_PER_TURN
+from e8s._core.geo import SPLINE_SAMPLES_PER_SEGMENT as SPLINE_SAMPLES_PER_SEGMENT
+from e8s._core.geo import SVG_SAMPLES_PER_PIECE as SVG_SAMPLES_PER_PIECE
 from e8s.core.caps import MAX_TABLE, require_size
 from e8s.core.errors import GeometryError
-from e8s.core.types import Degrees, Meters, Point, Points, PositiveFinite
+from e8s.core.types import Degrees, Meters, Point, PositiveFinite
 from e8s.core.validation import validate_adapter
 from e8s.geo.checks import require_finite_as, require_positive
-from e8s.geo.curve_base import CurveBase, FloatArray, _unit
+from e8s.geo.curve_base import CurveBase
 from e8s.geo.svg import Subpath, parse_path
 
-SPLINE_SAMPLES_PER_SEGMENT = 256
-SPIRAL_SAMPLES_PER_TURN = 1024
-SVG_SAMPLES_PER_PIECE = 256
-KNOT_FLOOR = 1e-9
-# Parsing every stroke of every bundled font gives only line and cubic pieces, so the largest
-# degree is 3 (measured 2026-11-21); the cap is 10 times that.
-MAX_BEZIER_DEGREE = 30
 # A closed composite's ends and trim bounds may differ by float error in arc-length tables.
 CONTINUITY_TOL_M = 1e-6
 TRANSFORM_ROWS = 3
@@ -58,9 +57,9 @@ class CurveModel(CurveBase):
     """Adds trimming and reversal, which build TrimmedCurve views of the curve.
 
     Attributes:
-        BATCH_EXACT: Whether the class evaluates every arc length with elementwise operations
-            alone. Matrix products may round differently by batch size, so it is False until a
-            class declares it True and a batch-versus-single test covers it.
+        BATCH_EXACT: Whether the class promises that points at many arc lengths at once equal
+            each one evaluated alone. The core evaluates every kind element by element, but a
+            class declares True only once a batch-versus-single test covers it.
     """
 
     BATCH_EXACT: ClassVar[bool] = False
@@ -97,20 +96,6 @@ class Segment(CurveModel):
     b: Point
     closed: Literal[False] = False
 
-    def _length(self) -> Meters:
-        """Returns the distance from a to b."""
-        return math.dist(self.a, self.b)
-
-    def _points(self, s: FloatArray) -> Points:
-        total = self._length()
-        u = s / total if total > 0 else np.zeros_like(s)
-        a = np.asarray(self.a)
-        return a + np.outer(u, np.asarray(self.b) - a)
-
-    def _tangents(self, s: FloatArray) -> Points:
-        direction = np.asarray(self.b) - np.asarray(self.a)
-        return _unit(np.tile(direction, (len(s), 1)))
-
 
 class Polyline(CurveModel):
     """Connects points with straight pieces.
@@ -133,52 +118,6 @@ class Polyline(CurveModel):
                 context={"points": len(self.points)},
             )
         return self
-
-    @cached_property
-    def _vertices(self) -> Points:
-        pts = np.asarray(self.points, dtype=float)
-        return np.vstack([pts, pts[:1]]) if self.closed else pts
-
-    @cached_property
-    def _cumulative(self) -> FloatArray:
-        pieces = np.linalg.norm(np.diff(self._vertices, axis=0), axis=1)
-        return np.concatenate([[0.0], np.cumsum(pieces)])
-
-    def _length(self) -> Meters:
-        """Returns the summed length of every piece."""
-        return float(self._cumulative[-1])
-
-    def _piece_index(self, s: FloatArray) -> np.ndarray[Any, np.dtype[np.intp]]:
-        index = np.searchsorted(self._cumulative, s, side="right") - 1
-        return np.clip(index, 0, len(self._cumulative) - 2)
-
-    def _points(self, s: FloatArray) -> Points:
-        x = np.interp(s, self._cumulative, self._vertices[:, 0])
-        y = np.interp(s, self._cumulative, self._vertices[:, 1])
-        return np.stack([x, y], axis=1)
-
-    def _tangents(self, s: FloatArray) -> Points:
-        index = self._piece_index(s)
-        return _unit(self._vertices[index + 1] - self._vertices[index])
-
-    def _breaks(self) -> FloatArray:
-        return self._cumulative
-
-    @override
-    def to_polyline(self, tol: float = 0.01) -> Points:
-        """Returns the vertices themselves, closing the loop when closed."""
-        require_finite_as(GeometryError, tol, name="tol", low=0.0, low_open=True)
-        return self._vertices.copy()
-
-
-def _arc_points(center: Point, radius: float, theta_deg: FloatArray) -> Points:
-    theta = np.radians(theta_deg)
-    return np.stack([center[0] + radius * np.cos(theta), center[1] + radius * np.sin(theta)], 1)
-
-
-def _arc_tangents(theta_deg: FloatArray, sign: float) -> Points:
-    theta = np.radians(theta_deg)
-    return np.stack([-np.sin(theta) * sign, np.cos(theta) * sign], axis=1)
 
 
 class ArcCurve(CurveModel):
@@ -206,20 +145,6 @@ class ArcCurve(CurveModel):
             raise GeometryError("arc sweep is zero", hint="give a non-zero sweep_deg")
         return self
 
-    def _length(self) -> Meters:
-        """Returns radius times the absolute sweep in radians."""
-        return self.radius * math.radians(abs(self.sweep_deg))
-
-    def _theta(self, s: FloatArray) -> FloatArray:
-        theta: FloatArray = self.start_deg + self.sweep_deg * s / self._length()
-        return theta
-
-    def _points(self, s: FloatArray) -> Points:
-        return _arc_points(self.center, self.radius, self._theta(s))
-
-    def _tangents(self, s: FloatArray) -> Points:
-        return _arc_tangents(self._theta(s), math.copysign(1.0, self.sweep_deg))
-
 
 class CircleCurve(CurveModel):
     """Draws a full circle, counter-clockwise unless `ccw` is False.
@@ -243,23 +168,6 @@ class CircleCurve(CurveModel):
     def _positive_radius(self) -> "CircleCurve":
         _require_positive("radius", self.radius)
         return self
-
-    def _length(self) -> Meters:
-        """Returns the circumference."""
-        return 2 * math.pi * self.radius
-
-    def _sign(self) -> float:
-        return 1.0 if self.ccw else -1.0
-
-    def _theta(self, s: FloatArray) -> FloatArray:
-        theta: FloatArray = self.start_deg + self._sign() * 360.0 * s / self._length()
-        return theta
-
-    def _points(self, s: FloatArray) -> Points:
-        return _arc_points(self.center, self.radius, self._theta(s))
-
-    def _tangents(self, s: FloatArray) -> Points:
-        return _arc_tangents(self._theta(s), self._sign())
 
 
 class EllipseCurve(CurveModel):
@@ -286,12 +194,6 @@ class EllipseCurve(CurveModel):
         _require_positive("ry", self.ry)
         return self
 
-    def _native(self, t: FloatArray) -> Points:
-        angle = 2 * np.pi * t
-        local = np.stack([self.rx * np.cos(angle), self.ry * np.sin(angle)], axis=1)
-        result: Points = _rotate(local, self.rotation_deg) + np.asarray(self.center)
-        return result
-
 
 class SplineCurve(CurveModel):
     """Passes a centripetal Catmull–Rom spline through every point.
@@ -312,46 +214,6 @@ class SplineCurve(CurveModel):
         if len(self.points) < 2:
             raise GeometryError("a spline needs at least 2 points", hint="pass two or more")
         return self
-
-    @cached_property
-    def _controls(self) -> Points:
-        pts = np.asarray(self.points, dtype=float)
-        if self.closed:
-            return np.vstack([pts[-1:], pts, pts[:2]])
-        return np.vstack([2 * pts[0] - pts[1], pts, 2 * pts[-1] - pts[-2]])
-
-    def _segments(self) -> int:
-        return len(self.points) if self.closed else len(self.points) - 1
-
-    def _table_size(self) -> int:
-        return SPLINE_SAMPLES_PER_SEGMENT * self._segments() + 1
-
-    def _native(self, t: FloatArray) -> Points:
-        n = self._segments()
-        index = np.minimum((t * n).astype(int), n - 1)
-        u = t * n - index
-        out = np.empty((len(t), 2))
-        for i in np.unique(index):
-            mask = index == i
-            out[mask] = _catmull_rom(self._controls[i : i + 4], u[mask], self.alpha)
-        return out
-
-    def _breaks(self) -> FloatArray:
-        t, s = self._table
-        return np.interp(np.linspace(0.0, 1.0, self._segments() + 1), t, s)
-
-
-def _catmull_rom(p: Points, u: FloatArray, alpha: float) -> Points:
-    gaps = np.maximum(np.linalg.norm(np.diff(p, axis=0), axis=1) ** alpha, KNOT_FLOOR)
-    t0, t1, t2, t3 = 0.0, gaps[0], gaps[0] + gaps[1], gaps[0] + gaps[1] + gaps[2]
-    t = (t1 + u * (t2 - t1))[:, None]
-    a1 = (t1 - t) / (t1 - t0) * p[0] + (t - t0) / (t1 - t0) * p[1]
-    a2 = (t2 - t) / (t2 - t1) * p[1] + (t - t1) / (t2 - t1) * p[2]
-    a3 = (t3 - t) / (t3 - t2) * p[2] + (t - t2) / (t3 - t2) * p[3]
-    b1 = (t2 - t) / (t2 - t0) * a1 + (t - t0) / (t2 - t0) * a2
-    b2 = (t3 - t) / (t3 - t1) * a2 + (t - t1) / (t3 - t1) * a3
-    result: Points = (t2 - t) / (t2 - t1) * b1 + (t - t1) / (t2 - t1) * b2
-    return result
 
 
 class BezierCurve(CurveModel):
@@ -374,13 +236,6 @@ class BezierCurve(CurveModel):
             len(self.control) - 1, MAX_BEZIER_DEGREE, what="Bézier degree", error=GeometryError
         )
         return self
-
-    def _native(self, t: FloatArray) -> Points:
-        degree = len(self.control) - 1
-        k = np.arange(degree + 1)
-        basis = comb(degree, k) * t[:, None] ** k * (1 - t[:, None]) ** (degree - k)
-        result: Points = basis @ np.asarray(self.control, dtype=float)
-        return result
 
 
 class SvgCurve(CurveModel):
@@ -425,29 +280,6 @@ class SvgCurve(CurveModel):
             )
         return subpaths[0]
 
-    def _table_size(self) -> int:
-        return SVG_SAMPLES_PER_PIECE * len(self._subpath.pieces) + 1
-
-    def _native(self, t: FloatArray) -> Points:
-        pieces = self._subpath.pieces
-        n = len(pieces)
-        index = np.minimum((t * n).astype(int), n - 1)
-        u = t * n - index
-        out = np.empty((len(t), 2))
-        order = np.argsort(index, kind="stable")
-        present, starts = np.unique(index[order], return_index=True)
-        stops = [*starts[1:].tolist(), len(t)]
-        for i, start, stop in zip(present.tolist(), starts.tolist(), stops, strict=True):
-            rows = order[start:stop]
-            out[rows] = pieces[i].evaluate(u[rows])
-        matrix = np.asarray(self.transform)
-        result: Points = out @ matrix[:2, :2].T + matrix[:2, 2]
-        return result
-
-    def _breaks(self) -> FloatArray:
-        t, s = self._table
-        return np.interp(np.linspace(0.0, 1.0, len(self._subpath.pieces) + 1), t, s)
-
 
 class SpiralCurve(CurveModel):
     """Draws an Archimedean spiral whose radius changes linearly with angle.
@@ -478,21 +310,11 @@ class SpiralCurve(CurveModel):
 
     @model_validator(mode="after")
     def _valid(self) -> "SpiralCurve":
-        require_size(
-            self._table_size(), MAX_TABLE, what="spiral table samples", error=GeometryError
-        )
+        samples = int(SPIRAL_SAMPLES_PER_TURN * math.ceil(self.turns)) + 1
+        require_size(samples, MAX_TABLE, what="spiral table samples", error=GeometryError)
         if min(self.r0, self.r1) < 0 or max(self.r0, self.r1) == 0:
             raise GeometryError("spiral radii must be >= 0 and not both 0", hint="fix r0/r1")
         return self
-
-    def _table_size(self) -> int:
-        return int(SPIRAL_SAMPLES_PER_TURN * math.ceil(self.turns)) + 1
-
-    def _native(self, t: FloatArray) -> Points:
-        theta = np.radians(self.start_deg + 360.0 * self.turns * t)
-        radius = self.r0 + (self.r1 - self.r0) * t
-        offsets = np.stack([radius * np.cos(theta), radius * np.sin(theta)], axis=1)
-        return np.asarray(self.center) + offsets
 
 
 class CompositeCurve(CurveModel):
@@ -530,36 +352,10 @@ class CompositeCurve(CurveModel):
             _require_meeting(
                 _end_of(self.parts[-1]), _start_of(self.parts[0]), "last and first part"
             )
+        # Measuring converts the join, so one nested past MAX_CURVE_DEPTH is refused while it is
+        # built: Python could not even drop a chain of thousands of joins on a small stack.
+        self.length()
         return self
-
-    @cached_property
-    def _offsets(self) -> FloatArray:
-        return np.concatenate([[0.0], np.cumsum([part.length() for part in self.parts])])
-
-    def _length(self) -> Meters:
-        """Returns the summed part lengths."""
-        return float(self._offsets[-1])
-
-    def _dispatch(self, s: FloatArray, fn: str) -> Points:
-        index = np.clip(np.searchsorted(self._offsets, s, side="right") - 1, 0, len(self.parts) - 1)
-        out = np.empty((len(s), 2))
-        for i in np.unique(index):
-            mask = index == i
-            local = s[mask] - self._offsets[i]
-            out[mask] = getattr(self.parts[i], fn)(self.parts[i]._wrap(local))
-        return out
-
-    def _points(self, s: FloatArray) -> Points:
-        return self._dispatch(s, "_points")
-
-    def _tangents(self, s: FloatArray) -> Points:
-        return self._dispatch(s, "_tangents")
-
-    def _breaks(self) -> FloatArray:
-        inner = [
-            part._breaks() + offset for part, offset in zip(self.parts, self._offsets, strict=False)
-        ]
-        return np.unique(np.concatenate([self._offsets, *inner]))
 
 
 def _start_of(curve: "CurveModel") -> Point:
@@ -580,11 +376,6 @@ def _require_meeting(end: Point, start: Point, where: str) -> None:
             hint="start each part where the previous one ends, or drop closed=True",
             context={"gap_m": gap, "end": end, "start": start},
         )
-
-
-# Breaks this close to a trim end are float noise from two arc-length sums; keeping them makes
-# discrete outputs depend on the platform.
-BREAK_MERGE_TOL_M = 1e-9
 
 
 class TrimmedCurve(CurveModel):
@@ -622,25 +413,6 @@ class TrimmedCurve(CurveModel):
                     context={name: value, "length": total},
                 )
         return self
-
-    def _length(self) -> Meters:
-        """Returns |s1 - s0|."""
-        return abs(self.s1 - self.s0)
-
-    def _sign(self) -> float:
-        return 1.0 if self.s1 >= self.s0 else -1.0
-
-    def _points(self, s: FloatArray) -> Points:
-        return self.base._points(self.base._wrap(self.s0 + self._sign() * s))
-
-    def _tangents(self, s: FloatArray) -> Points:
-        return self._sign() * self.base._tangents(self.base._wrap(self.s0 + self._sign() * s))
-
-    def _breaks(self) -> FloatArray:
-        lo, hi = sorted((self.s0, self.s1))
-        inner = self.base._breaks()
-        inner = inner[(inner > lo + BREAK_MERGE_TOL_M) & (inner < hi - BREAK_MERGE_TOL_M)]
-        return np.sort(np.abs(np.concatenate([[self.s0, self.s1], inner]) - self.s0))
 
 
 type AnyCurve = Annotated[
@@ -704,10 +476,3 @@ def _require_turns(value: Real) -> None:
 
 def _require_positive(name: str, value: float) -> None:
     require_positive(name, value)
-
-
-def _rotate(points: Points, degrees: float) -> Points:
-    rad = math.radians(degrees)
-    c, s = math.cos(rad), math.sin(rad)
-    result: Points = points @ np.array([[c, s], [-s, c]])
-    return result

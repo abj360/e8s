@@ -58,7 +58,7 @@ from e8s.show.document_paths import set_doc as set_doc
 from e8s.show.document_paths import split_path as split_path
 from e8s.show.document_reading import read_migrated, read_show
 from e8s.show.document_sources import load_object, raw_source
-from e8s.show.encode_cache import EncodeCache, document_groups, encode_groups
+from e8s.show.encode_cache import document_groups, encode_groups
 from e8s.show.migrate import (
     CURRENT_VERSION,
     MigrationReport,
@@ -86,7 +86,7 @@ def expected_show_docs(show: Show) -> frozenset[str]:
     return docs_for_order([set_key(s) for s in show.sets])
 
 
-def encode_show(show: Show, *, cache: EncodeCache | None = None) -> dict[str, bytes]:
+def encode_show(show: Show) -> dict[str, bytes]:
     """Splits a show into documents under set keys; empty forms and paths are left out.
 
     show.json starts with `"format"` and `"version"`; the rest of every document is canonical.
@@ -95,8 +95,6 @@ def encode_show(show: Show, *, cache: EncodeCache | None = None) -> dict[str, by
 
     Args:
         show: Show to encode; one that cannot be stored raises.
-        cache: Encoded documents to reuse, keyed by the identity of their sources; the bytes
-            are the same with or without it.
 
     Returns:
         documents: Stored path to canonical bytes.
@@ -107,8 +105,6 @@ def encode_show(show: Show, *, cache: EncodeCache | None = None) -> dict[str, by
     >>> encode_show(two_set_show())["/show/show.json"].splitlines()[1:3]
     [b'  "format": "e8.show",', b'  "version": 2,']
     """
-    if cache is not None:
-        return cache.documents(show)
     return encode_groups(document_groups(show))
 
 

@@ -34,7 +34,7 @@ def require_storable(show: Show) -> None:
     bad += [set_key(s) for s in show.sets if not is_storable_folder(set_key(s))]
     pairs = set(show.transition_ids())
     loose = [spec.id for spec in show.transitions if spec.id not in pairs]
-    orphans = [f for f, form in show.forms.items() if form.set not in show.set_ids()]
+    orphans = [f for f, form in show.forms.items() if form.set not in show.lookup.positions]
     if bad or loose or orphans:
         raise SchemaError(
             "show cannot be stored",
@@ -92,12 +92,13 @@ def _left_since_base(form_id: FormId, form: Form, owner: Set, base: BaseRevision
     The ID alone decides, so a stale form stays refused however the same save edits it, and a
     new form stored under its ID waits until delete_form removes the old one and a save lands.
     A form with no member spots (every member deleted, or none yet) has nothing to leave it, as
-    validate_show reads it, so it is never stale.
+    validate_show reads it, so it is never stale. The base is asked first: a save leaves most
+    sets unchanged, and a set the base does not hold cannot have lost a form since.
     """
-    if not form.spots or is_carried(form_id, form, owner):
-        return False
     was = base.stored_set(owner)
-    return was is not None and any(p.form == form_id for p in was.placements)
+    if was is None or not form.spots or is_carried(form_id, form, owner):
+        return False
+    return any(p.form == form_id for p in was.placements)
 
 
 def _fault(show: Show, owner: Set, form_id: FormId, base: BaseRevision) -> str | None:
