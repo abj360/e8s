@@ -15,11 +15,13 @@ Contains:
     RunnerScaleError: the reference file or the runner cannot give a trusted factor
     RunnerReference: the reference workload time recorded on the reference machine
     ScaledRow: one gating row's raw time, base budget and scaled budget
-    RunnerScale: the session's runner factor
+    RunnerScale: the session's two workload times and the factor derived from them
+    RunnerScale.factor: max(1.0, runner / reference); a scale over MAX_FACTOR cannot be built
     RunnerScale.scaled(): returns a base budget multiplied by the factor
     RunnerScale.row(): scales one row's budget and keeps its raw time beside it
     RunnerScale.line(): formats the factor as one log line
     RunnerBudget: the session's scale plus one log line per scaled row
+    RunnerBudget.lines: the log so far, read-only
     RunnerBudget.budget(): scales one row's budget, logs it and returns the scaled budget
     reference_workload(): runs the fixed CPU-bound workload and returns its checksum
     workload_digest(): hashes the workload's source and constants
@@ -39,7 +41,7 @@ import platform
 import statistics
 import time
 from collections.abc import Callable, MutableMapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -103,15 +105,18 @@ class ScaledRow:
         name: Name of the gating row.
         raw_s: Measured time, with the same statistic the row always gated on.
         budget_s: Budget set on the reference machine.
-        factor: Runner factor of the session.
-        scaled_budget_s: Budget multiplied by the factor; never below budget_s.
+        factor: Runner factor of the session, never below 1.0.
     """
 
     name: str
     raw_s: float
     budget_s: float
     factor: float
-    scaled_budget_s: float
+
+    @property
+    def scaled_budget_s(self) -> float:
+        """Returns the budget multiplied by the factor; never below budget_s."""
+        return self.budget_s * self.factor
 
     def line(self) -> str:
         """Formats the row as one log line, times in milliseconds to four significant digits."""
@@ -133,17 +138,23 @@ class ScaledRow:
 
 @dataclass(frozen=True)
 class RunnerScale:
-    """Holds the session's runner factor and the two times it came from.
+    """Holds the session's two workload times; the factor is derived from them.
 
     Attributes:
         runner_s: Fastest workload round on this runner, in seconds.
         reference_s: Recorded reference time, in seconds.
-        factor: max(1.0, runner_s / reference_s), at most MAX_FACTOR.
     """
 
     runner_s: float
     reference_s: float
-    factor: float
+
+    def __post_init__(self) -> None:
+        runner_factor(self.runner_s, self.reference_s)
+
+    @property
+    def factor(self) -> float:
+        """Returns max(1.0, runner_s / reference_s); construction already rejected the cap."""
+        return runner_factor(self.runner_s, self.reference_s)
 
     def scaled(self, budget_s: float) -> float:
         """Returns a base budget multiplied by the factor."""
@@ -167,7 +178,7 @@ class RunnerScale:
         Returns:
             scaled_row: The raw time beside the base and scaled budgets.
         """
-        scaled_row = ScaledRow(name, raw_s, budget_s, self.factor, self.scaled(budget_s))
+        scaled_row = ScaledRow(name, raw_s, budget_s, self.factor)
         if extra_info is not None:
             extra_info.update(scaled_row.extra_info())
         return scaled_row
@@ -181,17 +192,21 @@ class RunnerScale:
         )
 
 
-@dataclass(frozen=True)
 class RunnerBudget:
     """Scales the gating budgets of one session and keeps a log line per scaled row.
 
     Attributes:
         scale: The session's runner factor.
-        lines: The factor's line, then one line per scaled row, in order.
     """
 
-    scale: RunnerScale
-    lines: list[str] = field(default_factory=list)
+    def __init__(self, scale: RunnerScale, notes: Sequence[str] = ()) -> None:
+        self.scale = scale
+        self._lines = [scale.line(), *notes]
+
+    @property
+    def lines(self) -> tuple[str, ...]:
+        """Returns the factor's line, any notes, then one line per scaled row, in order."""
+        return tuple(self._lines)
 
     def budget(
         self,
@@ -212,7 +227,7 @@ class RunnerBudget:
             scaled_budget_s: budget_s multiplied by the runner factor.
         """
         scaled_row = self.scale.row(name, raw_s, budget_s, extra_info)
-        self.lines.append(scaled_row.line())
+        self._lines.append(scaled_row.line())
         return scaled_row.scaled_budget_s
 
 
@@ -378,7 +393,7 @@ def measure_runner_scale(
         scale: The runner time, the reference time and the factor between them.
     """
     runner_s = min(time_rounds(work, rounds, clock))
-    return RunnerScale(runner_s, reference.seconds, runner_factor(runner_s, reference.seconds))
+    return RunnerScale(runner_s, reference.seconds)
 
 
 def record_reference(

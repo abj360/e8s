@@ -14,6 +14,9 @@ Contains:
     test_factor_at_the_cap_passes: exactly MAX_FACTOR is accepted
     test_factor_above_the_cap_fails_with_an_e_line: a broken runner fails loudly
     test_non_positive_times_fail: a zero time cannot give a factor
+    test_scale_derives_its_factor_from_the_two_times: the factor is never passed in
+    test_scale_above_the_cap_cannot_be_built: a scale over the cap never exists
+    test_runner_budget_lines_are_read_only: callers read the log, only budget() appends
     test_scaled_budget_is_never_below_the_base: a row's budget only grows
     test_row_stores_its_numbers_in_extra_info: the benchmark keeps raw and scaled budgets
     test_row_line_format: one terse line per scaled row, in milliseconds
@@ -115,16 +118,32 @@ def test_non_positive_times_fail() -> None:
         runner_factor(0.0, 0.25)
 
 
+def test_scale_derives_its_factor_from_the_two_times() -> None:
+    assert RunnerScale(0.1, 0.25).factor == 1.0
+    assert RunnerScale(0.5, 0.25).factor == 2.0
+
+
+def test_scale_above_the_cap_cannot_be_built() -> None:
+    with pytest.raises(RunnerScaleError, match=r"^E: runner is 4\.00x slower"):
+        RunnerScale(1.0, 0.25)
+
+
+def test_runner_budget_lines_are_read_only() -> None:
+    budget = RunnerBudget(RunnerScale(0.25, 0.25))
+    assert isinstance(budget.lines, tuple)
+    assert budget.lines == ("Runner factor 1.00: workload 250.0 ms, reference 250.0 ms",)
+
+
 def test_scaled_budget_is_never_below_the_base() -> None:
-    fast = RunnerScale(0.1, 0.25, runner_factor(0.1, 0.25))
-    slow = RunnerScale(0.5, 0.25, runner_factor(0.5, 0.25))
+    fast = RunnerScale(0.1, 0.25)
+    slow = RunnerScale(0.5, 0.25)
     assert fast.scaled(1.0) == 1.0
     assert slow.scaled(1.0) == pytest.approx(2.0, abs=1e-12)
 
 
 def test_row_stores_its_numbers_in_extra_info() -> None:
     extra_info: dict[str, object] = {"tier": "M"}
-    row = RunnerScale(0.5, 0.25, 2.0).row("decode", 1.058, 1.0, extra_info)
+    row = RunnerScale(0.5, 0.25).row("decode", 1.058, 1.0, extra_info)
     assert row.scaled_budget_s == 2.0
     assert extra_info == {
         "tier": "M",
@@ -136,30 +155,30 @@ def test_row_stores_its_numbers_in_extra_info() -> None:
 
 
 def test_row_line_format() -> None:
-    clock_row = RunnerScale(0.3, 0.25, 1.2).row("clock", 2.254e-7, 0.001)
+    clock_row = RunnerScale(0.3, 0.25).row("clock", 2.254e-7, 0.001)
     assert clock_row.line() == "clock: raw 0.0002254 ms, budget 1 ms x 1.20 = 1.2 ms"
-    row = RunnerScale(0.3, 0.25, 1.2).row("test_migrate::decode", 1.058, 1.0)
+    row = RunnerScale(0.3, 0.25).row("test_migrate::decode", 1.058, 1.0)
     assert row.line() == ("test_migrate::decode: raw 1058 ms, budget 1000 ms x 1.20 = 1200 ms")
 
 
 def test_scale_line_warns_only_when_the_budgets_loosen() -> None:
-    same = RunnerScale(0.25, 0.25, 1.0)
-    slow = RunnerScale(0.3, 0.25, 1.2)
+    same = RunnerScale(0.25, 0.25)
+    slow = RunnerScale(0.3, 0.25)
     assert same.line() == "Runner factor 1.00: workload 250.0 ms, reference 250.0 ms"
     assert slow.line() == "W: runner factor 1.20: workload 300.0 ms, reference 250.0 ms"
 
 
 def test_runner_budget_logs_each_scaled_row() -> None:
-    scale = RunnerScale(0.3, 0.25, 1.2)
-    budget = RunnerBudget(scale, [scale.line()])
+    scale = RunnerScale(0.3, 0.25)
+    budget = RunnerBudget(scale)
     extra_info: dict[str, object] = {}
     assert budget.budget("decode", 0.9, 1.0, extra_info) == pytest.approx(1.2, abs=1e-12)
     assert budget.budget("check_id", 0.015, 0.02) == pytest.approx(0.024, abs=1e-12)
-    assert budget.lines == [
+    assert budget.lines == (
         "W: runner factor 1.20: workload 300.0 ms, reference 250.0 ms",
         "decode: raw 900 ms, budget 1000 ms x 1.20 = 1200 ms",
         "check_id: raw 15 ms, budget 20 ms x 1.20 = 24 ms",
-    ]
+    )
     assert extra_info["scaled_budget_s"] == pytest.approx(1.2, abs=1e-12)
 
 
