@@ -61,7 +61,8 @@ Contains:
     test_run_scripts_reads_one_line_and_literal_block_runs: proves the script reader can fail
     test_storage_fuzz_workflow_keeps_the_conventions: pins, permissions, no inline expressions,
         a timeout that covers every target's slot and grace
-    test_nightly_job_keeps_its_steps: the nightly job still ends with tests, slow, fuzz and bench
+    test_nightly_job_keeps_its_steps: the nightly job ends with tests, slow, fuzz, the runner
+        reference and bench
 """
 
 import importlib
@@ -729,9 +730,7 @@ def test_storage_fuzz_workflow_keeps_the_conventions(runner: ModuleType) -> None
 def test_nightly_job_keeps_its_steps() -> None:
     steps = job_steps(ci_job(NIGHTLY.read_text(encoding="utf-8"), "nightly"))
     runs = [step_value(step, "run") for step in steps]
-    assert runs[-4:] == [
-        "uv run nox -s tests",
-        "uv run nox -s slow",
-        "uv run nox -s fuzz",
-        "uv run nox -s bench -- --tier L",
-    ]
+    names = [step_value(step, "name") for step in steps]
+    assert runs[-5:-2] == ["uv run nox -s tests", "uv run nox -s slow", "uv run nox -s fuzz"]
+    assert names[-2:] == ["runner reference", "bench"]
+    assert runs[-1] == "uv run nox -s bench -- --tier L"
