@@ -25,6 +25,7 @@ Contains:
     text_outline_for_every_bundled_font(): lays out every glyph of every bundled font
     text_layout_timed(): lays out lines of curved and straight text, timed
     font_errors(): loads malformed fonts and records each error
+    font_stroke_overflow_warnings(): records what an overflowing stroke raises, warnings as errors
     font_loads_timed(): loads every bundled font from its bytes, timed
     TEXT_CASES: the cases above
 """
@@ -33,6 +34,7 @@ import importlib
 import json
 import math
 import random
+import warnings
 from collections.abc import Callable, Mapping
 from functools import partial
 from types import ModuleType
@@ -544,6 +546,25 @@ def font_errors(e8s: ModuleType) -> Mapping[str, Output]:
     return {"fonts": records, "val:caps": np.asarray(caps, dtype=np.float64)}
 
 
+def font_stroke_overflow_warnings(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records what loading a font whose stroke overflows while sampled raises, warnings as errors.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The class of what load_font raised.
+    """
+    glyphs = {"I": {"advance": 4, "strokes": ["M2 0 L1e308 0 L-1e308 0"]}}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        try:
+            e8s.load_font(_font(glyphs))
+        except Exception as error:
+            return {"raised": type(error).__name__}
+    return {"raised": "nothing"}
+
+
 def font_loads_timed(e8s: ModuleType) -> Mapping[str, Output]:
     """Loads every bundled font from its bytes, checking every stroke.
 
@@ -577,5 +598,6 @@ TEXT_CASES = (
     _case(text_outline_for_every_bundled_font),
     _case(text_layout_timed, timed=True),
     _case(font_errors),
+    _case(font_stroke_overflow_warnings),
     _case(font_loads_timed, timed=True),
 )

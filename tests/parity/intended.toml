@@ -605,3 +605,10 @@ expect = { pieces = [
   { error = { type = "GeometryError", code = "GEOMETRY", message = "an SVG piece of type NamedLine is not one the core evaluates", hint = "use the pieces parse_path makes: LinePiece, QuadPiece, CubicPiece, ArcPiece", context = { piece = "NamedLine" } } },
   { error = { type = "GeometryError", code = "GEOMETRY", message = "an SVG piece of type NamedLine is not one the core evaluates", hint = "use the pieces parse_path makes: LinePiece, QuadPiece, CubicPiece, ArcPiece", context = { piece = "NamedLine" } } },
 ] }
+
+[[case]]
+name = "geo.font_stroke_overflow_warnings"
+reason = """\
+  a stroke that overflows while sampled raises FontError with no numpy RuntimeWarning first; \
+  under warnings as errors v0.4.0 raised the RuntimeWarning instead of the FontError"""
+expect = { raised = "FontError" }

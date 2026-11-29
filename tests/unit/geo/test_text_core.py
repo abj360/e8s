@@ -19,11 +19,14 @@ Contains:
         core boundary, and raises a NaN derived from overflow as the overflow
     test_regression_sample_subpaths_takes_only_parsed_pieces: refuses a piece of another class,
         even one with an evaluate method or a subclass, with GeometryError
+    test_regression_overflowing_stroke_raises_font_error_without_a_warning: refuses a stroke
+        that overflows while sampled with FontError, never a numpy RuntimeWarning first
     test_regression_lone_surrogates_show_as_replacement_characters: names a lone surrogate in
         path data or a simplex lookup as U+FFFD, at its own position
 """
 
 import tracemalloc
+import warnings
 from collections.abc import Callable
 
 import numpy as np
@@ -169,6 +172,18 @@ def test_regression_sample_subpaths_takes_only_parsed_pieces() -> None:
         with pytest.raises(GeometryError) as caught:
             sample_subpaths([subpath])
         assert caught.value.context == {"piece": type(piece).__name__}
+
+
+OVERFLOWING_STROKE = "M2 0 L1e308 0 L-1e308 0"
+
+
+def test_regression_overflowing_stroke_raises_font_error_without_a_warning() -> None:
+    glyphs = {"I": {"advance": 4, "strokes": [OVERFLOWING_STROKE]}}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(FontError) as caught:
+            load_font(tiny_bytes(glyphs=glyphs))
+    assert caught.value.message == "glyph 'I' stroke 0 has no finite positive length"
 
 
 def test_regression_lone_surrogates_show_as_replacement_characters() -> None:
