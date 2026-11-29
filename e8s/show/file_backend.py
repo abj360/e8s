@@ -398,9 +398,10 @@ class FileBackend:
             self._require_unsent_blobs(show_id, revision.parent, tree, blobs)
             self._prepare(show_id)
             remove_stale_temps_before(show_id, self.root / TEMP_DIR, revision.at)
-            self._store_blobs(show_id, blobs)
-            self._store_record(show_id, revision, seq, tree)
             folder = self._folder(show_id)
+            store_blobs(self._placer, show_id, folder / OBJECT_DIR, blobs)
+            record = record_bytes(revision, seq, tree)
+            store_record(self._placer, show_id, self._record_path(show_id, revision.id), record)
             flush_directories(folder / OBJECT_DIR, folder / RECORD_DIR)
             try:
                 self._claim_slot(show_id, revision, seq)
@@ -458,17 +459,6 @@ class FileBackend:
             return
         write_layout_file(self.root, show_id, self._placer)
         self._has_layout = True
-
-    def _store_blobs(self, show_id: str, blobs: Mapping[str, bytes]) -> None:
-        """Stores each blob, keeping one already there only when it holds the same bytes."""
-        store_blobs(self._placer, show_id, self._folder(show_id) / OBJECT_DIR, blobs)
-
-    def _store_record(
-        self, show_id: str, revision: Revision, seq: int, tree: Mapping[str, str]
-    ) -> None:
-        """Places the revision record, or checks the one an identical commit placed first."""
-        record = record_bytes(revision, seq, tree)
-        store_record(self._placer, show_id, self._record_path(show_id, revision.id), record)
 
     def _claim_slot(self, show_id: str, revision: Revision, seq: int) -> None:
         """Claims slot `seq`; a later slot without this one is a gap and is never refilled."""
