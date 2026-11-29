@@ -296,12 +296,12 @@ context = { kind = "svg", operation = "length" }
 [[case]]
 name = "geo.curve_projection_off_curve_arc_length"
 reason = """\
-  the arc length a target off the curve projects to is ill-conditioned: the distance is flat at \
-  its minimum, so golden-section search ends on last-bit differences of libm, numpy's SIMD \
-  loops, BLAS and np.interp's arm64 fused multiply-add, and lands up to about 7e-8 m from \
-  v0.4.0's (6.2e-8 to 7.4e-8 m measured); on an SVG curve, whose arc angles the core computes \
-  with libm's atan2 a last bit from the correctly rounded value, up to 1.71e-7 m; the distance \
-  it reaches matches v0.4.0 within 1e-9 m"""
+  the arc length a target off the curve projects to is ill-conditioned: the squared distance \
+  is flat at its minimum, so golden-section search stops anywhere within sqrt(2 eps |target| h \
+  / |1 - kappa h|) of it, and last-bit differences of libm, numpy's SIMD loops, BLAS, \
+  np.interp's arm64 fused multiply-add, or libm's atan2 for an SVG arc's sweep, move the result \
+  within that window (at most 2.84 windows from v0.4.0 on macOS arm64; 1.71e-7 m on the open \
+  SVG curve, 3.2e-8 m or less elsewhere); the distance it reaches matches v0.4.0 within 1e-9 m"""
 
 [case.expect]
 "pos:arc_length" = [

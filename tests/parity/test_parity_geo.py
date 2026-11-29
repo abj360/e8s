@@ -20,18 +20,19 @@ Contains:
         fast or faster
     test_simplex_glyphs_come_from_the_core: serves the simplex table and lookups from the core,
         a lone surrogate shown as U+FFFD
-    test_regression_off_curve_arc_lengths_stay_within_their_v040_bound: projects targets off
-        every curve to arc lengths within OFF_CURVE_ARC_LENGTH_BOUND_M of v0.4.0's, recorded as
-        intended
+    test_regression_off_curve_arc_lengths_stay_within_their_v040_bound: projects each target
+        off a curve to an arc length within WINDOW_MARGIN of its flat window of v0.4.0's,
+        recorded as intended
 """
 
 from collections.abc import Callable
 
 import numpy as np
 
+import e8s
 from e8s._core import geo
 from e8s.geo import curve_base, font_strokes, fonts, svg, text, text_layout
-from tests.parity.cases_geo import SMALL_BATCH, SMALL_BATCHES, TIMED_BATCH
+from tests.parity.cases_geo import SMALL_BATCH, SMALL_BATCHES, TIMED_BATCH, off_curve_windows
 from tests.parity.run import AreaRun
 
 PREFIX = "geo."
@@ -41,12 +42,12 @@ TIMED_POINTS_PER_CURVE = {
     "point_at_batches_timed": TIMED_BATCH,
     "point_at_small_batches_timed": SMALL_BATCHES * SMALL_BATCH,
 }
-# Off the curve the distance is flat at its minimum, so golden-section search ends on last-bit
-# differences of libm, numpy's SIMD loops, BLAS and np.interp's arm64 FMA: arc lengths land
-# 6.2e-8 m to 7.4e-8 m from v0.4.0's (measured 2026-11-29). An SVG curve's arc angles come from
-# libm's atan2, a last bit from the correctly rounded value v0.4.0 used, which moves the open SVG
-# curve's projections up to 1.71e-7 m. The bound keeps a small margin over that.
-OFF_CURVE_ARC_LENGTH_BOUND_M = 2.5e-7
+# Off the curve the distance is flat at its minimum. Golden-section search stops anywhere f(s)
+# is within its rounding of the minimum, so any last-bit difference (libm, numpy's SIMD loops,
+# BLAS, np.interp's arm64 FMA, or one ulp of an SVG arc's sweep from libm's atan2) moves the
+# projected arc length within that flat window. The window is off_curve_windows(); on macOS
+# arm64 every difference from v0.4.0 is at most 2.84 windows (measured 2026-11-29).
+WINDOW_MARGIN = 8.0
 OFF_CURVE_CASE = "geo.curve_projection_off_curve_arc_length"
 OFF_CURVE_KEY = "pos:arc_length"
 SERVED = (
@@ -103,8 +104,9 @@ def test_regression_off_curve_arc_lengths_stay_within_their_v040_bound(
     assert run.reports[OFF_CURVE_CASE].past_gate == ()
     core = np.asarray(run.core[OFF_CURVE_CASE][OFF_CURVE_KEY])
     oracle = np.asarray(run.oracle[OFF_CURVE_CASE][OFF_CURVE_KEY])
-    assert core.shape == oracle.shape
-    assert float(np.abs(core - oracle).max()) <= OFF_CURVE_ARC_LENGTH_BOUND_M
+    windows = off_curve_windows(e8s)
+    assert core.shape == oracle.shape == windows.shape
+    assert bool((np.abs(core - oracle) <= WINDOW_MARGIN * windows).all())
 
 
 def test_svg_pieces_match_v040_on_the_fuzz_corpus(parity_area: Callable[[str], AreaRun]) -> None:

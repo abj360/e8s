@@ -30,6 +30,7 @@ Contains:
         ends of open ones
     curve_projection_off_curve(): projects targets off every curve, gating the distance found
     curve_projection_off_curve_arc_length(): records the arc lengths those projections land on
+    off_curve_windows(): returns the flat window, the conditioning, of each of those projections
     curve_polylines_for_every_kind(): flattens every curve within two tolerances
     point_at_batches_timed(): samples large batches of arc lengths on fresh curves, every
         point gated
@@ -42,6 +43,7 @@ Contains:
     CASES: the geo area's cases, with geo_text.py's TEXT_CASES
 """
 
+import math
 from collections.abc import Callable, Mapping
 from types import ModuleType
 from typing import Any, Literal
@@ -61,6 +63,9 @@ SEEDED_SPAN_M = 20.0
 PROJECTION_TARGETS = 13
 PROJECTION_OFFSET_M = 0.05
 OFF_CURVE_OFFSETS_M = (0.05, 0.3, -0.3)
+CURVATURE_STEP_M = 1e-4
+STIFFNESS_FLOOR = 1e-12
+EPSILON = float(np.finfo(np.float64).eps)
 POLYLINE_TOLS = (0.05, 0.002)
 TIMED_BATCH = 20_000
 TIMED_REPEATS = 3
@@ -356,6 +361,48 @@ def curve_projection_off_curve_arc_length(e8s: ModuleType) -> Mapping[str, Outpu
                 curve.project((float(x), float(y))) for x, y in points + offset * normals
             )
     return {"pos:arc_length": np.array(arc_lengths, dtype=np.float64)}
+
+
+def _off_curve_window(curve: Any, target: np.ndarray, s: float) -> float:
+    """Returns the flat window of one projection, from the curvature at its foot."""
+    lo, hi = max(s - CURVATURE_STEP_M, 0.0), min(s + CURVATURE_STEP_M, curve.length())
+    before, after = curve.tangent_at(lo), curve.tangent_at(hi)
+    turn = float(before[0] * after[1] - before[1] * after[0])
+    curvature = turn / (hi - lo) if hi > lo else 0.0
+    offset = target - curve.point_at(s)
+    distance = float(np.hypot(*offset))
+    along_normal = float(np.dot(offset, curve.normal_at(s)))
+    stiffness = max(abs(1.0 - curvature * along_normal), STIFFNESS_FLOOR)
+    rounding = 2.0 * EPSILON * float(np.hypot(*target)) * distance
+    return math.sqrt(rounding / stiffness)
+
+
+def off_curve_windows(e8s: ModuleType) -> np.ndarray:
+    """Returns the flat window of each off-curve projection, in curve_projection_off_curve order.
+
+    The squared distance f(s) from a target at distance h to the curve is computed from absolute
+    coordinates, so it carries a rounding of about 2 eps |target| h. Near its minimum f rises as
+    (1 - kappa h) (s - s*)^2, kappa the curvature and h measured along the normal, so
+    golden-section search can stop anywhere within sqrt(2 eps |target| h / |1 - kappa h|) of
+    the minimum: the arc length's conditioning, which last-bit differences move it within.
+
+    Args:
+        e8s: The e8s module to evaluate the curves with.
+
+    Returns:
+        windows: One window in meters per target.
+    """
+    windows: list[float] = []
+    for curve in every_kind(e8s).values():
+        s = np.linspace(0.0, curve.length(), PROJECTION_TARGETS)
+        points, normals = curve.point_at(s), curve.normal_at(s)
+        for offset in OFF_CURVE_OFFSETS_M:
+            windows.extend(
+                _off_curve_window(curve, target, curve.project((float(x), float(y))))
+                for target in points + offset * normals
+                for x, y in (target,)
+            )
+    return np.asarray(windows, dtype=np.float64)
 
 
 def curve_polylines_for_every_kind(e8s: ModuleType) -> Mapping[str, Output]:
