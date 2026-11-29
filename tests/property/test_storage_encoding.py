@@ -7,16 +7,18 @@ Contains:
     test_cached_documents_equal_a_fresh_encode_after_random_edits: one cache, a bounded or an
         unbounded one, serves a chain of random edits to every document's sources, rebuilds and
         reverts, compared with the documents of any earlier show: unchanged documents plus the
-        changed bytes always equal a fresh encode
+        changed bytes always equal a fresh encode, also with every identity forced equal
 """
 
 from collections.abc import Callable, Mapping, Sequence
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from e8s.choreo.form_ops import edit
 from e8s.choreo.models import PlacementPatch
+from e8s.show import encode_cache
 from e8s.show.documents import encode_show
 from e8s.show.encode_cache import ENCODE_CACHE_GROUPS, SHOW_DOC_ENTRIES, EncodeCache
 from e8s.show.integrity import blob_digest
@@ -178,11 +180,30 @@ def _edited(show: Show, step: tuple[object, ...], history: list[Show]) -> Show:
     return EDITS[str(name)](show, *args)
 
 
-@given(seeds, edits, st.sampled_from([ENCODE_CACHE_GROUPS, SMALL_CAP_GROUPS]), indexes)
+@given(
+    seed=seeds,
+    steps=edits,
+    cap=st.sampled_from([ENCODE_CACHE_GROUPS, SMALL_CAP_GROUPS]),
+    base=indexes,
+    is_colliding=st.booleans(),
+)
 def test_cached_documents_equal_a_fresh_encode_after_random_edits(
-    seed: int, steps: list[tuple[object, ...]], cap: int, base: int
+    seed: int, steps: list[tuple[object, ...]], cap: int, base: int, *, is_colliding: bool
 ) -> None:
-    cache = EncodeCache(cap)
+    with pytest.MonkeyPatch.context() as patch:
+        if is_colliding:
+            patch.setattr(encode_cache, "id", _same_identity, raising=False)
+        _check_edit_chain(EncodeCache(cap), seed, steps, base)
+
+
+def _same_identity(_source: object) -> int:
+    return 0
+
+
+def _check_edit_chain(
+    cache: EncodeCache, seed: int, steps: list[tuple[object, ...]], base: int
+) -> None:
+    cap = cache.max_groups
     show = seeded_show(seed, SPOTS, SETS)
     history = [show]
     assert _rebuilt(cache, show, {}) == encode_show(show)

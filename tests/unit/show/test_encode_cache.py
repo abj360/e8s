@@ -10,6 +10,8 @@ Contains:
     test_cache_never_returns_bytes_for_a_reused_identity: fresh sets made and dropped one after
         another always encode to their own bytes, with and without eviction
     test_cache_holds_no_source_alive: a cached set is freed with its show, and its entry leaves
+    test_cache_tells_colliding_identities_apart: with every identity forced equal, each group is
+        still matched only to the very objects it was cached from
     test_changing_one_source_encodes_only_its_documents: a new form, transition, sheet, timeline,
         cast or set order encodes exactly its own document, equal to a fresh encode
     test_cache_stays_under_its_group_cap: evicts least recently used groups to stay within the cap
@@ -51,6 +53,7 @@ import pytest
 from e8s.choreo.form_ops import edit
 from e8s.choreo.models import PlacementPatch
 from e8s.core.caps import MAX_SETS
+from e8s.show import encode_cache
 from e8s.show.document_paths import SHEET_DOC, paths_doc, role_docs, set_doc
 from e8s.show.document_repository import encode_cache_of
 from e8s.show.documents import decode_show, dump_json, encode_documents, encode_show
@@ -143,6 +146,17 @@ def test_cache_never_returns_bytes_for_a_reused_identity(cap: int | None) -> Non
     stored = encode_show(base)
     for n in range(ROUNDS):
         edited = _one_spot_edit(base, float(n))
+        assert _rebuilt(cache, edited, stored) == encode_show(edited)
+
+
+def test_cache_tells_colliding_identities_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(encode_cache, "id", lambda _: 0, raising=False)
+    cache = EncodeCache()
+    base = seeded_show(SEED, SPOTS, SETS)
+    stored = encode_show(base)
+    cache.changed(base, _digests(stored))
+    for n in range(ROUNDS):
+        edited = _one_spot_edit(base, float(n)).replace(title=f"Title {n}")
         assert _rebuilt(cache, edited, stored) == encode_show(edited)
 
 
