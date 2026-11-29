@@ -15,6 +15,7 @@ Contains:
         exclusive rename
     SHARING_WINERRORS: lists the Windows errors of a file another process holds for a moment
     SHARING_PAUSES_S: sets the pause before each retry of a rename another process held up
+    is_held(): tells whether a Windows refusal means another process holds a file for a moment
     NativeRename: calls a C exclusive rename, returning 0 or the errno it failed with
     native_rename(): resolves the C exclusive rename of a platform, once
     open_temp(): creates an empty temp file in a folder, open for writing
@@ -120,25 +121,41 @@ def open_temp(folder: Path) -> tuple[int, Path]:
     return descriptor, Path(name)
 
 
-def _renamed_unless_taken(source: Path, target: Path) -> bool:
-    """Renames with a plain rename, which Windows refuses onto a taken name."""
+def is_held(error: OSError) -> bool:
+    """Tells whether a Windows refusal means another process holds a file for a moment."""
+    return getattr(error, "winerror", None) in SHARING_WINERRORS
+
+
+def _renamed_unless_taken(source: Path, target: Path, *, is_last: bool) -> bool | None:
+    """Renames on Windows: False when the name is taken, None while a file is held.
+
+    Windows refuses a rename onto a file another process holds open as access denied, not as
+    file exists; the rename never replaced it, so an entry under the name means it is taken.
+    A held file with the name still free raises on the last attempt.
+    """
     try:
         source.rename(target)
     except FileExistsError:
         return False
+    except PermissionError as error:
+        if not is_held(error):
+            raise
+        if os.path.lexists(target):
+            return False
+        if is_last:
+            raise
+        return None
     return True
 
 
 def _windows_rename(source: Path, target: Path, sleep: Callable[[float], None]) -> bool:
-    """Renames on Windows, retrying while another process holds a file for a moment."""
+    """Renames on Windows, retrying while another process holds the file or its folder."""
     for pause in SHARING_PAUSES_S:
-        try:
-            return _renamed_unless_taken(source, target)
-        except PermissionError as error:
-            if getattr(error, "winerror", None) not in SHARING_WINERRORS:
-                raise
+        is_renamed = _renamed_unless_taken(source, target, is_last=False)
+        if is_renamed is not None:
+            return is_renamed
         sleep(pause)
-    return _renamed_unless_taken(source, target)
+    return _renamed_unless_taken(source, target, is_last=True) is True
 
 
 def rename_new(
@@ -156,8 +173,8 @@ def rename_new(
             None when this system or file system has no exclusive rename; both leave `source`.
 
     Raises:
-        OSError: Any other refusal, and on Windows a sharing violation that outlasts every
-            pause in SHARING_PAUSES_S.
+        OSError: Any other refusal, and on Windows a file held while the name stays free past
+            every pause in SHARING_PAUSES_S.
 
     >>> import tempfile
     >>> with tempfile.TemporaryDirectory() as folder:

@@ -24,6 +24,11 @@ Contains:
     test_windows_rename_retries_a_sharing_violation: retries after each bounded pause and lands
     test_windows_rename_reports_a_name_taken_during_a_retry: reports False once the held-up
         rename finds the name taken, renaming nothing
+    test_windows_rename_reports_a_held_taken_name_as_taken: returns False at once when a refused
+        rename's target exists, as when another writer holds it open
+    test_windows_rename_retries_a_held_free_name: retries while the target is still free
+    test_windows_rename_of_a_held_free_name_fails_closed_after_every_retry: raises after the cap
+        for each held error
     test_windows_rename_fails_closed_after_every_retry: raises once the pauses run out
     test_windows_rename_raises_other_refusals_at_once: never retries another PermissionError
 """
@@ -81,8 +86,23 @@ class _FakeLibc:
             raise AttributeError(name) from None
 
 
+class _AccessDeniedError(PermissionError):
+    winerror = 5
+
+
 class _SharingViolationError(PermissionError):
     winerror = SHARING_VIOLATION
+
+
+class _LockViolationError(PermissionError):
+    winerror = 33
+
+
+HELD_ERRORS: dict[int, type[PermissionError]] = {
+    5: _AccessDeniedError,
+    32: _SharingViolationError,
+    33: _LockViolationError,
+}
 
 
 class _DeniedByPolicyError(PermissionError):
@@ -330,3 +350,47 @@ def test_windows_rename_raises_other_refusals_at_once(
         exclusive_rename.rename_new(source, target, sleep=sleep)
     assert pauses == []
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("winerror", sorted(HELD_ERRORS))
+def test_windows_rename_reports_a_held_taken_name_as_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winerror: int
+) -> None:
+    source, target = _files(tmp_path)
+    target.write_bytes(TAKEN_BYTES)
+    calls = _windows(monkeypatch, [HELD_ERRORS[winerror](errno.EACCES, "held")])
+    pauses, sleep = _recorded_sleep()
+    assert exclusive_rename.rename_new(source, target, sleep=sleep) is False
+    assert pauses == []
+    assert len(calls) == 1
+    assert source.read_bytes() == SOURCE_BYTES
+    assert target.read_bytes() == TAKEN_BYTES
+
+
+@pytest.mark.parametrize("winerror", sorted(HELD_ERRORS))
+def test_windows_rename_retries_a_held_free_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winerror: int
+) -> None:
+    source, target = _files(tmp_path)
+    calls = _windows(monkeypatch, [HELD_ERRORS[winerror](errno.EACCES, "held"), None])
+    pauses, sleep = _recorded_sleep()
+    assert exclusive_rename.rename_new(source, target, sleep=sleep) is True
+    assert pauses == [exclusive_rename.SHARING_PAUSES_S[0]]
+    assert len(calls) == 2
+    assert target.read_bytes() == SOURCE_BYTES
+
+
+@pytest.mark.parametrize("winerror", sorted(HELD_ERRORS))
+def test_windows_rename_of_a_held_free_name_fails_closed_after_every_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winerror: int
+) -> None:
+    source, target = _files(tmp_path)
+    attempts = len(exclusive_rename.SHARING_PAUSES_S) + 1
+    calls = _windows(monkeypatch, [HELD_ERRORS[winerror](errno.EACCES, "held")] * attempts)
+    pauses, sleep = _recorded_sleep()
+    with pytest.raises(PermissionError):
+        exclusive_rename.rename_new(source, target, sleep=sleep)
+    assert pauses == list(exclusive_rename.SHARING_PAUSES_S)
+    assert len(calls) == attempts
+    assert source.read_bytes() == SOURCE_BYTES
+    assert not target.exists()
