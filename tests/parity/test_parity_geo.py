@@ -31,9 +31,16 @@ import numpy as np
 
 from e8s._core import geo
 from e8s.geo import curve_base, font_strokes, fonts, svg, text, text_layout
+from tests.parity.cases_geo import SMALL_BATCH, SMALL_BATCHES, TIMED_BATCH
 from tests.parity.run import AreaRun
 
 PREFIX = "geo."
+KINDS = 23
+COORDINATES = 2
+TIMED_POINTS_PER_CURVE = {
+    "point_at_batches_timed": TIMED_BATCH,
+    "point_at_small_batches_timed": SMALL_BATCHES * SMALL_BATCH,
+}
 # Off the curve the distance is flat at its minimum, so golden-section search ends on last-bit
 # differences of libm, numpy's SIMD loops, BLAS and np.interp's arm64 FMA: arc lengths land
 # 6.2e-8 m to 7.4e-8 m from v0.4.0's (measured 2026-11-29). An SVG curve's arc angles come from
@@ -72,6 +79,8 @@ def test_curve_points_match_v040_for_every_kind(parity_area: Callable[[str], Are
         "point_at_small_batches_timed",
     ):
         _passed(run, case)
+    for case, per_curve in TIMED_POINTS_PER_CURVE.items():
+        assert run.reports[f"{PREFIX}{case}"].values == KINDS * per_curve * COORDINATES
 
 
 def test_curve_inverse_keeps_np_interp_edge_rules(parity_area: Callable[[str], AreaRun]) -> None:

@@ -31,8 +31,10 @@ Contains:
     curve_projection_off_curve(): projects targets off every curve, gating the distance found
     curve_projection_off_curve_arc_length(): records the arc lengths those projections land on
     curve_polylines_for_every_kind(): flattens every curve within two tolerances
-    point_at_batches_timed(): samples large batches of arc lengths on fresh curves
-    point_at_small_batches_timed(): samples many small batches, where per-call cost dominates
+    point_at_batches_timed(): samples large batches of arc lengths on fresh curves, every
+        point gated
+    point_at_small_batches_timed(): samples many small batches, where per-call cost dominates,
+        every point gated
     curve_nan_inputs(): records the error class of NaN arc lengths and targets
     custom_curve_subclass(): records what a curve subclass outside the known kinds does
     non_finite_curves_raise_geometry_errors(): records the error of curves whose results overflow
@@ -384,13 +386,14 @@ def point_at_batches_timed(e8s: ModuleType) -> Mapping[str, Output]:
         e8s: The e8s module under test.
 
     Returns:
-        outputs: `pos:` sums of the sampled coordinates per curve.
+        outputs: `pos:` every sampled point of the last batch per curve, each point gated.
     """
-    sums: list[float] = []
+    points: list[np.ndarray] = []
     for curve in every_kind(e8s).values():
         s = np.linspace(0.0, curve.length(), TIMED_BATCH)
-        sums.extend(float(curve.point_at(s).sum()) for _ in range(TIMED_REPEATS))
-    return {"pos:sums": np.array(sums, dtype=np.float64)}
+        batches = [curve.point_at(s) for _ in range(TIMED_REPEATS)]
+        points.append(batches[-1])
+    return {"pos:points": np.concatenate(points).ravel()}
 
 
 def point_at_small_batches_timed(e8s: ModuleType) -> Mapping[str, Output]:
@@ -400,17 +403,15 @@ def point_at_small_batches_timed(e8s: ModuleType) -> Mapping[str, Output]:
         e8s: The e8s module under test.
 
     Returns:
-        outputs: `pos:` sums of the sampled coordinates per curve.
+        outputs: `pos:` every sampled point of every batch, each point gated.
     """
-    sums: list[float] = []
+    points: list[np.ndarray] = []
     for curve in every_kind(e8s).values():
         length = curve.length()
-        total = 0.0
         for batch in range(SMALL_BATCHES):
             start = length * batch / SMALL_BATCHES
-            total += float(curve.point_at(np.linspace(start, length, SMALL_BATCH)).sum())
-        sums.append(total)
-    return {"pos:sums": np.array(sums, dtype=np.float64)}
+            points.append(curve.point_at(np.linspace(start, length, SMALL_BATCH)))
+    return {"pos:points": np.concatenate(points).ravel()}
 
 
 def curve_nan_inputs(e8s: ModuleType) -> Mapping[str, Output]:
