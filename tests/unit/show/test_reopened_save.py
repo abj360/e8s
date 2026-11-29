@@ -5,21 +5,21 @@ test_reopened_save.py --- tests that the first save after reopening a repository
 what it changed, and refuses what a cold commit check refuses
 
 Contains:
-    test_regression_first_save_after_reopening_decodes_only_changed_documents: counts the
+    test_regression_first_save_after_reopening_decodes_only_changed_documents(): counts the
         documents the commit check decodes and the blobs it reads on a new FileRepository after
         load_show and a one-spot edit, at two show sizes
-    test_seeded_commit_check_refuses_what_a_cold_one_refuses: a commit writing an invalid
-        document fails with the same error on a repository seeded by load_show as on a cold one
-    test_seeded_commit_check_refuses_a_missing_blob_as_a_cold_one_does: a tree naming a blob
-        neither sent nor stored fails the same way, seeded or cold
-    test_seeded_commit_refuses_a_misnamed_blob_as_a_cold_one_does: bytes sent under a digest
-        they do not hash to fail the same way, seeded or cold
-    test_load_after_reopening_refuses_a_damaged_unchanged_document: load_show reads and checks
-        every show document, so damage stored before the load stops it
-    test_commit_without_a_load_still_reads_unchanged_documents: a commit on a cold repository
-        still reads every show document and refuses a damaged one
-    test_save_after_load_does_not_read_unchanged_documents_again: damage arriving between
-        load_show and save_show is left to fsck and the next load, as within one session
+    test_seeded_commit_check_refuses_what_a_cold_one_refuses(): checks that a commit writing an
+        invalid or misplaced document fails with the same error seeded by load_show as cold
+    test_seeded_commit_check_refuses_a_missing_blob_as_a_cold_one_does(): checks that a tree
+        naming a blob neither sent nor stored fails the same way, seeded or cold
+    test_seeded_commit_refuses_a_misnamed_blob_as_a_cold_one_does(): checks that bytes sent
+        under a digest they do not hash to fail the same way, seeded or cold
+    test_load_after_reopening_refuses_a_damaged_unchanged_document(): checks that damage stored
+        before load_show stops the load
+    test_commit_without_a_load_still_reads_unchanged_documents(): checks that a commit on a cold
+        repository still reads every show document and refuses a damaged one
+    test_save_after_load_does_not_read_unchanged_documents_again(): checks that damage arriving
+        between load_show and save_show is left to fsck and the next load
 """
 
 import json
@@ -59,6 +59,9 @@ EDITED_SET = "7"
 EDITED_DOC = f"/sets/{EDITED_SET}/drill.json"
 SET_DOC = f"/sets/{EDITED_SET}/set.json"
 UNCHANGED_DOC = "/sets/8/drill.json"
+SHEET_DOC = "/show/sheet.json"
+CAST_DOC = "/cast/cast.json"
+TIMELINE_DOC = "/time/timeline.json"
 # Besides the changed documents: the format check of show.json, which the repository keeps
 # under its own key.
 EXTRA_DECODES = 1
@@ -163,11 +166,15 @@ BAD_CHANGES: dict[str, Change] = {
     "garbled": lambda _: {EDITED_DOC: b"{not json"},
     "schema": _edited_json(SET_DOC, _set_counts_text),
     "wrong_kind": lambda docs: {SET_DOC: docs["/show/sheet.json"]},
+    "cast_at_sheet": lambda docs: {SHEET_DOC: docs[CAST_DOC]},
+    "sheet_at_cast": lambda docs: {CAST_DOC: docs[SHEET_DOC]},
+    "timeline_at_sheet": lambda docs: {SHEET_DOC: docs[TIMELINE_DOC]},
+    "set_at_forms": lambda docs: {f"/sets/{EDITED_SET}/forms.json": docs[SET_DOC]},
     "forms_of_another_set": lambda docs: {
         f"/sets/{EDITED_SET}/forms.json": docs["/sets/8/forms.json"]
     },
     "spot_not_in_cast": _edited_json(EDITED_DOC, _place_uncast_spot),
-    "cast_drops_a_placed_spot": _edited_json("/cast/cast.json", _drop_last_spot),
+    "cast_drops_a_placed_spot": _edited_json(CAST_DOC, _drop_last_spot),
     "set_listed_without_folder": _edited_json("/show/show.json", _list_unstored_set),
 }
 
