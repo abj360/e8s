@@ -287,7 +287,7 @@ def test_items_key_transitions_by_set_keys() -> None:
     assert found[ItemKey(kind="selection", path=("pair",))] == ["T1", "T4"]
     assert found[ItemKey(kind="set_order", path=())] == ["1", "2"]
     assert found[ItemKey(kind="set", path=("1",))] == {"id": "1"}
-    assert found[ItemKey(kind="set", path=("1",), role="forms")] == {"forms": []}
+    assert found[ItemKey(kind="set", path=("1",), role="forms")] == {"forms": ["line1"]}
     form = found[ItemKey(kind="form", path=("line1",))]
     assert isinstance(form, dict)
     assert form["set"] == "1"

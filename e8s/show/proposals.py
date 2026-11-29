@@ -455,7 +455,8 @@ def accept(ws: Workspace, proposal_id: str, at: datetime) -> Revision:
         )
     require_unlocked(head, result.show)
     accepted = proposal.replace(state="accepted", accepted_revision=head.revision)
-    changes = show_changes(result.show, ws.tree_at(head.revision))
+    base = ws.parts_at(head.revision)
+    changes = show_changes(result.show, ws.tree_at(head.revision), base=base)
     changes[_proposal_path(proposal.id)] = _encode(accepted)
     return ws._commit_normalizing(changes, at=at, expected_revision=head.revision, is_complete=True)
 

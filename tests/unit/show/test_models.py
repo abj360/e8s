@@ -9,6 +9,10 @@ Contains:
         TransitionId keys that from_json cannot read back
     test_regression_show_refuses_placements_outside_the_cast: refuses a set placing a spot the
         cast does not hold
+    test_regression_show_lists_every_form_stamped_with_a_set: appends, by ID, the stamped forms
+        a set leaves out of `Set.forms`, keeping the forms it names in their order
+    test_regression_show_keeps_a_listed_form_it_does_not_store_on_the_set: keeps a listed form
+        the show does not store, or stores on another set, for saving to refuse
 """
 
 import json
@@ -20,7 +24,7 @@ from e8s.choreo.path_models import PathRow, TransitionSpec
 from e8s.core.caps import MAX_SETS
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import SchemaError, UnknownRefError
-from e8s.core.ids import LEGACY_IDS_KEY, SetId, SpotId, make_tid
+from e8s.core.ids import LEGACY_IDS_KEY, FormId, SetId, SpotId, make_tid
 from e8s.show.document_paths import SET_ORDER_FIELD
 from e8s.show.documents import SHOW_DOC, decode_show, encode_show
 from e8s.show.models import Show, ShowLookup
@@ -181,3 +185,26 @@ def test_regression_show_refuses_placements_outside_the_cast() -> None:
     assert caught.value.code == ErrorCode.UNKNOWN_SPOT
     assert caught.value.context["set"] == "1"
     assert caught.value.context["spots"] == [dropped]
+
+
+def test_regression_show_lists_every_form_stamped_with_a_set() -> None:
+    """Appends, by ID, the stamped forms a set leaves out, keeping the forms it names in order."""
+    show = two_set_show()
+    forms = {
+        name: line_form(name, [spot], (0, 9), (2, 9), set_id="2")
+        for name, spot in (("c", "T1"), ("b", "T2"), ("a", "T3"))
+    }
+    named = show.replace(sets=(show.sets[0], show.sets[1].replace(forms=("c",))), forms=forms)
+    assert named.set("2").forms == ("c", "a", "b")
+    assert named.set("1").forms == ()
+    assert show.replace(forms=forms).set("2").forms == ("a", "b", "c")
+
+
+def test_regression_show_keeps_a_listed_form_it_does_not_store_on_the_set() -> None:
+    """Keeps a listed form the show does not store, or stores on another set: saving refuses it."""
+    show = two_set_show()
+    elsewhere = line_form("e", ["T1"], (0, 9), (2, 9), set_id="1")
+    named = show.sets[1].replace(forms=(FormId("gone"), FormId("e")))
+    edited = show.replace(sets=(show.sets[0], named), forms={"e": elsewhere})
+    assert edited.set("2").forms == ("gone", "e")
+    assert edited.set("1").forms == ("e",)
