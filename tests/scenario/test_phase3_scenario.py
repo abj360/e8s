@@ -11,7 +11,10 @@ designer saves; three role agents editing one set (drill, facing and timing) who
 combines with no conflict; proposals that are proposed, previewed and then accepted (the head
 takes the move), rejected or withdrawn (the head show stays as it was); a text form on a user
 font; a form stored with `Show.replace` and laid by `rebuild` on a set that listed no forms, whose
-events must replay to the head at once; and a `revert`.
+events must replay to the head at once; a form stored with `Show.replace` alone, which its set
+then lists; a set placed with one form, then re-placed with a form that takes its spots, whose
+save is refused for the stale first form until `delete_form` removes it; and a `revert`. Each
+form step checks its events replay to the head at once.
 After every 100 revisions the head is read in under 1 ms (median of warm calls), `fsck` passes,
 `events_since` replays the last 100 revisions to the head show and `revalidate` chained from the
 last check equals `validate_show`; the log is one parent chain holding exactly one revision per
@@ -44,9 +47,12 @@ import numpy as np
 import pytest
 from pydantic import BaseModel
 
-from e8s.choreo.form_place import rebuild
+from e8s.choreo.form_models import Form
+from e8s.choreo.form_place import place, rebuild
 from e8s.choreo.forms import line_form, slots, text_form
+from e8s.choreo.match_ops import with_set
 from e8s.choreo.models import Placement, PlacementPatch
+from e8s.core.errors import ShowValidationError
 from e8s.core.ids import FormId, SetId
 from e8s.core.util import seeded_rng
 from e8s.core.validation import ValidationReport
@@ -56,7 +62,7 @@ from e8s.show.changes import apply_change
 from e8s.show.collab_models import FormOp, PlacementOp
 from e8s.show.document_repository import DocumentRepository
 from e8s.show.documents import encode_show
-from e8s.show.events import apply_event, events_since
+from e8s.show.events import apply_event, delete_form, events_since
 from e8s.show.file_repository import FileRepository
 from e8s.show.font_documents import load_fonts
 from e8s.show.fsck import fsck
@@ -118,6 +124,17 @@ REBUILT_FORM = FormId("rebuilt")
 REBUILT_SET = "1a"
 REBUILT_SPOTS = 3
 REBUILT_LINE = ((0.0, 8.0), (4.0, 8.0))
+STORED_FORM = FormId("stored")
+STORED_SET = "con_"
+STORED_SPOTS = 2
+STORED_LINE = ((0.0, 6.0), (2.0, 6.0))
+REPLACED_SET = "1A.2"
+FIRST_FORM = FormId("first")
+FIRST_SPOTS = 2
+FIRST_LINE = ((0.0, 4.0), (2.0, 4.0))
+SECOND_FORM = FormId("second")
+SECOND_EXTRA_SPOTS = 1
+SECOND_LINE = ((0.0, 10.0), (4.0, 10.0))
 CLOSED_STATES = {"accept": "accepted", "reject": "rejected", "withdraw": "withdrawn"}
 AT = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 STEP = timedelta(minutes=1)
@@ -167,6 +184,13 @@ def _turned(show: Show, set_id: str, spot: str) -> Show:
     with unchanged(show):
         turned = edited.with_placements({spot: PlacementPatch(facing=facing)})
     return show.replace(sets=tuple(turned if s.id == set_id else s for s in show.sets))
+
+
+def _placed(show: Show, set_id: str, form: Form) -> Show:
+    """Places one form on a set and stores the filled form beside the show's others."""
+    with unchanged(show, form):
+        placed, (filled,) = place(show, set_id, [form])
+        return with_set(show, placed).replace(forms={**show.forms, filled.id: filled})
 
 
 def _text_registry() -> tuple[FontRegistry, str]:
@@ -404,14 +428,64 @@ class ScenarioRun:
         assert built.set(REBUILT_SET).forms == (REBUILT_FORM,)
         with unchanged(built):
             save_show(self.ws, built, self.at())
+        self._replays_at_once(show)
+
+    def _replays_at_once(self, base: Show) -> None:
+        """Checks the events saved since `base` replay onto it to the head show."""
         reader = open_workspace(self.repo, SHOW_ID)
-        replayed = show
-        for event in events_since(reader, show.revision):
+        replayed = base
+        for event in events_since(reader, base.revision):
             with unchanged(replayed, event):
                 replayed = apply_event(replayed, event)
         head = load_show(reader)
         with unchanged(replayed, head):
             assert encode_show(replayed) == encode_show(head)
+
+    def add_stored_form(self) -> None:
+        """Stores a form with `Show.replace` alone and checks its set lists it and it replays."""
+        show = self._designer_head()
+        assert show.set(STORED_SET).forms == ()
+        members = _free_spots(show, STORED_SET, self.reserved)[:STORED_SPOTS]
+        form = line_form(STORED_FORM, members, *STORED_LINE, set_id=STORED_SET)
+        with unchanged(show, form):
+            stored = show.replace(forms={**show.forms, STORED_FORM: form})
+        assert stored.set(STORED_SET).forms == (STORED_FORM,)
+        with unchanged(stored):
+            save_show(self.ws, stored, self.at())
+        self._replays_at_once(show)
+
+    def place_first_form(self) -> None:
+        """Places a line form on a set that lists no forms and saves it."""
+        show = self._designer_head()
+        assert show.set(REPLACED_SET).forms == ()
+        members = _free_spots(show, REPLACED_SET, self.reserved)[:FIRST_SPOTS]
+        placed = _placed(show, REPLACED_SET, line_form(FIRST_FORM, members, *FIRST_LINE))
+        with unchanged(placed):
+            save_show(self.ws, placed, self.at())
+        self._replays_at_once(show)
+
+    def replace_first_form(self) -> None:
+        """Re-places the set with a form taking the first form's spots, deleting the stale one.
+
+        The save refuses the stale first form and writes nothing; once `delete_form` removes it,
+        the save goes through and its events replay to the head.
+        """
+        show = self._designer_head()
+        spare = _free_spots(show, REPLACED_SET, self.reserved)[:SECOND_EXTRA_SPOTS]
+        members = [*show.forms[FIRST_FORM].spots, *spare]
+        re_placed = _placed(show, REPLACED_SET, line_form(SECOND_FORM, members, *SECOND_LINE))
+        assert re_placed.set(REPLACED_SET).forms == (SECOND_FORM, FIRST_FORM)
+        with unchanged(re_placed), pytest.raises(ShowValidationError) as refused:
+            save_show(self.ws, re_placed, self.at())
+        assert refused.value.code == "STALE_FORM"
+        assert refused.value.context["stale_forms"] == [{"set": REPLACED_SET, "form": FIRST_FORM}]
+        assert self.repo.head(SHOW_ID) == show.revision
+        with unchanged(re_placed):
+            cleaned = delete_form(re_placed, FIRST_FORM)
+        assert cleaned.set(REPLACED_SET).forms == (SECOND_FORM,)
+        with unchanged(cleaned):
+            save_show(self.ws, cleaned, self.at())
+        self._replays_at_once(show)
 
     def revert_back(self) -> None:
         """Reverts to the head of an earlier cycle and checks the show comes back."""
@@ -434,6 +508,9 @@ class ScenarioRun:
                 "propose": self.propose,
                 "text": self.add_text_form,
                 "rebuilt": self.add_rebuilt_form,
+                "stored": self.add_stored_form,
+                "placed": self.place_first_form,
+                "replaced": self.replace_first_form,
                 "revert": self.revert_back,
             }[kind]()
         self.tally[kind] += 1
@@ -459,12 +536,15 @@ def _checked(run: ScenarioRun, last: Checkpoint) -> Checkpoint:
 
 
 def _schedule() -> Iterator[str]:
-    """Yields the step kinds in order: whole cycles, with the two form steps and revert between."""
+    """Yields the step kinds in order: whole cycles, with the form steps and revert between."""
     cycle = 0
     while True:
         if cycle == TEXT_CYCLE:
             yield "text"
             yield "rebuilt"
+            yield "stored"
+            yield "placed"
+            yield "replaced"
         if cycle == REVERT_CYCLE:
             yield "revert"
         yield from CYCLE
@@ -509,5 +589,6 @@ def test_phase3_scenario_at_1000_revisions(tmp_path: Path) -> None:
         if written == REVISIONS:
             break
     assert len(repo.revisions(SHOW_ID)) == REVISIONS
-    assert all(run.tally[kind] for kind in (*CYCLE, "text", "rebuilt", "revert"))
+    form_steps = ("text", "rebuilt", "stored", "placed", "replaced")
+    assert all(run.tally[kind] for kind in (*CYCLE, *form_steps, "revert"))
     _round_trip(repo, tmp_path / "imported", run.font_uri)
