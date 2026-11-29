@@ -172,7 +172,7 @@ def _race(root: Path, parent: str) -> list[tuple[bool, str]]:
         except ConflictError as error:
             outcomes.append((False, str(error.context["head"])))
         except E8sError as error:
-            outcomes.append((False, f"{error.code}: {error.message}"))
+            outcomes.append((False, f"{error.code}: {error.message} {error.context}"))
         else:
             outcomes.append((True, landed.id))
 

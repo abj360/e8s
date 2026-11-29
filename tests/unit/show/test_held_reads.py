@@ -17,6 +17,7 @@ Contains:
         missing file
     test_regression_racer_reading_a_just_renamed_slot_ends_in_a_conflict: gives the second of two
         commits a ConflictError, not IO, when its first open of the winner's slot is refused
+    test_storage_error_names_the_os_error: puts errno, winerror and both paths in the context
 """
 
 import errno
@@ -43,6 +44,11 @@ AT = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 SHOW_ID = "held_reads"
 DATA = b"stored bytes"
 CAP = 1024
+SHARING_VIOLATION = 32
+
+
+class _SharingViolationError(PermissionError):
+    winerror = SHARING_VIOLATION
 
 
 def _refuse(_path: Path, reason: str) -> ValueError:
@@ -162,3 +168,19 @@ def test_regression_racer_reading_a_just_renamed_slot_ends_in_a_conflict(
     assert lost.value.context["head"] == winner[0].id
     assert refused == [slot]
     assert pauses == [HELD_OPEN_PAUSES_S[0]]
+
+
+def test_storage_error_names_the_os_error(tmp_path: Path) -> None:
+    source, target = tmp_path / "a", tmp_path / "b"
+    with pytest.raises(StorageError) as caught, mapped_io(SHOW_ID, tmp_path):
+        raise _SharingViolationError(errno.EACCES, "in use", str(source), None, str(target))
+    assert caught.value.code == "IO"
+    context = caught.value.context
+    assert set(context) == {"path", "other_path", "errno", "winerror", "show"}
+    assert (context["errno"], context["winerror"], context["show"]) == (
+        errno.EACCES,
+        SHARING_VIOLATION,
+        SHOW_ID,
+    )
+    assert str(context["path"]).endswith(source.name)
+    assert str(context["other_path"]).endswith(target.name)
