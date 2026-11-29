@@ -6,10 +6,11 @@ test_storage_encoding.py --- checks that cached encoding always equals a fresh e
 Contains:
     test_cached_documents_equal_a_fresh_encode_after_random_edits: one cache, a bounded or an
         unbounded one, serves a chain of random edits to every document's sources, rebuilds and
-        reverts with fresh bytes
+        reverts, compared with the documents of any earlier show: unchanged documents plus the
+        changed bytes always equal a fresh encode
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from hypothesis import given
 from hypothesis import strategies as st
@@ -17,14 +18,15 @@ from hypothesis import strategies as st
 from e8s.choreo.form_ops import edit
 from e8s.choreo.models import PlacementPatch
 from e8s.show.documents import encode_show
-from e8s.show.encode_cache import ENCODE_CACHE_BYTES, EncodeCache
+from e8s.show.encode_cache import ENCODE_CACHE_GROUPS, SHOW_DOC_ENTRIES, EncodeCache
+from e8s.show.integrity import blob_digest
 from e8s.show.manage import add_set, remove_set, replace_sets
 from e8s.show.models import Show
 from tests.fixtures.generators import seeded_show
 
 SPOTS = 6
 SETS = 4
-SMALL_CAP_BYTES = 8_000
+SMALL_CAP_GROUPS = 6
 MAX_EDITS = 8
 EXTENSION_KEY = "x-note"
 ADDED_SET_COUNTS = 8.0
@@ -156,6 +158,17 @@ edits = st.lists(
 )
 
 
+def _rebuilt(cache: EncodeCache, show: Show, stored: Mapping[str, bytes]) -> dict[str, bytes]:
+    """Returns the documents a save over `stored` would leave, as the cache finds them."""
+    digests = {path: blob_digest(raw) for path, raw in stored.items()}
+    encoding = cache.changed(show, digests)
+    assert all(digests.get(path) != blob_digest(raw) for path, raw in encoding.changed.items())
+    return {
+        path: encoding.changed[path] if path in encoding.changed else stored[path]
+        for path in encoding.paths
+    }
+
+
 def _edited(show: Show, step: tuple[object, ...], history: list[Show]) -> Show:
     """Applies one generated edit; a revert returns an earlier show object itself."""
     name, *args = step
@@ -165,16 +178,17 @@ def _edited(show: Show, step: tuple[object, ...], history: list[Show]) -> Show:
     return EDITS[str(name)](show, *args)
 
 
-@given(seeds, edits, st.sampled_from([ENCODE_CACHE_BYTES, SMALL_CAP_BYTES]))
+@given(seeds, edits, st.sampled_from([ENCODE_CACHE_GROUPS, SMALL_CAP_GROUPS]), indexes)
 def test_cached_documents_equal_a_fresh_encode_after_random_edits(
-    seed: int, steps: list[tuple[object, ...]], cap: int
+    seed: int, steps: list[tuple[object, ...]], cap: int, base: int
 ) -> None:
     cache = EncodeCache(cap)
     show = seeded_show(seed, SPOTS, SETS)
     history = [show]
-    assert cache.documents(show) == encode_show(show)
+    assert _rebuilt(cache, show, {}) == encode_show(show)
     for step in steps:
         show = _edited(show, step, history)
         history.append(show)
-        assert cache.documents(show) == encode_show(show)
-        assert cache.nbytes <= cap
+        stored = encode_show(history[base % len(history)])
+        assert _rebuilt(cache, show, stored) == encode_show(show)
+        assert len(cache) <= cap + SHOW_DOC_ENTRIES

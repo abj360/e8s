@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+
+"""
+test_save_work.py --- counts the work of a one-spot save, which must not grow with the show
+
+Each test loads a saved show through a fresh workspace, moves one spot and saves, at two show
+sizes, on both backends. Work is counted, not timed: documents encoded through the encoder's
+entry points and documents written.
+
+Contains:
+    test_regression_one_spot_save_encodes_only_the_changed_documents: encodes and writes the
+        edited set's documents plus a small constant, at either size
+"""
+
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from e8s.choreo.models import PlacementPatch
+from e8s.show import encode_cache
+from e8s.show.document_paths import role_docs, set_doc
+from e8s.show.file_repository import FileRepository
+from e8s.show.memory_backend import InMemoryRepository
+from e8s.show.models import Show
+from e8s.show.set_keys import set_key
+from e8s.show.show_io import load_show, save_show
+from e8s.show.storage import Repository
+from e8s.show.workspace import open_workspace
+from tests.fixtures.generators import seeded_show
+
+SHOW_ID = "work_show"
+AT = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+STEP = timedelta(seconds=1)
+SEED = 7
+SPOTS = 8
+SIZES = (40, 160)
+EDITED_SET = 3
+EDIT_X = -3.0
+BASE_CHECK_ENCODES = 1
+BACKENDS = ("memory", "files")
+
+
+class Counter:
+    """Counts calls by name.
+
+    Attributes:
+        calls: Name to number of calls so far.
+    """
+
+    def __init__(self) -> None:
+        self.calls: dict[str, int] = {}
+
+    def wrap[**P, R](self, name: str, function: Callable[P, R]) -> Callable[P, R]:
+        """Returns `function` counting each call under `name`."""
+
+        def counted(*args: P.args, **kwargs: P.kwargs) -> R:
+            self.calls[name] = self.calls.get(name, 0) + 1
+            return function(*args, **kwargs)
+
+        return counted
+
+    def reset(self) -> None:
+        """Forgets every count so far."""
+        self.calls.clear()
+
+
+@pytest.fixture
+def counter(monkeypatch: pytest.MonkeyPatch) -> Counter:
+    """Counts every document the encoder writes, whatever path asks for it."""
+    counts = Counter()
+    for name in ("dump_dumped_json", "dump_show_doc"):
+        monkeypatch.setattr(encode_cache, name, counts.wrap("encodes", getattr(encode_cache, name)))
+    return counts
+
+
+@pytest.fixture(scope="module", params=SIZES, ids=[f"{SPOTS}x{n}" for n in SIZES])
+def sized_show(request: pytest.FixtureRequest) -> Show:
+    sets: int = request.param
+    return seeded_show(SEED, SPOTS, sets)
+
+
+def _repository(backend: str, root: Path) -> Repository:
+    return FileRepository(root) if backend == "files" else InMemoryRepository()
+
+
+def _one_spot_edit(show: Show) -> Show:
+    entity = show.cast.ids()[0]
+    edited = show.sets[EDITED_SET].with_placements({entity: PlacementPatch(x=EDIT_X)}, force=True)
+    return show.replace(sets=(*show.sets[:EDITED_SET], edited, *show.sets[EDITED_SET + 1 :]))
+
+
+def _edited_documents(show: Show) -> set[str]:
+    folder = set_key(show.sets[EDITED_SET])
+    return {set_doc(folder), *role_docs(folder)}
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_regression_one_spot_save_encodes_only_the_changed_documents(
+    backend: str, sized_show: Show, counter: Counter, tmp_path: Path
+) -> None:
+    repo = _repository(backend, tmp_path)
+    save_show(open_workspace(repo, SHOW_ID), sized_show, AT)
+    ws = open_workspace(repo, SHOW_ID)
+    edited = _one_spot_edit(load_show(ws))
+    counter.reset()
+    revision = save_show(ws, edited, AT + STEP)
+    changed = _edited_documents(sized_show)
+    assert set(revision.changed) <= changed
+    assert revision.changed
+    assert counter.calls["encodes"] <= len(changed) * (1 + BASE_CHECK_ENCODES)

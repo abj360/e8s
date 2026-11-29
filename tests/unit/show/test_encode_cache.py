@@ -9,12 +9,16 @@ Contains:
     test_put_show_encodes_through_the_repository_cache: put_show reuses the cache save_show filled
     test_cache_never_returns_bytes_for_a_reused_identity: fresh sets made and dropped one after
         another always encode to their own bytes, with and without eviction
-    test_cache_keeps_the_sources_of_each_cached_group_alive: a cached set outlives the show it
-        came from, so its identity cannot be reused, and is released once its group is evicted
+    test_cache_holds_no_source_alive: a cached set is freed with its show, and its entry leaves
     test_changing_one_source_encodes_only_its_documents: a new form, transition, sheet, timeline,
         cast or set order encodes exactly its own document, equal to a fresh encode
-    test_cache_stays_under_its_byte_cap: evicts least recently used groups to stay within the cap
-    test_cache_stores_no_group_larger_than_its_cap: still returns the documents, caching none
+    test_cache_stays_under_its_group_cap: evicts least recently used groups to stay within the cap
+    test_cache_keeps_few_show_doc_entries: show.json entries, which hold their sources, stay
+        within their own cap
+    test_group_bound_holds_several_shows_at_the_caps: a show has at most 4 + 3 x sets groups,
+        and the default bound holds several shows of MAX_SETS sets
+    test_a_document_whose_stored_digest_differs_is_encoded: a cached group still encodes when
+        the tree to compare with stores other bytes
     test_encode_documents_returns_only_the_named_documents: picks documents out of their groups
     test_loaded_show_edited_at_one_spot_encodes_only_the_edited_set_documents: a show loaded
         through a fresh workspace and edited at one spot encodes only that set's documents
@@ -30,17 +34,24 @@ Contains:
 import gc
 import json
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from e8s.choreo.form_ops import edit
 from e8s.choreo.models import PlacementPatch
+from e8s.core.caps import MAX_SETS
 from e8s.show.document_paths import SHEET_DOC, paths_doc, role_docs, set_doc
 from e8s.show.document_repository import encode_cache_of
 from e8s.show.documents import decode_show, dump_json, encode_documents, encode_show
-from e8s.show.encode_cache import EncodeCache, document_groups, encode_groups
+from e8s.show.encode_cache import (
+    ENCODE_CACHE_GROUPS,
+    MAX_SHOW_GROUPS,
+    SHOW_DOC_ENTRIES,
+    EncodeCache,
+    document_groups,
+)
 from e8s.show.integrity import blob_digest
 from e8s.show.memory_backend import InMemoryRepository
 from e8s.show.models import Show
@@ -57,9 +68,9 @@ SPOTS = 8
 SETS = 6
 EDITED_SET = 2
 ROUNDS = 40
-SMALL_CAP_BYTES = 20_000
-TINY_CAP_BYTES = 1
+SMALL_CAP_GROUPS = 8
 GROUP = "brass"
+SHOWS_AT_THE_CAPS = 4
 
 
 def _one_spot_edit(show: Show, x: float) -> Show:
@@ -72,6 +83,19 @@ def _repository_cache(repo: InMemoryRepository) -> EncodeCache:
     cache = encode_cache_of(repo)
     assert cache is not None
     return cache
+
+
+def _digests(docs: Mapping[str, bytes]) -> dict[str, str]:
+    return {path: blob_digest(raw) for path, raw in docs.items()}
+
+
+def _rebuilt(cache: EncodeCache, show: Show, stored: Mapping[str, bytes]) -> dict[str, bytes]:
+    """Returns the documents a save would leave: the changed bytes over the unchanged stored."""
+    encoding = cache.changed(show, _digests(stored))
+    return {
+        path: encoding.changed[path] if path in encoding.changed else stored[path]
+        for path in encoding.paths
+    }
 
 
 def _edited_set_documents(show: Show) -> set[str]:
@@ -103,28 +127,26 @@ def test_put_show_encodes_through_the_repository_cache() -> None:
     assert cache.misses - before == len(_edited_set_documents(show))
 
 
-@pytest.mark.parametrize("cap", [None, SMALL_CAP_BYTES])
+@pytest.mark.parametrize("cap", [None, SMALL_CAP_GROUPS])
 def test_cache_never_returns_bytes_for_a_reused_identity(cap: int | None) -> None:
     cache = EncodeCache() if cap is None else EncodeCache(cap)
     base = seeded_show(SEED, SPOTS, SETS)
+    stored = encode_show(base)
     for n in range(ROUNDS):
         edited = _one_spot_edit(base, float(n))
-        assert cache.documents(edited) == encode_show(edited)
+        assert _rebuilt(cache, edited, stored) == encode_show(edited)
 
 
-def test_cache_keeps_the_sources_of_each_cached_group_alive() -> None:
+def test_cache_holds_no_source_alive() -> None:
     show = _one_spot_edit(seeded_show(SEED, SPOTS, SETS), -1.0)
-    cache = EncodeCache(sum(len(raw) for raw in encode_show(show).values()))
-    cache.documents(show)
+    cache = EncodeCache()
+    cache.changed(show, {})
+    cached = len(cache)
     edited = weakref.ref(show.sets[EDITED_SET])
-    rebuilt = Show.from_json(show.to_json())
     del show
     gc.collect()
-    assert edited() is not None
-    cache.documents(rebuilt)
-    gc.collect()
     assert edited() is None
-    assert cache.nbytes <= cache.max_bytes
+    assert len(cache) < cached
 
 
 def _new_form(show: Show) -> Show:
@@ -167,29 +189,53 @@ def _new_set_order(show: Show) -> Show:
 def test_changing_one_source_encodes_only_its_documents(change: Callable[[Show], Show]) -> None:
     cache = EncodeCache()
     show = seeded_show(SEED, SPOTS, SETS)
-    cache.documents(show)
+    stored = encode_show(show)
+    cache.changed(show, _digests(stored))
     before = cache.misses
     changed = change(show)
-    assert cache.documents(changed) == encode_show(changed)
+    assert _rebuilt(cache, changed, stored) == encode_show(changed)
     assert cache.misses - before == 1
 
 
-def test_cache_stays_under_its_byte_cap() -> None:
-    cache = EncodeCache(SMALL_CAP_BYTES)
+def test_cache_stays_under_its_group_cap() -> None:
+    cache = EncodeCache(SMALL_CAP_GROUPS)
     show = seeded_show(SEED, SPOTS, SETS)
+    kept = [show]
     for n in range(ROUNDS):
         show = _one_spot_edit(show, float(n))
-        cache.documents(show)
-        assert 0 < cache.nbytes <= SMALL_CAP_BYTES
-    assert len(cache) > 0
+        kept.append(show)
+        cache.changed(show, {})
+        assert 0 < len(cache) <= SMALL_CAP_GROUPS + SHOW_DOC_ENTRIES
 
 
-def test_cache_stores_no_group_larger_than_its_cap() -> None:
-    cache = EncodeCache(TINY_CAP_BYTES)
+def test_cache_keeps_few_show_doc_entries() -> None:
+    cache = EncodeCache()
     show = seeded_show(SEED, SPOTS, SETS)
-    assert cache.documents(show) == encode_show(show)
-    assert (len(cache), cache.nbytes) == (0, 0)
-    assert cache.misses == len(encode_show(show))
+    cache.changed(show, {})
+    groups = len(cache)
+    titles = [show.replace(title=f"Title {n}") for n in range(ROUNDS)]
+    for titled in titles:
+        cache.changed(titled, {})
+    assert len(cache) == groups - 1 + SHOW_DOC_ENTRIES
+
+
+def test_group_bound_holds_several_shows_at_the_caps() -> None:
+    show = seeded_show(SEED, SPOTS, SETS)
+    assert len(document_groups(show)) <= 4 + 3 * len(show.sets)
+    assert MAX_SHOW_GROUPS == 4 + 3 * MAX_SETS
+    assert ENCODE_CACHE_GROUPS >= SHOWS_AT_THE_CAPS * MAX_SHOW_GROUPS
+
+
+def test_a_document_whose_stored_digest_differs_is_encoded() -> None:
+    cache = EncodeCache()
+    show = seeded_show(SEED, SPOTS, SETS)
+    stored = encode_show(show)
+    cache.changed(show, _digests(stored))
+    before = cache.misses
+    other = {**stored, SHEET_DOC: b"{}\n"}
+    encoding = cache.changed(show, _digests(other))
+    assert encoding.changed == {SHEET_DOC: stored[SHEET_DOC]}
+    assert cache.misses - before == 1
 
 
 def test_encode_documents_returns_only_the_named_documents() -> None:
@@ -222,12 +268,8 @@ def test_a_second_load_seeds_by_content_without_encoding() -> None:
     second = load_show(open_workspace(repo, SHOW_ID))
     assert second.sets[0] is not first.sets[0]
     assert cache.checks == checks
-    assert cache.documents(second) == encode_show(second)
+    assert _rebuilt(cache, second, encode_show(first)) == encode_show(second)
     assert cache.misses == misses
-
-
-def _digests(docs: dict[str, bytes]) -> dict[str, str]:
-    return {path: blob_digest(raw) for path, raw in docs.items()}
 
 
 def _with_counts(docs: dict[str, bytes], path: str, counts: float) -> dict[str, bytes]:
@@ -245,7 +287,7 @@ def test_regression_seeding_never_stores_bytes_a_decoded_spec_does_not_encode_to
     for stored in (docs, stale, stale):
         decoded = decode_show(stored)
         cache.seed(decoded, stored, _digests(stored))
-        assert cache.documents(decoded) == encode_groups(document_groups(decoded))
+        assert _rebuilt(cache, decoded, stored) == encode_show(decoded)
     assert decode_show(stale).transitions[0].counts == spec.counts
     retimed = docs | {
         set_doc(folder[1]): _with_counts(docs, set_doc(folder[1]), spec.counts + 1.0)[
@@ -254,7 +296,7 @@ def test_regression_seeding_never_stores_bytes_a_decoded_spec_does_not_encode_to
     }
     decoded = decode_show(retimed)
     cache.seed(decoded, retimed, _digests(retimed))
-    assert cache.documents(decoded) == encode_groups(document_groups(decoded))
+    assert _rebuilt(cache, decoded, retimed) == encode_show(decoded)
 
 
 def test_regression_seeding_skips_documents_that_do_not_encode_back() -> None:
@@ -265,5 +307,5 @@ def test_regression_seeding_skips_documents_that_do_not_encode_back() -> None:
     cache = EncodeCache()
     cache.seed(decoded, reformatted, _digests(reformatted))
     before = cache.misses
-    assert cache.documents(decoded)[SHEET_DOC] == docs[SHEET_DOC]
+    assert cache.changed(decoded, _digests(reformatted)).changed == {SHEET_DOC: docs[SHEET_DOC]}
     assert cache.misses - before == 1

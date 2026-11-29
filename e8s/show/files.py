@@ -19,7 +19,7 @@ Contains:
 
 import csv
 import io
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from e8s.choreo.models import Set
 from e8s.core.csv_cells import neutralize_cell
@@ -29,6 +29,7 @@ from e8s.core.ids import TransitionId
 from e8s.core.selection import Selection
 from e8s.core.util import close_matches
 from e8s.show._notes_document import require_notes_of
+from e8s.show.blob_digests import blob_digest
 from e8s.show.document_paths import CAST_DOC, is_set_document
 from e8s.show.documents import (
     FORMS_NAME,
@@ -257,16 +258,29 @@ def show_changes(
     *,
     base: BaseRevision,
     cache: EncodeCache | None = None,
+    digests: Mapping[str, str] | None = None,
 ) -> dict[str, bytes | None]:
     """Lists the stored writes and deletes that store `show` over `tree`, with removed sets' files.
 
     Paths are stored paths: set folders are keys, so a renumbered set keeps its folder. A tree of
     an older format version is migrated first, so files of a set folder the migration renamed
-    move with it instead of being deleted as stale. With `cache`, only documents whose sources
-    the cache does not hold are encoded. A set listing a form it does not place (a stale form
+    move with it instead of being deleted as stale. With `cache`, documents are compared with
+    the tree by digest, so only documents whose sources the cache does not hold, or whose
+    stored digest differs, are encoded. A set listing a form it does not place (a stale form
     its spots left, a missing form or another set's) raises STALE_FORM; `base` reads a set as
     the base revision holds it, to find the forms its spots left since; it is asked only for
     sets whose stored documents the save changes.
+
+    Args:
+        show: Show to store.
+        tree: Stored documents of the base revision.
+        base: Reads a set as the base revision holds it.
+        cache: Digests of documents encoded before, keyed by the identity of their sources.
+        digests: Blob digest of each path of `tree`, so a cache compares without reading
+            blobs; computed from `tree` when None.
+
+    Returns:
+        changes: Stored path to new bytes, or None to delete.
 
     >>> from e8s.examples import two_set_show
     >>> changes = show_changes(two_set_show(), {"/sets/9/set.py": b""}, base=ShowBase(None))
@@ -277,19 +291,41 @@ def show_changes(
     paths = [p for p in tree if p not in migration] + [
         p for p, d in migration.items() if d is not None
     ]
-    docs = encode_show(show, cache=cache)
+    if cache is None:
+        docs = encode_show(show)
+        names: Collection[str] = docs.keys()
+        written = {
+            p: d for p, d in docs.items() if (migration[p] if p in migration else tree.get(p)) != d
+        }
+    else:
+        encoding = cache.changed(show, _stored_digests(tree, digests, migration))
+        names, written = encoding.paths, encoding.changed
     kept = tuple(f"/sets/{set_key(s)}/" for s in show.sets)
     stale = [
         p
         for p in paths
-        if p not in docs and (is_show_doc(p) or (p.startswith("/sets/") and not p.startswith(kept)))
+        if p not in names
+        and (is_show_doc(p) or (p.startswith("/sets/") and not p.startswith(kept)))
     ]
-    changes: dict[str, bytes | None] = {
-        p: d for p, d in docs.items() if (migration[p] if p in migration else tree.get(p)) != d
-    }
+    changes: dict[str, bytes | None] = dict(written)
     changes.update(dict.fromkeys(stale))
     require_placed_forms(show, _ChangedOnly(base, changes))
     return migration | changes
+
+
+def _stored_digests(
+    tree: Mapping[str, bytes],
+    digests: Mapping[str, str] | None,
+    migration: Mapping[str, bytes | None],
+) -> dict[str, str]:
+    """Returns each stored document's digest as the migrated tree would hold it."""
+    stored = dict(digests) if digests is not None else {p: blob_digest(d) for p, d in tree.items()}
+    for path, raw in migration.items():
+        if raw is None:
+            stored.pop(path, None)
+        else:
+            stored[path] = blob_digest(raw)
+    return stored
 
 
 def _unlisted_deleted_forms(show: Show, set_id: str) -> Show:
