@@ -12,15 +12,19 @@ Contains:
         edited set's documents plus a small constant, at either size
     test_regression_one_spot_save_lists_set_ids_a_few_times: Show.set_ids runs a few times per
         save, not once per form
+    test_regression_one_spot_save_rechecks_no_unchanged_path_rows: the commit check validates
+        the whole show without walking the rows of transitions it already checked
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, ItemsView
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from e8s.choreo.models import PlacementPatch
+from e8s.choreo.path_models import PathRow
+from e8s.core.readonly import ReadOnlyMap
 from e8s.show import encode_cache
 from e8s.show.document_paths import role_docs, set_doc
 from e8s.show.file_repository import FileRepository
@@ -43,6 +47,7 @@ EDIT_X = -3.0
 BASE_CHECK_ENCODES = 1
 BACKENDS = ("memory", "files")
 MAX_SET_ID_LISTS = 6
+MAX_ROW_WALKS = 2
 
 
 class Counter:
@@ -132,3 +137,25 @@ def test_regression_one_spot_save_lists_set_ids_a_few_times(
     monkeypatch.setattr(Show, "set_ids", counter.wrap("set_ids", Show.set_ids))
     save_show(ws, edited, AT + STEP)
     assert counter.calls["set_ids"] <= MAX_SET_ID_LISTS
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_regression_one_spot_save_rechecks_no_unchanged_path_rows(
+    backend: str,
+    sized_show: Show,
+    counter: Counter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws, edited = _saved_and_edited(backend, sized_show, tmp_path)
+    assert any(spec.rows for spec in edited.transitions)
+    items = ReadOnlyMap.items
+
+    def counted_items[K, V](mapping: ReadOnlyMap[K, V]) -> ItemsView[K, V]:
+        if isinstance(next(iter(mapping.values()), None), PathRow):
+            counter.calls["row walks"] = counter.calls.get("row walks", 0) + 1
+        return items(mapping)
+
+    monkeypatch.setattr(ReadOnlyMap, "items", counted_items)
+    save_show(ws, edited, AT + STEP)
+    assert counter.calls.get("row walks", 0) <= MAX_ROW_WALKS
