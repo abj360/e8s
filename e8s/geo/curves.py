@@ -57,9 +57,9 @@ class CurveModel(CurveBase):
     """Adds trimming and reversal, which build TrimmedCurve views of the curve.
 
     Attributes:
-        BATCH_EXACT: Whether the class evaluates every arc length with elementwise operations
-            alone. Matrix products may round differently by batch size, so it is False until a
-            class declares it True and a batch-versus-single test covers it.
+        BATCH_EXACT: Whether the class promises that points at many arc lengths at once equal
+            each one evaluated alone. The core evaluates every kind element by element, but a
+            class declares True only once a batch-versus-single test covers it.
     """
 
     BATCH_EXACT: ClassVar[bool] = False

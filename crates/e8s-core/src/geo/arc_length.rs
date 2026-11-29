@@ -7,6 +7,7 @@
 //!     Table.length(): returns the arc length at the last sample
 //!     Table.parameter(): maps an arc length to the native parameter, as `np.interp` does
 //!     Table.arc_length(): maps a native parameter to its arc length, as `np.interp` does
+//!     require_table_size(): refuses a table of more than MAX_TABLE samples
 
 use super::errors::require_geometry_size;
 use super::native::Native;
@@ -17,6 +18,15 @@ use crate::base::caps::MAX_TABLE;
 /// The default table size of a sampled curve.
 pub const TABLE_SAMPLES: i64 = 2048;
 const TABLE_WHAT: &str = "curve table samples";
+
+/// Refuses a table of a negative size or of more than `MAX_TABLE` samples, before it is built.
+///
+/// # Errors
+///
+/// Returns the GeometryError of `require_geometry_size` for "curve table samples".
+pub fn require_table_size(samples: i64) -> CoreResult<()> {
+    require_geometry_size(samples, MAX_TABLE, TABLE_WHAT, None)
+}
 
 /// The native parameters of evenly spaced samples, t from 0 to 1, and the arc length at each.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,7 +43,7 @@ impl Table {
     /// Returns a GeometryError when `samples` is negative or over `MAX_TABLE`, before any
     /// sample is taken.
     pub fn build(native: &Native, samples: i64) -> CoreResult<Self> {
-        require_geometry_size(samples, MAX_TABLE, TABLE_WHAT, None)?;
+        require_table_size(samples)?;
         let t = linspace(0.0, 1.0, usize::try_from(samples).unwrap_or_default());
         let points: Vec<_> = t.iter().map(|&at| native.evaluate(at)).collect();
         let s = cumulative(&points);

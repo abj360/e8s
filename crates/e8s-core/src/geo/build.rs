@@ -18,7 +18,7 @@
 
 use std::sync::Arc;
 
-use super::arc_length::{TABLE_SAMPLES, Table};
+use super::arc_length::{TABLE_SAMPLES, Table, require_table_size};
 use super::curve::{Curve, Kind, Shape};
 use super::errors::{reject_nan, require_depth, require_geometry_size};
 use super::native::{
@@ -204,12 +204,7 @@ impl Curve {
             through.len() - 1
         };
         let samples = samples_per(SPLINE_SAMPLES_PER_SEGMENT, count);
-        require_geometry_size(
-            samples,
-            crate::base::caps::MAX_TABLE,
-            "curve table samples",
-            None,
-        )?;
+        require_table_size(samples)?;
         let controls = spline_controls(&through, closed);
         let segments = controls
             .windows(4)
@@ -265,12 +260,7 @@ impl Curve {
         }
         let count = pieces.len();
         let samples = samples_per(SVG_SAMPLES_PER_PIECE, count);
-        require_geometry_size(
-            samples,
-            crate::base::caps::MAX_TABLE,
-            "curve table samples",
-            None,
-        )?;
+        require_table_size(samples)?;
         let native = Native::Svg { pieces, transform };
         sampled(Kind::Svg, closed, native, samples, count)
     }

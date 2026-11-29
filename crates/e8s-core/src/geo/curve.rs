@@ -344,12 +344,7 @@ impl Curve {
     ///
     /// Returns a GeometryError when evaluation overflows, so the length would not be finite.
     pub fn length(&self) -> CoreResult<f64> {
-        let length = self.raw_length();
-        if length.is_finite() {
-            Ok(length)
-        } else {
-            Err(non_finite(self.kind.name(), "length"))
-        }
+        self.require_finite_length("length")
     }
 
     /// Returns points at arc lengths; open curves clamp each one to [0, length], closed curves
