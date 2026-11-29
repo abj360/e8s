@@ -1,1 +1,20 @@
 //! geo --- curves, shapes, regions, spacing and transforms of the `e8s.geo` package
+//!
+//! Contains:
+//!     arc_length: the chord table that maps arc length to a curve's native parameter
+//!     build: converts the fields of each curve model into a curve
+//!     curve: the eleven curve kinds and their arc-length evaluation
+//!     errors: the GeometryError and ZeroLengthError values the curve core raises
+//!     flatten: approximates a curve by a polyline within a chord tolerance
+//!     native: the native parameterizations of the sampled curve kinds
+//!     numeric: the array rules the curve port keeps from numpy and CPython
+//!     project: finds the arc length of the point on a curve closest to a target
+
+pub mod arc_length;
+pub mod build;
+pub mod curve;
+pub mod errors;
+pub mod flatten;
+pub mod native;
+pub mod numeric;
+pub mod project;

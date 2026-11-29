@@ -26,7 +26,7 @@ from e8s.core.errors import GeometryError
 from e8s.geo import curve_base
 from e8s.geo.curve_base import INITIAL_SPLITS, MAX_SUBDIVISION_DEPTH, Curve, CurveBase
 from e8s.geo.shapes import arc, circle, polyline, spiral
-from tests.helpers import defect, fails_after
+from tests.helpers import fails_after
 
 SIGNAL_TIMEOUT_S = 5
 TINY_TOL_DEADLINE_S = 1
@@ -93,7 +93,6 @@ def test_regression_to_polyline_cap_hint_says_to_pass_a_larger_tol(
     assert caught.value.context["cap"] == POLYLINE_TEST_CAP
 
 
-@defect("UP-9.1-67")
 @pytest.mark.timing
 @fails_after(TINY_TOL_DEADLINE_S)
 @pytest.mark.skipif(sys.platform == "win32", reason="signal timeout")

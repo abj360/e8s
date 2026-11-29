@@ -3,6 +3,7 @@
 //! Contains:
 //!     CacheStats: counts the hits, misses and live entries of one cache
 //!     PartCache: converts a frozen part on a miss and serves the value while the part lives
+//!     PartCache.peek(): returns a part's cached value without converting it
 //!     add_probes(): adds the private cache hooks `_cache_probe` and `_cache_stats` to a module
 
 use std::collections::HashMap;
@@ -109,6 +110,13 @@ impl<T: Send + Sync + 'static> PartCache<T> {
         );
         drop(replaced);
         Ok(value)
+    }
+
+    /// Returns the value cached for `part` while the part lives, converting nothing and
+    /// counting neither a hit nor a miss.
+    #[must_use]
+    pub fn peek(&self, part: &Bound<'_, PyAny>) -> Option<Arc<T>> {
+        self.cached(part, part.as_ptr().addr())
     }
 
     /// Returns the hits, misses and live entries counted so far.
