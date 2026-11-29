@@ -161,7 +161,7 @@ class ErrorCode(StrEnum):
     STAGE = "STAGE"
     """A library failure that no more specific code describes."""
     STALE_FORM = "STALE_FORM"
-    """A form's set no longer places that form."""
+    """A form's set no longer places that form: its spots left it for other forms."""
     STALE_TRANSITION = "STALE_TRANSITION"
     """A transition holds paths for, or a comment anchors to, two sets that are not consecutive."""
     STORAGE = "STORAGE"

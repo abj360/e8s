@@ -149,7 +149,7 @@ pub enum ErrorCode {
     Spacing,
     /// A library failure that no more specific code describes.
     Stage,
-    /// A form's set no longer places that form.
+    /// A form's set no longer places that form: its spots left it for other forms.
     StaleForm,
     /// A transition holds paths for, or a comment anchors to, two sets that are not consecutive.
     StaleTransition,

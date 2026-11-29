@@ -62,7 +62,7 @@ from e8s.show.backend import RepositoryBackend
 from e8s.show.changes import apply_change
 from e8s.show.collab_models import FormOp
 from e8s.show.document_repository import DocumentRepository
-from e8s.show.documents import script_doc
+from e8s.show.documents import encode_show, script_doc
 from e8s.show.file_repository import FileRepository
 from e8s.show.files import LIMITS_DOC, WAIVERS_DOC
 from e8s.show.history_models import Revision
@@ -260,7 +260,11 @@ def test_regression_overlong_show_id_is_rejected_or_stored_safely(tmp_path: Path
 def test_regression_get_forms_omits_forms_the_set_no_longer_lists() -> None:
     """Leaves a stale form out of a set's forms (ruling L-G3)."""
     repo = InMemoryRepository()
-    repo.put_show(SHOW_ID, replaced_form_show(), expected_revision="", at=AT)
+    head = _create(repo)
+    docs = encode_show(replaced_form_show())
+    tree = {**repo.backend.tree(SHOW_ID, head), **{p: blob_digest(raw) for p, raw in docs.items()}}
+    revision = Revision(id=content_hash(tree), parent=head, at=AT, changed=tuple(sorted(docs)))
+    repo.backend.commit(SHOW_ID, revision, tree, {blob_digest(raw): raw for raw in docs.values()})
     assert sorted(forms_of_set(repo.get_show(SHOW_ID), "2")) == ["b"]
 
 

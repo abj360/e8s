@@ -4,6 +4,7 @@ set_forms.py --- which forms a set lists, and which listed forms its spots have 
 Contains:
     listed_forms(): returns the forms a set names, then the forms stamped with it, by ID
     is_replaced(): tells whether a set was re-placed without a form: its members stand elsewhere
+    is_carried(): tells whether a member of a form stands on it in a set
 """
 
 from collections.abc import Iterable
@@ -19,7 +20,8 @@ def listed_forms(named: tuple[FormId, ...], stamped: Iterable[FormId]) -> tuple[
 
     A set lists every form stamped with its ID. A stamped form it leaves out follows in ID order,
     the order an edit's events store new forms in, so a saved set and its replayed events agree.
-    A named form the show does not store, or stores on another set, stays listed.
+    A named form the show does not store, or stores on another set, stays listed: saving refuses
+    it rather than dropping it unseen.
 
     Args:
         named: Form IDs the set names in `Set.forms`, in its order.
@@ -75,3 +77,28 @@ def is_replaced(form_id: FormId, form: Form, owner: Set) -> bool:
             return False
         stands_elsewhere = stands_elsewhere or on is not None
     return stands_elsewhere
+
+
+def is_carried(form_id: FormId, form: Form, owner: Set) -> bool:
+    """Tells whether a member of `form` stands on it in `owner`.
+
+    Args:
+        form_id: ID the show stores the form under, which placements name.
+        form: Form stamped with the set.
+        owner: The set the form is stamped with.
+
+    Returns:
+        carried: Whether some member's placement names the form.
+
+    >>> from e8s.choreo.forms import line_form
+    >>> from e8s.choreo.form_place import place
+    >>> from e8s.core.ids import FormId
+    >>> from e8s.examples import two_set_show
+    >>> row = line_form("row", ["T1", "T2"], (0, 9), (2, 9), set_id="2")
+    >>> placed, (filled,) = place(two_set_show(), "2", [row])
+    >>> is_carried(FormId("row"), row, two_set_show().set("2"))
+    False
+    >>> is_carried(FormId("row"), filled, placed)
+    True
+    """
+    return any(_form_under(owner, member) == form_id for member in form.members)

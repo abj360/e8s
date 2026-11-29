@@ -12,7 +12,7 @@ Contains:
     test_regression_show_lists_every_form_stamped_with_a_set: appends, by ID, the stamped forms
         a set leaves out of `Set.forms`, keeping the forms it names in their order
     test_regression_show_keeps_a_listed_form_it_does_not_store_on_the_set: keeps a listed form
-        the show does not store, or stores on another set
+        the show does not store, or stores on another set, for saving to refuse
 """
 
 import json
@@ -201,7 +201,7 @@ def test_regression_show_lists_every_form_stamped_with_a_set() -> None:
 
 
 def test_regression_show_keeps_a_listed_form_it_does_not_store_on_the_set() -> None:
-    """Keeps a listed form the show does not store, or stores on another set."""
+    """Keeps a listed form the show does not store, or stores on another set: saving refuses it."""
     show = two_set_show()
     elsewhere = line_form("e", ["T1"], (0, 9), (2, 9), set_id="1")
     named = show.sets[1].replace(forms=(FormId("gone"), FormId("e")))

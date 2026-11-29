@@ -26,11 +26,28 @@ Contains:
         a form the head deleted
     test_regression_replay_of_a_form_stored_without_rebuild_equals_head: lists a form stored by
         `Show.replace` alone on its set, so the save replays to the head
+    test_regression_save_refuses_a_form_its_set_was_re_placed_without: refuses the stale form
+        until delete_form removes it, then replays to the head
+    test_regression_save_refuses_a_form_whose_spots_a_re_place_cleared: refuses a form its spots
+        stood on at the base revision and left, though no other form took them
     test_regression_re_placing_an_upgraded_set_keeps_its_listing_order: re-places an upgraded set
         with its own forms in another order, keeping its stored list, which replays as is
+    test_regression_save_reads_no_base_set_a_save_leaves_unchanged: reads no base set for a set
+        the save leaves unchanged
+    test_regression_save_keeps_a_form_whose_members_were_all_deleted: saves a form whose every
+        member spot was deleted, which validation does not report as stale
+    test_regression_save_refuses_a_stale_form_the_same_save_edits: refuses a form its spots left
+        though the same save changes its meta or transform
+    test_regression_save_refuses_a_stale_form_of_a_renumbered_set: refuses a form its spots left
+        when the same save renumbers its set
+    test_regression_save_refuses_a_new_form_under_a_stale_id_until_it_is_deleted: refuses a new
+        form under a stale form's ID until delete_form and a save, then replays to the head
+    test_regression_save_refuses_a_listed_form_missing_or_on_another_set: refuses a set listing
+        a form the show lost or moved, until delete_form removes it
 """
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -39,15 +56,19 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
+from e8s.cast.spots import delete_spots
 from e8s.choreo.form_models import Form
+from e8s.choreo.form_ops import transform_form
 from e8s.choreo.form_place import place
+from e8s.choreo.forms import line_form
 from e8s.choreo.match_ops import with_set
-from e8s.choreo.models import Placement
+from e8s.choreo.models import Placement, PlacementPatch, Set
 from e8s.choreo.path_models import PathRow, TransitionSpec
 from e8s.choreo.recipe_models import LineRecipe
-from e8s.core.errors import ConflictError, LockedError, SchemaError
+from e8s.core.errors import ConflictError, LockedError, SchemaError, ShowValidationError
 from e8s.core.ids import ID_MAX_LENGTH, FormId, SetId, SpotId, make_tid
 from e8s.core.json_types import JsonValue
+from e8s.geo.affine import translation_matrix
 from e8s.geo.shapes import line
 from e8s.show.anchors import Anchor
 from e8s.show.changes import apply_change
@@ -62,14 +83,18 @@ from e8s.show.collab_models import (
     PlacementOp,
 )
 from e8s.show.documents import dump_json
-from e8s.show.events import apply_event, decode_event, events_since
-from e8s.show.manage import add_set
+from e8s.show.events import apply_event, decode_event, delete_form, events_since
+from e8s.show.files import show_changes
+from e8s.show.manage import add_set, insert_subset
 from e8s.show.models import Pin, Show
 from e8s.show.pinning import pin
 from e8s.show.proposals import accept, is_stale, propose
+from e8s.show.renumber import renumber
 from e8s.show.show_io import load_show, load_show_at, save_show
 from e8s.show.storage import ROOT_REVISION
 from e8s.show.structured import COMMENTS_DOC
+from e8s.show.tree_parts import TreeParts
+from e8s.show.validate import validate_show
 from e8s.show.workspace import Workspace, open_workspace
 from tests.fixtures.legacy_v020 import v020_workspace
 from tests.fixtures.shows import two_set_show
@@ -78,6 +103,8 @@ from tests.helpers import open_session
 AT = datetime(2026, 11, 11, 12, 0, tzinfo=UTC)
 STEP = timedelta(minutes=1)
 LATE = datetime(2026, 12, 1, tzinfo=UTC)
+STALE_FIRST = line_form("a", ["T1", "T2"], (0, 9), (2, 9))
+DISJOINT_SECOND = line_form("c", ["T3", "T4"], (0, 5), (2, 5))
 FORM = Form(
     id=FormId("f1"),
     set=SetId("2"),
@@ -351,6 +378,40 @@ def test_regression_replay_of_a_form_stored_without_rebuild_equals_head() -> Non
     assert replayed == head
 
 
+def test_regression_save_refuses_a_form_its_set_was_re_placed_without() -> None:
+    """Refuses saving a form whose spots another form took, until delete_form removes it."""
+    first = line_form("a", ["T1", "T2"], (0, 9), (2, 9))
+    _, agent, designer = open_session(_placed(two_set_show(), first), AT)
+    start = designer.revision
+    re_placed = _placed(load_show(designer), line_form("b", ["T1", "T2", "T3"], (0, 12), (4, 12)))
+    with pytest.raises(ShowValidationError) as refused:
+        save_show(designer, re_placed, AT + STEP)
+    assert refused.value.code == "STALE_FORM"
+    assert refused.value.context["stale_forms"] == [{"set": "2", "form": "a"}]
+    assert "delete_form" in refused.value.hint
+    assert designer.revision == start
+    save_show(designer, delete_form(re_placed, FormId("a")), AT + STEP)
+    replayed, head = _replayed_and_head(designer, agent, start)
+    assert head.set("2").forms == ("b",)
+    assert replayed == head
+
+
+def test_regression_save_refuses_a_form_whose_spots_a_re_place_cleared() -> None:
+    """Refuses a form its spots stood on at the base revision and left, though none took them."""
+    first = line_form("a", ["T1", "T2"], (0, 9), (2, 9))
+    _, agent, designer = open_session(_placed(two_set_show(), first), AT)
+    start = designer.revision
+    re_placed = _placed(load_show(designer), line_form("c", ["T3", "T4"], (0, 5), (2, 5)))
+    with pytest.raises(ShowValidationError) as refused:
+        save_show(designer, re_placed, AT + STEP)
+    assert refused.value.context["stale_forms"] == [{"set": "2", "form": "a"}]
+    assert designer.revision == start
+    save_show(designer, delete_form(re_placed, FormId("a")), AT + STEP)
+    replayed, head = _replayed_and_head(designer, agent, start)
+    assert head.set("2").forms == ("c",)
+    assert replayed == head
+
+
 def test_regression_re_placing_an_upgraded_set_keeps_its_listing_order(tmp_path: Path) -> None:
     """Re-places an upgraded set with its own forms in another order; its list replays as is."""
     repo, designer, _ = v020_workspace(tmp_path)
@@ -364,6 +425,119 @@ def test_regression_re_placing_an_upgraded_set_keeps_its_listing_order(tmp_path:
     replayed, head = _replayed_and_head(designer, agent, start)
     assert head.set("2").forms == listed
     assert replayed == head
+
+
+class _CountedBase:
+    """Reads a base revision through TreeParts and records each set it reads."""
+
+    def __init__(self, parts: TreeParts) -> None:
+        self.parts = parts
+        self.reads: list[str] = []
+
+    def stored_set(self, owner: Set) -> Set | None:
+        self.reads.append(owner.id)
+        return self.parts.stored_set(owner)
+
+
+def test_regression_save_reads_no_base_set_a_save_leaves_unchanged() -> None:
+    """Reads no base set for a set the save leaves unchanged, though it lists an unbuilt form."""
+    _, _, designer = open_session(two_set_show().replace(forms={"f1": FORM}), AT)
+    base = load_show(designer)
+    moved = with_set(base, base.set("1").with_placements({"T1": PlacementPatch(x=1.0)}))
+    counted = _CountedBase(designer.parts_at(designer.revision))
+    changes = show_changes(moved, designer.tree_at(designer.revision), base=counted)
+    assert changes
+    assert counted.reads == []
+
+
+def test_regression_save_keeps_a_form_whose_members_were_all_deleted() -> None:
+    """Saves a placed form whose every member spot was deleted; validation reports no stale form."""
+    _, _, designer = open_session(
+        _placed(two_set_show(), line_form("a", ["T1", "T2"], (0, 9), (2, 9))), AT
+    )
+    emptied = delete_spots(load_show(designer), "T1 + T2", force=True)
+    assert emptied.forms[FormId("a")].spots == ()
+    assert "STALE_FORM" not in {i.code for i in validate_show(emptied).issues}
+    save_show(designer, emptied, AT + STEP)
+    assert load_show(designer).set("2").forms == ("a",)
+
+
+def _re_placed_without_a() -> tuple[Workspace, Workspace, str, Show]:
+    """Saves set 2 placed with form a, then re-places it with c on other spots, unsaved."""
+    _, agent, designer = open_session(_placed(two_set_show(), STALE_FIRST), AT)
+    start = designer.revision
+    return agent, designer, start, _placed(load_show(designer), DISJOINT_SECOND)
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda form: form.replace(meta={"note": "kept"}),
+        lambda form: transform_form(form, translation_matrix(1.0, 0.0)),
+    ],
+    ids=["meta", "transform"],
+)
+def test_regression_save_refuses_a_stale_form_the_same_save_edits(
+    edit: Callable[[Form], Form],
+) -> None:
+    """Refuses a form its spots left though the same save edits it, so it differs from base."""
+    _, designer, start, re_placed = _re_placed_without_a()
+    edited = edit(re_placed.forms[FormId("a")])
+    with pytest.raises(ShowValidationError) as refused:
+        save_show(
+            designer, re_placed.replace(forms={**re_placed.forms, edited.id: edited}), AT + STEP
+        )
+    assert refused.value.context["stale_forms"] == [{"set": "2", "form": "a"}]
+    assert designer.revision == start
+
+
+def test_regression_save_refuses_a_stale_form_of_a_renumbered_set() -> None:
+    """Refuses a form its spots left when the same save renumbers its set and restamps it."""
+    _, designer, start, re_placed = _re_placed_without_a()
+    inserted, _ = insert_subset(re_placed, "1", 2.0)
+    renumbered, _ = renumber(inserted)
+    assert renumbered.forms[FormId("a")].set == "3"
+    with pytest.raises(ShowValidationError) as refused:
+        save_show(designer, renumbered, AT + STEP)
+    assert refused.value.context["stale_forms"] == [{"set": "3", "form": "a"}]
+    assert designer.revision == start
+
+
+def test_regression_save_refuses_a_new_form_under_a_stale_id_until_it_is_deleted() -> None:
+    """Refuses a new form stored under a stale form's ID; deleting and saving first lets it in."""
+    agent, designer, start, re_placed = _re_placed_without_a()
+    fresh = line_form("a", ["T1", "T2"], (0, 3), (2, 3), set_id="2")
+    with pytest.raises(ShowValidationError) as refused:
+        save_show(
+            designer, re_placed.replace(forms={**re_placed.forms, FormId("a"): fresh}), AT + STEP
+        )
+    assert "delete_form" in refused.value.hint
+    assert "save" in refused.value.hint
+    save_show(designer, delete_form(re_placed, FormId("a")), AT + STEP)
+    deleted = load_show(designer)
+    save_show(designer, deleted.replace(forms={**deleted.forms, FormId("a"): fresh}), AT + 2 * STEP)
+    replayed, head = _replayed_and_head(designer, agent, start)
+    assert head.forms[FormId("a")] == fresh
+    assert replayed == head
+
+
+def test_regression_save_refuses_a_listed_form_missing_or_on_another_set() -> None:
+    """Refuses saving a set that lists a form the show lost or stores on another set."""
+    _, _, designer = open_session(two_set_show().replace(forms={"f1": FORM}), AT)
+    start = designer.revision
+    show = load_show(designer)
+    lost = show.replace(forms={})
+    with pytest.raises(ShowValidationError) as refused:
+        save_show(designer, lost, AT + STEP)
+    assert refused.value.code == "STALE_FORM"
+    assert refused.value.context["missing_forms"] == [{"set": "2", "form": "f1"}]
+    moved = show.replace(forms={"f1": FORM.replace(set=SetId("1"))})
+    with pytest.raises(ShowValidationError) as elsewhere:
+        save_show(designer, moved, AT + STEP)
+    assert elsewhere.value.context["foreign_forms"] == [{"set": "2", "form": "f1"}]
+    assert designer.revision == start
+    save_show(designer, delete_form(show, FormId("f1")), AT + STEP)
+    assert load_show(designer).set("2").forms == ()
 
 
 def _edit(show: Show, kind: str, number: int) -> Show:

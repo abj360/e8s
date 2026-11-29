@@ -9,6 +9,7 @@ Contains:
     TreeParts: reads one stored tree's show part by part
     TreeParts.has_show(): reports whether the tree holds a show
     TreeParts.set_keys(): lists the set keys show.json holds, in show order
+    TreeParts.stored_set(): returns the set the tree stores under a set's key, current layout only
     TreeParts.is_role_tree(): reports whether the tree is current and stores every set by role
     TreeParts.require_known_paths(): runs the checks a whole-show decode runs on the tree's paths
     TreeParts.refusal(): returns the error a whole-show decode of the tree raises for a refusal
@@ -53,6 +54,7 @@ from e8s.show.integrity import LazyBlobs
 from e8s.show.item_table import ItemPath
 from e8s.show.migrate import CHECKED_CONTEXT, SHOW_DOC, without_header
 from e8s.show.role_documents import require_known_cast_documents, require_listed_role_folders
+from e8s.show.set_keys import set_key
 from e8s.time.models import Timeline
 
 
@@ -134,6 +136,26 @@ class TreeParts:
         except SchemaError as whole:
             return whole
         return reraised_for_show(exc)
+
+    @cached_property
+    def _role_keys(self) -> frozenset[str]:
+        return frozenset(self.set_keys()) if self.is_role_tree() else frozenset()
+
+    def stored_set(self, owner: Set) -> Set | None:
+        """Returns the set this tree stores under `owner`'s key, or None when it stores none.
+
+        A tree without a show, or of an older format or layout, stores none here.
+
+        >>> from e8s.examples import two_set_show
+        >>> from e8s.show.documents import encode_show
+        >>> show = two_set_show()
+        >>> TreeParts(encode_show(show)).stored_set(show.sets[1]).id
+        '2'
+        >>> TreeParts({}).stored_set(show.sets[1]) is None
+        True
+        """
+        key = set_key(owner)
+        return self.set(key) if key in self._role_keys else None
 
     def set(self, key: str) -> Set:
         """Returns the set stored under `key`, decoded from set.json and its role documents."""
