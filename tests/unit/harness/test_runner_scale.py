@@ -16,6 +16,8 @@ Contains:
     test_scale_derives_its_factor_from_the_two_times: the factor is never passed in
     test_scale_above_the_cap_cannot_be_built: a scale over the cap never exists
     test_runner_budget_lines_are_read_only: callers read the log, only budget() appends
+    test_unscaled_scale_keeps_factor_one_past_the_cap: unscaled budgets never loosen or fail
+    test_measure_can_leave_budgets_unscaled: the times are still measured and logged
     test_scaled_budget_is_never_below_the_base: a row's budget only grows
     test_row_stores_its_numbers_in_extra_info: the benchmark keeps raw and scaled budgets
     test_row_line_format: one terse line per scaled row, in milliseconds
@@ -87,6 +89,23 @@ def test_runner_budget_lines_are_read_only() -> None:
     budget = RunnerBudget(RunnerScale(0.25, 0.25))
     assert isinstance(budget.lines, tuple)
     assert budget.lines == ("Runner factor 1.00: workload 250.0 ms, reference 250.0 ms",)
+
+
+def test_unscaled_scale_keeps_factor_one_past_the_cap() -> None:
+    scale = RunnerScale(1.0, 0.25, scales_budgets=False)
+    assert scale.factor == 1.0
+    assert scale.scaled(0.02) == 0.02
+    assert scale.line() == (
+        "Runner factor 1.00 (unscaled, measured 4.00): workload 1000.0 ms, reference 250.0 ms"
+    )
+    with pytest.raises(RunnerScaleError, match="must be positive"):
+        RunnerScale(0.0, 0.25, scales_budgets=False)
+
+
+def test_measure_can_leave_budgets_unscaled() -> None:
+    clock = fake_clock([0.0, 0.5, 1.0, 1.5])
+    scale = measure_runner_scale(0.25, lambda: None, clock, rounds=2, scales_budgets=False)
+    assert (scale.runner_s, scale.factor) == (0.5, 1.0)
 
 
 def test_scaled_budget_is_never_below_the_base() -> None:

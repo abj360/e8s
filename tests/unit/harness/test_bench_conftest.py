@@ -13,6 +13,10 @@ Contains:
     test_too_slow_runner_errors_every_gating_row: the cap fails each gating row and is logged
     test_scaled_rows_are_logged_in_the_summary: a slow runner passes with one line per row and
         the provisional and Python W: lines
+    test_provisional_reference_leaves_ci_budgets_unscaled: on CI a provisional reference never
+        loosens a budget, and says so
+    test_final_reference_scales_ci_budgets: on CI a final reference scales as anywhere else
+    test_fast_machine_off_ci_keeps_factor_one: a machine faster than the reference stays strict
 """
 
 from collections.abc import Callable
@@ -46,6 +50,8 @@ SLOW = 2.0
 CAP_LINE = "E: runner is 4.00x slower than the reference (cap 3.0)"
 OLD_PYTHON = "3.0.0"
 MACHINE = "test machine"
+CI_VARIABLE = "GITHUB_ACTIONS"
+UNSCALED_LINE = "W: reference is provisional; budgets unscaled on CI"
 
 
 def _provisional_reference() -> RunnerReference:
@@ -54,15 +60,34 @@ def _provisional_reference() -> RunnerReference:
     )
 
 
-def _scale_with_ratio(ratio: float) -> Callable[[float], RunnerScale]:
-    return lambda reference_s: RunnerScale(reference_s * ratio, reference_s)
+def _final_reference() -> RunnerReference:
+    return reference_from_minimums(
+        [0.25], OLD_PYTHON, MACHINE, date(2026, 11, 30), provisional=False
+    )
+
+
+def _scale_with_ratio(ratio: float) -> Callable[..., RunnerScale]:
+    def measure(reference_s: float, *, scales_budgets: bool = True) -> RunnerScale:
+        return RunnerScale(reference_s * ratio, reference_s, scales_budgets=scales_budgets)
+
+    return measure
 
 
 def run_bench_rows(
-    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, ratio: float
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    ratio: float,
+    *,
+    on_ci: bool = False,
+    provisional: bool = True,
 ) -> pytest.RunResult:
     monkeypatch.setattr(runner_scale, "measure_runner_scale", _scale_with_ratio(ratio))
-    monkeypatch.setattr(reference_file, "load_reference", _provisional_reference)
+    reference = _provisional_reference if provisional else _final_reference
+    monkeypatch.setattr(reference_file, "load_reference", reference)
+    if on_ci:
+        monkeypatch.setenv(CI_VARIABLE, "true")
+    else:
+        monkeypatch.delenv(CI_VARIABLE, raising=False)
     pytester.syspathinsert(PROJECT_ROOT)
     pytester.makeini("[pytest]\n")
     pytester.makeconftest(BENCH_CONFTEST.read_text(encoding="utf-8"))
@@ -94,3 +119,39 @@ def test_scaled_rows_are_logged_in_the_summary(
     )
     assert "first: raw 100 ms, budget 1000 ms x 2.00 = 2000 ms" in output
     assert "second: raw 100 ms, budget 1000 ms x 2.00 = 2000 ms" in output
+
+
+def test_provisional_reference_leaves_ci_budgets_unscaled(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = run_bench_rows(pytester, monkeypatch, TOO_SLOW, on_ci=True)
+    result.assert_outcomes(passed=3)
+    output = result.stdout.lines
+    assert UNSCALED_LINE in output
+    assert f"W: reference is provisional (recorded on {MACHINE})" in output
+    assert (
+        "Runner factor 1.00 (unscaled, measured 4.00): workload 1000.0 ms, reference 250.0 ms"
+        in output
+    )
+    assert "first: raw 100 ms, budget 1000 ms x 1.00 = 1000 ms" in output
+
+
+def test_final_reference_scales_ci_budgets(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = run_bench_rows(pytester, monkeypatch, SLOW, on_ci=True, provisional=False)
+    result.assert_outcomes(passed=3)
+    output = result.stdout.lines
+    assert UNSCALED_LINE not in output
+    assert "first: raw 100 ms, budget 1000 ms x 2.00 = 2000 ms" in output
+
+
+def test_fast_machine_off_ci_keeps_factor_one(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = run_bench_rows(pytester, monkeypatch, 0.5)
+    result.assert_outcomes(passed=3)
+    output = result.stdout.lines
+    assert UNSCALED_LINE not in output
+    assert "Runner factor 1.00: workload 125.0 ms, reference 250.0 ms" in output
+    assert "first: raw 100 ms, budget 1000 ms x 1.00 = 1000 ms" in output

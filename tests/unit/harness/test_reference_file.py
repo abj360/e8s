@@ -15,6 +15,8 @@ Contains:
     test_provisional_reference_logs_a_w_line: a Mac reference never ships silently
     test_other_python_minor_logs_a_w_line: the factor then includes the interpreter
     test_same_python_minor_logs_nothing: a patch release is not worth a line
+    test_provisional_reference_on_ci_logs_unscaled_budgets: CI budgets stay as strict, loudly
+    test_budgets_unscaled_only_for_a_provisional_reference_on_ci: the rule that keeps them so
     test_missing_reference_fails_closed: no file, no factor
     test_invalid_json_reference_fails_closed: a corrupt file never passes
     test_reference_with_wrong_keys_fails_closed: a missing or extra key never passes
@@ -39,6 +41,7 @@ from tests.bench.reference_file import (
     RECORD_COMMAND,
     REFERENCE_FILE,
     REFERENCE_STATISTIC,
+    budgets_unscaled,
     load_reference,
     reference_from_minimums,
     reference_json,
@@ -131,21 +134,40 @@ def test_long_runs_fill_lines_of_a_hundred_columns() -> None:
 
 def test_provisional_reference_logs_a_w_line() -> None:
     reference = reference_from_minimums([0.25], PYTHON, "a Mac", RECORDED, provisional=True)
-    assert reference_warnings(reference, PYTHON) == (
+    assert reference_warnings(reference, PYTHON, on_ci=False) == (
         "W: reference is provisional (recorded on a Mac)",
     )
 
 
 def test_other_python_minor_logs_a_w_line() -> None:
     reference = reference_from_minimums([0.25], PYTHON, RUNNER, RECORDED, provisional=False)
-    assert reference_warnings(reference, "3.13.9") == (
+    assert reference_warnings(reference, "3.13.9", on_ci=False) == (
         "W: runner Python 3.13.9 is not the reference's 3.14; the factor includes the interpreter",
     )
 
 
 def test_same_python_minor_logs_nothing() -> None:
     reference = reference_from_minimums([0.25], PYTHON, RUNNER, RECORDED, provisional=False)
-    assert reference_warnings(reference, "3.14.8") == ()
+    assert reference_warnings(reference, "3.14.8", on_ci=True) == ()
+
+
+def test_provisional_reference_on_ci_logs_unscaled_budgets() -> None:
+    reference = reference_from_minimums([0.25], PYTHON, "a Mac", RECORDED, provisional=True)
+    assert reference_warnings(reference, PYTHON, on_ci=True) == (
+        "W: reference is provisional (recorded on a Mac)",
+        "W: reference is provisional; budgets unscaled on CI",
+    )
+
+
+@pytest.mark.parametrize(
+    ("provisional", "on_ci", "unscaled"),
+    [(True, True, True), (True, False, False), (False, True, False), (False, False, False)],
+)
+def test_budgets_unscaled_only_for_a_provisional_reference_on_ci(
+    provisional: bool, on_ci: bool, unscaled: bool
+) -> None:
+    reference = reference_from_minimums([0.25], PYTHON, RUNNER, RECORDED, provisional=provisional)
+    assert budgets_unscaled(reference, on_ci=on_ci) is unscaled
 
 
 def test_missing_reference_fails_closed(tmp_path: Path) -> None:

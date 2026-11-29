@@ -13,16 +13,19 @@ Contains:
     pytest_terminal_summary(): prints the runner factor and one line per scaled row
 """
 
+import os
 import platform
 
 import pytest
 
-from tests.bench.reference_file import load_reference, reference_warnings
+from tests.bench.reference_file import budgets_unscaled, load_reference, reference_warnings
 from tests.bench.runner_scale import RunnerBudget, RunnerScaleError, measure_runner_scale
 
 BUDGET_KEY = pytest.StashKey[RunnerBudget]()
 FAILURE_KEY = pytest.StashKey[str]()
 SUMMARY_TITLE = "runner-scaled budgets"
+CI_VARIABLE = "GITHUB_ACTIONS"
+CI_VALUE = "true"
 
 
 @pytest.fixture(scope="session")
@@ -30,15 +33,19 @@ def runner_budget(request: pytest.FixtureRequest) -> RunnerBudget:
     """Times the reference workload once and returns the session's budget scaler.
 
     Its log starts with the factor, then a W: line while the reference is provisional and one
-    when this runner's Python minor differs from the reference's.
+    when this runner's Python minor differs from the reference's. On CI a provisional reference
+    leaves every budget unscaled, with its own W: line, so it never loosens one.
     """
+    on_ci = os.environ.get(CI_VARIABLE) == CI_VALUE
     try:
         reference = load_reference()
-        scale = measure_runner_scale(reference.seconds)
+        unscaled = budgets_unscaled(reference, on_ci=on_ci)
+        scale = measure_runner_scale(reference.seconds, scales_budgets=not unscaled)
     except RunnerScaleError as error:
         failure = str(error)
     else:
-        budget = RunnerBudget(scale, reference_warnings(reference, platform.python_version()))
+        warnings = reference_warnings(reference, platform.python_version(), on_ci=on_ci)
+        budget = RunnerBudget(scale, warnings)
         request.config.stash[BUDGET_KEY] = budget
         return budget
     request.config.stash[FAILURE_KEY] = failure

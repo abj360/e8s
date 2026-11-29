@@ -13,6 +13,7 @@ Contains:
     REFERENCE_STATISTIC: how the reference time is computed from the runs
     RunnerReference: the reference time, its runs and where they were measured
     load_reference(): reads the reference file and fails closed on anything it cannot trust
+    budgets_unscaled(): tells whether a provisional reference must leave CI budgets unscaled
     reference_warnings(): lists the W: lines a session logs for this reference and runner
     reference_from_minimums(): builds a reference from the per-run minimums
     reference_json(): formats a reference as the committed JSON text
@@ -189,19 +190,41 @@ def _minor(version: str) -> str:
     return ".".join(version.split(".")[:VERSION_PARTS])
 
 
-def reference_warnings(reference: RunnerReference, runner_python: str) -> tuple[str, ...]:
+def budgets_unscaled(reference: RunnerReference, *, on_ci: bool) -> bool:
+    """Tells whether the gating budgets must stay unscaled for this reference.
+
+    A provisional reference comes from a machine faster than the nightly runner, so on CI its
+    factor would loosen every budget; there the budgets stay exactly as strict as unscaled.
+
+    Args:
+        reference: The loaded reference.
+        on_ci: True on a GitHub Actions runner.
+
+    Returns:
+        unscaled: True for a provisional reference on CI.
+    """
+    return reference.provisional and on_ci
+
+
+def reference_warnings(
+    reference: RunnerReference, runner_python: str, *, on_ci: bool
+) -> tuple[str, ...]:
     """Lists the W: lines a session logs for this reference on this runner.
 
     Args:
         reference: The loaded reference.
         runner_python: This runner's Python version, such as 3.14.8.
+        on_ci: True on a GitHub Actions runner.
 
     Returns:
-        warnings: One line while the reference is provisional, one when the Python minors differ.
+        warnings: One line while the reference is provisional, one more when that leaves CI
+            budgets unscaled, and one when the Python minors differ.
     """
     warnings: list[str] = []
     if reference.provisional:
         warnings.append(f"W: reference is provisional (recorded on {reference.recorded_on})")
+    if budgets_unscaled(reference, on_ci=on_ci):
+        warnings.append("W: reference is provisional; budgets unscaled on CI")
     if _minor(runner_python) != _minor(reference.python):
         warnings.append(
             f"W: runner Python {runner_python} is not the reference's {_minor(reference.python)}; "

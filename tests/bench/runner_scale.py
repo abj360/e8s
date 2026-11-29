@@ -16,7 +16,8 @@ Contains:
     RunnerScaleError: the reference file or the runner cannot give a trusted factor
     ScaledRow: one gating row's raw time, base budget and scaled budget
     RunnerScale: the session's two workload times and the factor derived from them
-    RunnerScale.factor: max(1.0, runner / reference); a scale over MAX_FACTOR cannot be built
+    RunnerScale.factor: max(1.0, runner / reference); a scale over MAX_FACTOR cannot be built;
+        1.0 when the scale leaves budgets unscaled
     RunnerScale.scaled(): returns a base budget multiplied by the factor
     RunnerScale.row(): scales one row's budget and keeps its raw time beside it
     RunnerScale.line(): formats the factor as one log line
@@ -34,7 +35,7 @@ import hashlib
 import inspect
 import time
 from collections.abc import Callable, MutableMapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -100,17 +101,26 @@ class RunnerScale:
     Attributes:
         runner_s: Fastest workload round on this runner, in seconds.
         reference_s: Recorded reference time, in seconds.
+        scales_budgets: False keeps every budget unscaled (factor 1.0) whatever the times say.
     """
 
     runner_s: float
     reference_s: float
+    scales_budgets: bool = field(default=True, kw_only=True)
 
     def __post_init__(self) -> None:
-        runner_factor(self.runner_s, self.reference_s)
+        if self.scales_budgets:
+            runner_factor(self.runner_s, self.reference_s)
+        elif not (self.runner_s > 0.0 and self.reference_s > 0.0):
+            raise RunnerScaleError(
+                f"E: workload times must be positive: {self.runner_s}, {self.reference_s}"
+            )
 
     @property
     def factor(self) -> float:
-        """Returns max(1.0, runner_s / reference_s); construction already rejected the cap."""
+        """Returns max(1.0, runner_s / reference_s), or 1.0 when budgets stay unscaled."""
+        if not self.scales_budgets:
+            return 1.0
         return runner_factor(self.runner_s, self.reference_s)
 
     def scaled(self, budget_s: float) -> float:
@@ -143,9 +153,11 @@ class RunnerScale:
     def line(self) -> str:
         """Formats the factor as one log line, with W: when it loosens the budgets."""
         prefix = "W: runner" if self.factor > 1.0 else "Runner"
+        measured = self.runner_s / self.reference_s
+        unscaled = "" if self.scales_budgets else f" (unscaled, measured {measured:.2f})"
         return (
-            f"{prefix} factor {self.factor:.2f}: workload {self.runner_s * MS_PER_S:.1f} ms, "
-            f"reference {self.reference_s * MS_PER_S:.1f} ms"
+            f"{prefix} factor {self.factor:.2f}{unscaled}: workload "
+            f"{self.runner_s * MS_PER_S:.1f} ms, reference {self.reference_s * MS_PER_S:.1f} ms"
         )
 
 
@@ -260,6 +272,8 @@ def measure_runner_scale(
     work: Callable[[], object] = reference_workload,
     clock: Callable[[], float] = time.perf_counter,
     rounds: int = RUNNER_ROUNDS,
+    *,
+    scales_budgets: bool = True,
 ) -> RunnerScale:
     """Times the workload on this runner and returns the factor against the reference.
 
@@ -268,9 +282,10 @@ def measure_runner_scale(
         work: The workload to time; the reference workload unless a test injects one.
         clock: Monotonic clock in seconds.
         rounds: Number of timed rounds; the fastest one counts.
+        scales_budgets: False keeps the factor at 1.0; the times are still measured and logged.
 
     Returns:
         scale: The runner time, the reference time and the factor between them.
     """
     runner_s = min(time_rounds(work, rounds, clock))
-    return RunnerScale(runner_s, reference_s)
+    return RunnerScale(runner_s, reference_s, scales_budgets=scales_budgets)
