@@ -92,6 +92,9 @@ class _Adapter:
     def log(self, show_id: str, *, since: str = ROOT_REVISION) -> list[Revision]:
         return self.inner.log(show_id, since=since)
 
+    def revision(self, show_id: str, revision_id: str) -> Revision:
+        return self.inner.revision(show_id, revision_id)
+
     def tree(self, show_id: str, revision_id: str) -> Mapping[str, str]:
         return self.inner.tree(show_id, revision_id)
 
@@ -192,6 +195,23 @@ class _FirstHead(_Adapter):
         return log[0].id if log else ROOT_REVISION
 
 
+class _ParentAsRevision(_Adapter):
+    """Returns a revision's parent from revision(), as an off-by-one slot lookup would."""
+
+    def revision(self, show_id: str, revision_id: str) -> Revision:
+        parent = super().revision(show_id, revision_id).parent
+        return (
+            super().revision(show_id, parent) if parent else super().revision(show_id, revision_id)
+        )
+
+
+class _NoRevisionLookup(_Adapter):
+    """Stands for a backend written before revision() was part of the protocol."""
+
+    def revision(self, show_id: str, revision_id: str) -> Revision:
+        raise NotImplementedError(f"revision({show_id!r}, {revision_id!r})")
+
+
 class _EmptyForMissingBlobs(_Adapter):
     def blob(self, show_id: str, digest: str) -> bytes:
         try:
@@ -246,6 +266,8 @@ class _CutsPaths(_Adapter):
         (_ListsTriedShows, "failed_commit_changes_nothing"),
         (_NewestFirst, "log_since_is_ordered"),
         (_FirstHead, "head_matches_log"),
+        (_ParentAsRevision, "revision_matches_log"),
+        (_NoRevisionLookup, "revision_matches_log"),
         (_EmptyForMissingBlobs, "blob_reads_are_verified"),
         (_SharedBlobs, "ids_are_never_trusted"),
         (_KeyErrors, "errors_are_storage_errors"),

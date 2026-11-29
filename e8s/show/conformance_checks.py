@@ -1,5 +1,5 @@
 """
-conformance_checks.py --- the ten storage rules every repository backend must keep
+conformance_checks.py --- the eleven storage rules every repository backend must keep
 
 Contains:
     one_winner_per_parent(): checks that one commit lands per parent, racing writers included
@@ -7,6 +7,7 @@ Contains:
     failed_commit_changes_nothing(): checks that a refused commit leaves every read unchanged
     log_since_is_ordered(): checks that log() is oldest first and log(since=) returns the rest
     head_matches_log(): checks that the head is always the last log entry
+    revision_matches_log(): checks that revision() returns each log entry and refuses the rest
     blob_reads_are_verified(): checks blob bytes against digests and missing blobs fail closed
     ids_are_never_trusted(): checks malformed IDs and other shows' revisions and blobs are refused
     errors_are_storage_errors(): checks every failure is a library error with a message and hint
@@ -268,6 +269,18 @@ def head_matches_log(backend: RepositoryBackend) -> None:
     require(
         "shows() does not list exactly the shows written", holds=shows == [SHOW_ID, OTHER_SHOW_ID]
     )
+
+
+def revision_matches_log(backend: RepositoryBackend) -> None:
+    """Checks that revision() returns each log entry and refuses IDs the show does not hold."""
+    _history(backend, SHOW_ID, HISTORY)
+    other = _history(backend, OTHER_SHOW_ID, 1)
+    for position, revision in enumerate(backend.log(SHOW_ID)):
+        found = backend.revision(SHOW_ID, revision.id)
+        require(f"revision() of log entry {position} is not that entry", holds=found == revision)
+    foreign = other[0].revision.id
+    for bad in (UNKNOWN_ID, foreign, foreign.upper(), "../" + foreign[3:], ""):
+        raised(UnknownRefError, partial(backend.revision, SHOW_ID, bad), f"revision({bad!r})")
 
 
 def blob_reads_are_verified(backend: RepositoryBackend) -> None:

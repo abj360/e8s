@@ -505,6 +505,7 @@ PUBLIC_API: tuple[tuple[str, str, str], ...] = (
     ("require_size", "e8s._core.core", "require_size"),
     ("revalidate", "e8s.show.revalidate", "revalidate"),
     ("revert", "e8s.show.history", "revert"),
+    ("revision_in_log", "e8s.show.backend", "revision_in_log"),
     ("ripple", "e8s.choreo.paths", "ripple"),
     ("rose_points", "e8s.choreo.form_fns", "rose_points"),
     ("rotate", "e8s.choreo.set_transforms", "rotate"),

@@ -21,6 +21,7 @@ from e8s.show.backend import (
     REVISION_ID_PATTERN,
     conflict_error,
     history_too_long_error,
+    revision_in_log,
     unknown_revision_error,
 )
 from e8s.show.backend_checks import (
@@ -38,7 +39,6 @@ from e8s.show.backend_checks import (
     require_plain_folders,
     require_readable_sizes,
     require_sent_blob_digests,
-    require_slot_record,
 )
 from e8s.show.blob_checks import require_unsent_blobs, stored_blob
 from e8s.show.commit_writes import (
@@ -62,6 +62,7 @@ from e8s.show.layout1 import BLOB_MAX_BYTES, TREE_MAX_BYTES
 from e8s.show.legacy_checks import require_legacy_bound_at, require_legacy_prefix
 from e8s.show.manifests import Manifest, stored_manifest
 from e8s.show.show_folders import SHOW_FOLDER_PATTERN, show_folder
+from e8s.show.slot_chain import ShowSlots, landed_revision, slots_after
 from e8s.show.stale_temps import remove_stale_temps_before
 from e8s.show.storage import ROOT_REVISION
 from e8s.show.torn_reads import is_unfinished_json, is_unfinished_line, read_settled
@@ -290,18 +291,41 @@ class FileBackend:
         more than MAX_REVISIONS revisions is refused.
         """
         with mapped_io(show_id, self._folder(show_id)):
-            self._check_manifest(show_id)
-            last, head = self._head(show_id)
-            self._require_legacy_bound(show_id, last)
-            if last > MAX_REVISIONS:
-                raise history_too_long_error(show_id, MAX_REVISIONS)
+            last, head = self._checked_head(show_id)
             if since == head:
                 return []
             first = 0 if since == ROOT_REVISION else self._landed_seq(show_id, since, last)
-            landed = self._slots_after(show_id, first, last, since)
+            budget = ReadBudget(show_id, LOG_READ_MAX_BYTES)
+            landed = slots_after(self._slots(show_id, budget), first, last, since)
             if first < self._legacy_before(show_id) - FIRST_SEQ:
                 self._require_legacy_prefix(show_id, landed if first == 0 else None)
             return landed
+
+    def _checked_head(self, show_id: str) -> tuple[int, str]:
+        """Finds the last slot and its revision, refusing a history over MAX_REVISIONS."""
+        self._check_manifest(show_id)
+        last, head = self._head(show_id)
+        self._require_legacy_bound(show_id, last)
+        if last > MAX_REVISIONS:
+            raise history_too_long_error(show_id, MAX_REVISIONS)
+        return last, head
+
+    def revision(self, show_id: str, revision_id: str) -> Revision:
+        """Returns one landed revision, read from its record, its slot and the slot before.
+
+        Each is checked as log() checks that slot. A revision no slot holds is looked up in log(),
+        so it fails as a log lookup does.
+        """
+        with mapped_io(show_id, self._folder(show_id)):
+            last = self._checked_head(show_id)[0]
+            if self._has_record(show_id, revision_id):
+                record = self._record(show_id, revision_id)
+                found = landed_revision(self._slots(show_id), record, last)
+                if found is not None:
+                    if record.seq < self._legacy_before(show_id):
+                        self._require_legacy_prefix(show_id)
+                    return found
+        return revision_in_log(show_id, self.log(show_id), revision_id)
 
     def _landed_seq(self, show_id: str, revision_id: str, last: int) -> int:
         """Returns the slot number of a landed revision, read from its record and its slot."""
@@ -328,29 +352,22 @@ class FileBackend:
             raise missing_file(show_id, path, "the head slot names a revision that has no record")
         return False
 
-    def _slots_after(self, show_id: str, first: int, last: int, parent: str) -> list[Revision]:
-        """Reads slots `first + 1` to `last`, checking each against its parent and its record."""
-        budget = ReadBudget(show_id, LOG_READ_MAX_BYTES)
-        landed: list[Revision] = []
-        for seq in range(first + 1, last + 1):
-            revision = self._read_slot(show_id, seq, budget, is_last=seq == last)
-            path = self._slot_path(show_id, seq)
-            if revision.parent != parent:
-                raise corrupt(show_id, path, "slot's parent is not the revision of the slot before")
-            self._check_slot_record(show_id, path, seq, revision, budget)
-            landed.append(revision)
-            parent = revision.id
-        return landed
-
-    def _check_slot_record(
-        self, show_id: str, path: Path, seq: int, revision: Revision, budget: ReadBudget
-    ) -> None:
-        """Requires the slot's revision to have a record that holds the same revision and seq."""
-        if lstat_mode(show_id, self._record_path(show_id, revision.id)) is None:
-            raise missing_file(show_id, path, "slot names a revision that has no record")
-        require_slot_record(
-            show_id, path, seq, revision, self._record(show_id, revision.id, budget)
+    def _slots(self, show_id: str, budget: ReadBudget | None = None) -> ShowSlots:
+        """Binds the slot and record reads of one show, spending `budget` when given."""
+        return ShowSlots(
+            show_id,
+            partial(self._slot_path, show_id),
+            lambda seq, is_last: self._read_slot(show_id, seq, budget, is_last=is_last),
+            partial(self._record_if_present, show_id, budget),
         )
+
+    def _record_if_present(
+        self, show_id: str, budget: ReadBudget | None, revision_id: str
+    ) -> Record | None:
+        """Reads a revision record, or returns None when the revision has no record file."""
+        if lstat_mode(show_id, self._record_path(show_id, revision_id)) is None:
+            return None
+        return self._record(show_id, revision_id, budget)
 
     def _record(self, show_id: str, revision_id: str, budget: ReadBudget | None = None) -> Record:
         """Reads a revision record, checking it names itself and that its ID is verified."""
@@ -404,9 +421,10 @@ class FileBackend:
             self._require_unsent_blobs(show_id, revision.parent, tree, blobs)
             self._prepare(show_id)
             remove_stale_temps_before(show_id, self.root / TEMP_DIR, revision.at)
-            self._store_blobs(show_id, blobs)
-            self._store_record(show_id, revision, seq, tree)
             folder = self._folder(show_id)
+            store_blobs(self._placer, show_id, folder / OBJECT_DIR, blobs)
+            record = record_bytes(revision, seq, tree)
+            store_record(self._placer, show_id, self._record_path(show_id, revision.id), record)
             flush_directories(folder / OBJECT_DIR, folder / RECORD_DIR)
             try:
                 self._claim_slot(show_id, revision, seq)
@@ -464,17 +482,6 @@ class FileBackend:
             return
         write_layout_file(self.root, show_id, self._placer)
         self._has_layout = True
-
-    def _store_blobs(self, show_id: str, blobs: Mapping[str, bytes]) -> None:
-        """Stores each blob, keeping one already there only when it holds the same bytes."""
-        store_blobs(self._placer, show_id, self._folder(show_id) / OBJECT_DIR, blobs)
-
-    def _store_record(
-        self, show_id: str, revision: Revision, seq: int, tree: Mapping[str, str]
-    ) -> None:
-        """Places the revision record, or checks the one an identical commit placed first."""
-        record = record_bytes(revision, seq, tree)
-        store_record(self._placer, show_id, self._record_path(show_id, revision.id), record)
 
     def _claim_slot(self, show_id: str, revision: Revision, seq: int) -> None:
         """Claims slot `seq`; a later slot without this one is a gap and is never refilled."""

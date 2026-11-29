@@ -8,10 +8,10 @@ Contains:
         legacy_digest for the v0.4.0 fixture, and fsck accepts them
     test_regression_a_tampered_legacy_prefix_is_refused: refuses a manifest whose legacy keys
         were edited (legacy_before up or down, at the slot after the last, count, digest, a key
-        alone) on log and on a tree of a legacy revision, on head where the keys disagree, and
-        reports it in fsck
+        alone) on log, on the tree and on revision() of a legacy revision, on head where the keys
+        disagree, and reports it in fsck
     test_regression_a_swapped_legacy_record_is_caught_by_the_digest: refuses a legacy slot and
-        record replaced by another revision whose ID cannot be checked
+        record replaced by another revision whose ID cannot be checked, in log, tree and revision
 """
 
 import json
@@ -90,6 +90,7 @@ def test_regression_a_tampered_legacy_prefix_is_refused(tmp_path: Path, name: st
     logged = f"{history[1].id}.json" if name == "down-consistent" else "show.json"
     _expect_corrupt(lambda: FileBackend(target).log(LEGACY_SHOW), logged)
     _expect_corrupt(lambda: FileBackend(target).tree(LEGACY_SHOW, history[0].id))
+    _expect_corrupt(lambda: FileBackend(target).revision(LEGACY_SHOW, history[0].id))
     if is_structural:
         _expect_corrupt(lambda: FileBackend(target).head(LEGACY_SHOW))
     findings = fsck(target).findings
@@ -110,5 +111,6 @@ def test_regression_a_swapped_legacy_record_is_caught_by_the_digest(tmp_path: Pa
     slot.write_bytes(jcs(forged.to_json()) + b"\n")
     _expect_corrupt(lambda: FileBackend(target).log(LEGACY_SHOW))
     _expect_corrupt(lambda: FileBackend(target).tree(LEGACY_SHOW, forged.id))
+    _expect_corrupt(lambda: FileBackend(target).revision(LEGACY_SHOW, forged.id))
     findings = fsck(target).findings
     assert any(f.code == "BAD_RECORD" and f.path.endswith("show.json") for f in findings)

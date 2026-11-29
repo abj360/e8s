@@ -1117,6 +1117,7 @@
       "commit": "(self, show_id: str, revision: e8s.show.history_models.Revision, tree: collections.abc.Mapping[str, str], blobs: collections.abc.Mapping[str, bytes]) -> None",
       "head": "(self, show_id: str) -> str",
       "log": "(self, show_id: str, *, since: str = '') -> list[e8s.show.history_models.Revision]",
+      "revision": "(self, show_id: str, revision_id: str) -> e8s.show.history_models.Revision",
       "shows": "(self) -> list[str]",
       "tree": "(self, show_id: str, revision_id: str) -> collections.abc.Mapping[str, str]"
     }
@@ -1847,6 +1848,7 @@
   "require_size": "(requested: int, cap: int, *, what: str, error: type[e8s.core.errors.E8sError] = ...) -> None",
   "revalidate": "(previous: e8s.core.validation.ValidationReport, before: e8s.show.models.Show, after: e8s.show.models.Show) -> e8s.core.validation.ValidationReport",
   "revert": "(ws: e8s.show.workspace.Workspace, revision_id: str, at: datetime.datetime) -> e8s.show.history_models.Revision",
+  "revision_in_log": "(show_id: str, log: list[e8s.show.history_models.Revision], revision_id: str) -> e8s.show.history_models.Revision",
   "ripple": "(spec: e8s.choreo.path_models.TransitionSpec, ordered_sel: Sel, total: float, curve: Literal['linear', 'ease_in', 'ease_out', 'ease_in_out'] = 'linear', *, force: bool = False) -> e8s.choreo.path_models.TransitionSpec",
   "rose_points": "(params: collections.abc.Mapping[str, Any], n: int) -> Points",
   "rotate": "(obj: T, deg: Degrees, about: About = 'center', sel: SetSelector = 'all', *, force: bool = False) -> T",

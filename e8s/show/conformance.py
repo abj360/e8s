@@ -19,6 +19,7 @@ from e8s.show.conformance_checks import (
     long_names,
     one_winner_per_parent,
     read_your_writes,
+    revision_matches_log,
     unicode_and_case_paths,
 )
 from e8s.show.conformance_steps import BrokenRuleError
@@ -32,6 +33,7 @@ _CHECKS: tuple[tuple[str, Check], ...] = (
     ("failed_commit_changes_nothing", failed_commit_changes_nothing),
     ("log_since_is_ordered", log_since_is_ordered),
     ("head_matches_log", head_matches_log),
+    ("revision_matches_log", revision_matches_log),
     ("blob_reads_are_verified", blob_reads_are_verified),
     ("ids_are_never_trusted", ids_are_never_trusted),
     ("errors_are_storage_errors", errors_are_storage_errors),
@@ -66,7 +68,7 @@ def check_backend(make_backend: Callable[[], RepositoryBackend]) -> ConformanceR
     >>> from e8s.show.memory_backend import InMemoryRepository
     >>> report = check_backend(lambda: InMemoryRepository().backend)
     >>> report.failed, len(report.passed)
-    ((), 10)
+    ((), 11)
     """
     passed: list[str] = []
     failed: list[tuple[str, str]] = []

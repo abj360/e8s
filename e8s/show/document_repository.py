@@ -27,7 +27,6 @@ from e8s.show.backend import (
     RepositoryBackend,
     conflict_error,
     digest,
-    unknown_revision_error,
 )
 from e8s.show.decode_cache import DecodeCache
 from e8s.show.documents import (
@@ -138,6 +137,20 @@ def require_new_show_id(show_id: str) -> None:
         raise refusal
 
 
+def _require_revision_lookup(backend: object) -> None:
+    """Refuses a backend written before revision() joined the protocol, naming the fix."""
+    if callable(getattr(backend, "revision", None)):
+        return
+    name = type(backend).__name__
+    raise StorageError(
+        f"backend {name} has no revision() method",
+        hint="add revision(show_id, revision_id); a backend with no faster lookup can return"
+        " revision_in_log(show_id, self.log(show_id), revision_id)",
+        context={"backend": name},
+        code=ErrorCode.STORAGE,
+    )
+
+
 class DocumentRepository:
     """Implements Repository over a backend that stores revisions, trees and blobs.
 
@@ -150,6 +163,7 @@ class DocumentRepository:
     """
 
     def __init__(self, backend: RepositoryBackend):
+        _require_revision_lookup(backend)
         self._backend = backend
         self._decode_cache = DecodeCache()
         self._encode_cache = EncodeCache()
@@ -177,13 +191,14 @@ class DocumentRepository:
     def get_revision(self, show_id: str, revision_id: str) -> Revision:
         """Returns one revision, raising UnknownRefError with close matches.
 
-        The cost grows with the history; reads and writes at the head never call this.
+        The backend reads it without reading the log, so the cost does not grow with the
+        history. An unknown revision, and one whose record names a slot that does not hold it,
+        read the whole log, so they fail as a log lookup does, close matches included. Damage to
+        the revision's own slot or record fails CORRUPT or TORN_SLOT; damage elsewhere is
+        reported by revisions() and fsck, not here.
         """
-        log = self.revisions(show_id)
-        for revision in log:
-            if revision.id == revision_id:
-                return revision
-        raise unknown_revision_error(show_id, revision_id, [r.id for r in log])
+        _require_show_id(show_id)
+        return self._backend.revision(show_id, revision_id)
 
     def _tree(self, show_id: str, revision: str | None) -> Mapping[str, str]:
         rev = self.head(show_id) if revision is None else revision
