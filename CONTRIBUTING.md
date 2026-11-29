@@ -58,11 +58,13 @@ docker compose -f docker/docker-compose.yml up --build
 | Property (Hypothesis) | `tests/property/`                         | `uv run pytest tests/property` |
 | Golden replays        | `tests/golden/`                           | `uv run pytest -m golden`      |
 | Doctests              | every public function                     | included in `uv run pytest`    |
+| Benchmarks            | `tests/bench/`                            | `uv run nox -s bench`          |
 
 - Tests assert real behavior and must be able to fail. Mocks must be able to fail too.
 - Every bug fix starts with a failing regression test whose name begins with `test_regression_`. Never delete it.
 - Golden fixtures change only on purpose: `E8S_UPDATE_GOLDEN=1 uv run pytest -m golden`, then a human reviews the diff.
 - Warnings are errors.
+- A benchmark row that gates on an absolute wall-clock budget multiplies that budget by a runner factor: the session times the fixed workload in `tests/bench/runner_scale.py` and divides by the time recorded on the reference machine in `tests/bench/runner_reference.json`. The factor is never below 1.0; above 3.0 the gating rows fail. Ratio rows and recorded targets are not scaled. The summary prints the factor and each scaled budget. After changing the workload, bump `WORKLOAD_VERSION` and re-record on the reference machine: `uv run python tests/bench/runner_scale.py --record "<machine description>"`.
 - Branch coverage of `e8s` has a floor in `COVERAGE_FLOOR` in `noxfile.py`, enforced by `nox -s tests`: 96% (measured 96.34% on 2026-11-14, rounded down). The floor never decreases: raise it when coverage rises, and add tests instead of lowering it.
 
 ## Pre-merge checklist
