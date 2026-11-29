@@ -8,10 +8,16 @@ Contains:
     record_bytes(): encodes a revision record: the revision, its slot number and its tree
     flush_directories(): flushes each folder so the names placed in it survive power loss
     place_file(): writes bytes to a temp file and links it under a name that never gets replaced
+    rename_file(): writes bytes to a temp file beside a name and renames it there, never replacing
     PROBE_SUFFIX: ends the name the hard-link probe links its temp file under
+    RENAME_PROBE_SUFFIX: ends the name the exclusive-rename probe renames its temp file to
     TORN_IN_PLACE_HINT: tells the caller how to clear a blob or record a stopped commit left torn
     links_work(): probes once whether the file system under the temp folder can hard-link
-    FilePlacer: places files by hard link, or by exclusive create where links do not work
+    renames_work(): probes once whether the file system under the temp folder renames exclusively
+    PlaceMode: names how files are placed: by hard link, exclusive rename or exclusive create
+    probed_mode(): picks the first way of placing files that the file system supports
+    FilePlacer: places files by hard link, exclusive rename or exclusive create, the first that
+        works
     PLACE_ATTEMPTS: caps how often a name freed by another writer's failed write is placed again
     place_or_check(): places a file, or checks the one another writer placed, placing it again
         when that writer freed the name
@@ -20,15 +26,17 @@ Contains:
     store_record(): places a revision record, or checks the one an identical commit placed first
 """
 
+import os
 from collections.abc import Callable, Mapping
 from datetime import timedelta
+from enum import Enum
 from functools import partial
 from pathlib import Path
 
 from e8s.core.canonical import jcs
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import StorageError
-from e8s.show import durable_io, durable_reads
+from e8s.show import durable_io, durable_reads, exclusive_rename
 from e8s.show.backend_checks import GC_CALL, corrupt, require_blob_digest
 from e8s.show.document_dump import dump_json
 from e8s.show.fsck_findings import UNREACHABLE
@@ -46,6 +54,7 @@ from e8s.show.torn_reads import is_short_of, read_settled
 
 STALE_TEMP_AGE = timedelta(hours=24)
 PROBE_SUFFIX = ".link-probe"
+RENAME_PROBE_SUFFIX = ".rename-probe"
 TORN_IN_PLACE_HINT = (
     "a commit that stopped while writing this file can leave it so; run fsck(root): if it lists "
     f"the file at the error's path as {UNREACHABLE}, {GC_CALL} removes it once it is a day old, "
@@ -87,6 +96,52 @@ def place_file(temp_folder: Path, show_id: str, target: Path, data: bytes) -> bo
         durable_io.remove_file(temp)
 
 
+def _discard_temp(temp: Path) -> None:
+    """Removes a temp file this writer did not publish, leaving it to gc while it is held.
+
+    A scanner that holds the file makes Windows refuse the removal for a moment; the temp file is
+    never read, so gc removes it once it is old. Any other refusal raises.
+    """
+    try:
+        durable_io.remove_file(temp)
+    except PermissionError as error:
+        if not exclusive_rename.is_held(error):
+            raise
+
+
+def rename_file(show_id: str, target: Path, data: bytes) -> bool | None:
+    """Writes `data` to a temp file beside `target`, flushes it and renames it to `target`.
+
+    The rename never replaces an entry, so the name shows nothing or the whole file. A writer
+    that stops first leaves only the temp file, which gc removes once it is old; a name that
+    turns out taken, or a rename the system cannot make, removes it at once, unless a scanner
+    holds it on Windows, which leaves it to gc.
+
+    Args:
+        show_id: Show the write belongs to, named in errors.
+        target: New name for the file; an entry already there is never replaced.
+        data: Bytes to write.
+
+    Returns:
+        is_placed: True when the name was free and now holds the bytes, False when it was taken,
+            None when the system or file system has no exclusive rename, which placed nothing.
+    """
+    with durable_io.mapped_io(show_id, target):
+        descriptor, temp = exclusive_rename.open_temp(target.parent)
+        is_placed: bool | None = None
+        try:
+            try:
+                durable_io.write_new(descriptor, temp, data)
+                durable_io.flush_file(descriptor)
+            finally:
+                os.close(descriptor)
+            is_placed = exclusive_rename.rename_new(temp, target)
+        finally:
+            if is_placed is not True:
+                _discard_temp(temp)
+        return is_placed
+
+
 def links_work(temp_folder: Path, show_id: str) -> bool:
     """Probes whether the file system under `temp_folder` can hard-link, with one link.
 
@@ -108,17 +163,75 @@ def links_work(temp_folder: Path, show_id: str) -> bool:
         durable_io.remove_file(probe)
 
 
-class FilePlacer:
-    """Places files under names that are never replaced, by hard link or by exclusive create.
+def renames_work(temp_folder: Path, show_id: str) -> bool:
+    """Probes whether the file system under `temp_folder` renames exclusively, with one rename.
 
-    The first placement probes the file system once. Where it can hard-link, each file is written
-    to a temp file and linked into place, so it appears whole. Where it cannot, each file is
-    created in place with an exclusive create and written in one call, so readers reread a file
-    they find empty or cut short. A link refused later, as where a folder sits on another mount,
-    switches the placer to exclusive creates too.
+    Args:
+        temp_folder: Existing folder that holds the temp files; the probe leaves nothing in it.
+        show_id: Show the commit belongs to, named in errors.
+
+    Returns:
+        has_renames: False when the system or file system has no exclusive rename; any other
+            failure raises.
+    """
+    probe = durable_io.write_temp(temp_folder, b"")
+    renamed = probe.with_name(probe.name + RENAME_PROBE_SUFFIX)
+    try:
+        with durable_io.mapped_io(show_id, renamed):
+            return exclusive_rename.rename_new(probe, renamed) is not None
+    finally:
+        durable_io.remove_file(renamed)
+        durable_io.remove_file(probe)
+
+
+class PlaceMode(Enum):
+    """Names how a placer puts a file under a name that is never replaced.
+
+    LINK and RENAME show a name only once its file is whole. CREATE creates the file under its
+    name and then writes it, so a reader may find it empty or cut short for a moment and a
+    writer that stops in between leaves it so; it is used only where neither of the others
+    works.
+    """
+
+    LINK = "link"
+    RENAME = "rename"
+    CREATE = "create"
+
+
+def probed_mode(temp_folder: Path, show_id: str) -> PlaceMode:
+    """Picks the first way of placing files the file system under `temp_folder` supports.
+
+    Args:
+        temp_folder: Existing folder that holds the temp files; the probes leave nothing in it.
+        show_id: Show the commit belongs to, named in errors.
+
+    Returns:
+        mode: LINK where hard links work, else RENAME where an exclusive rename works, else
+            CREATE.
+
+    >>> import tempfile
+    >>> with tempfile.TemporaryDirectory() as folder:
+    ...     probed_mode(Path(folder), "show_1")
+    <PlaceMode.LINK: 'link'>
+    """
+    if links_work(temp_folder, show_id):
+        return PlaceMode.LINK
+    if renames_work(temp_folder, show_id):
+        return PlaceMode.RENAME
+    return PlaceMode.CREATE
+
+
+class FilePlacer:
+    """Places files under names that are never replaced, whole wherever the system allows.
+
+    The first placement probes the file system once and takes the first way that works: a hard
+    link of a temp file written in the temp folder; else an exclusive rename of a temp file
+    written beside the name; else an exclusive create of the file under its name, written in
+    one call, which readers reread while they find it empty or cut short. A way refused later,
+    as where a folder sits on another mount, moves the placer down to the next one.
 
     Attributes:
-        temp_folder: Folder that holds the temp files and the probe.
+        temp_folder: Folder that holds the probes and the temp files of hard links.
 
     >>> import tempfile
     >>> with tempfile.TemporaryDirectory() as folder:
@@ -130,7 +243,7 @@ class FilePlacer:
 
     def __init__(self, temp_folder: Path) -> None:
         self.temp_folder = temp_folder
-        self._has_links: bool | None = None
+        self._mode: PlaceMode | None = None
 
     def place(self, show_id: str, target: Path, data: bytes) -> bool:
         """Writes `data` under `target` unless the name is taken.
@@ -143,13 +256,18 @@ class FilePlacer:
         Returns:
             is_placed: True when the name was free and now holds the bytes.
         """
-        if self._has_links is None:
-            self._has_links = links_work(self.temp_folder, show_id)
-        if self._has_links:
+        if self._mode is None:
+            self._mode = probed_mode(self.temp_folder, show_id)
+        if self._mode is PlaceMode.LINK:
             is_placed = place_file(self.temp_folder, show_id, target, data)
             if is_placed is not None:
                 return is_placed
-            self._has_links = False
+            self._mode = PlaceMode.RENAME
+        if self._mode is PlaceMode.RENAME:
+            is_placed = rename_file(show_id, target, data)
+            if is_placed is not None:
+                return is_placed
+            self._mode = PlaceMode.CREATE
         with durable_io.mapped_io(show_id, target):
             return durable_io.create_new(target, data)
 

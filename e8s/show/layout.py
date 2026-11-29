@@ -31,6 +31,7 @@ from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import SchemaError, StorageError, VersionError
 from e8s.core.strict_json import parse_strict_json
 from e8s.show.document_dump import dump_json
+from e8s.show.durable_io import TEMP_PREFIX
 from e8s.show.durable_reads import read_capped
 from e8s.show.layout1 import LINK_DIR, ROOT_LINK
 from e8s.show.torn_reads import FSCK_REPAIR_CALL, is_short_of, is_unfinished_json, read_settled
@@ -133,12 +134,16 @@ def _is_legacy_show_dir(entry: os.DirEntry[str]) -> bool:
     )
 
 
-def _is_store_dir(entry: os.DirEntry[str]) -> bool:
-    """Tells the folders a root holds before its first show: temp files and assets.
+def _is_store_entry(entry: os.DirEntry[str]) -> bool:
+    """Tells the entries a root holds before its first show: temp folders, temp files, assets.
 
-    A first commit creates `tmp/` just before it links the layout file, and the asset store,
-    which shares the root, creates `tmp/` and `assets/` on its first put.
+    A first commit creates `tmp/` just before it places the layout file, and the asset store,
+    which shares the root, creates `tmp/` and `assets/` on its first put. Where the file system
+    cannot hard-link, the layout file is written to a temp file in the root and renamed into
+    place, so a writer that stopped first leaves that temp file.
     """
+    if entry.name.startswith(TEMP_PREFIX):
+        return entry.is_file(follow_symlinks=False)
     return entry.name in {TEMP_DIR, ASSET_DIR} and entry.is_dir(follow_symlinks=False)
 
 
@@ -165,7 +170,7 @@ def _unversioned_layout(root: Path) -> int:
             return _declared_layout(root, root / LAYOUT_FILE)
         if any(_is_legacy_show_dir(entry) for entry in stored):
             return LEGACY_LAYOUT
-        if all(_is_store_dir(entry) for entry in stored):
+        if all(_is_store_entry(entry) for entry in stored):
             return CURRENT_LAYOUT
     raise _corrupt(root, f"no {LAYOUT_FILE} and no layout-1 show folders")
 

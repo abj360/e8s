@@ -87,16 +87,19 @@ def _is_name_too_long(error: OSError, path: str) -> bool:
 def _storage_error(show_id: str, error: OSError, fallback: Path, *, is_link: bool) -> StorageError:
     path = str(error.filename or fallback)
     context: dict[str, object] = {"path": path, "errno": error.errno}
+    if error.filename2:
+        context["other_path"] = str(error.filename2)
+    winerror = getattr(error, "winerror", None)
+    if winerror is not None:
+        context["winerror"] = winerror
     if show_id:
         context["show"] = show_id
     owner = f" of {show_id}" if show_id else ""
     if _is_name_too_long(error, path):
-        winerror = getattr(error, "winerror", None)
         return StorageError(
             f"name too long{' for ' + show_id if show_id else ''}: {path}",
             hint="use a shorter show ID or a repository root with a shorter path",
-            context={**context, "errno": errno.ENAMETOOLONG}
-            | ({"winerror": winerror} if winerror is not None else {}),
+            context={**context, "errno": errno.ENAMETOOLONG},
             code=ErrorCode.NAME_TOO_LONG,
         )
     if is_link and (isinstance(error, PermissionError) or error.errno in NO_HARDLINK_ERRNOS):
@@ -117,6 +120,9 @@ def _storage_error(show_id: str, error: OSError, fallback: Path, *, is_link: boo
 @contextmanager
 def mapped_io(show_id: str, path: Path, *, is_link: bool = False) -> Iterator[None]:
     """Turns an OSError raised inside the block into a StorageError with a code and hint.
+
+    The error's context names the path, the second path of a two-path call such as a rename or
+    link, the errno and, on Windows, the winerror, so a failure names the call that raised.
 
     Args:
         show_id: Show the block works on; empty for a repository-wide call, which leaves it out.
@@ -319,12 +325,12 @@ def write_new(descriptor: int, target: Path, data: bytes) -> None:
 def create_new(target: Path, data: bytes) -> bool:
     """Creates `target`, which must not exist, writes `data` in one call and flushes it.
 
-    A file system without hard links places files this way. Until the write returns, a reader
-    can find the file empty, so readers of such files reread them. A write that fails, or writes
-    less than `data`, removes the file it created and raises: only a shorter start was ever in
-    place, which no reader accepts. Once every byte is written a reader may already rely on the
-    file, so a failing flush keeps it and raises; so does an interruption of the write, which may
-    have written every byte.
+    A file system with neither hard links nor an exclusive rename places files this way. Until
+    the write returns, a reader can find the file empty, so readers of such files reread them. A
+    write that fails, or writes less than `data`, removes the file it created and raises: only a
+    shorter start was ever in place, which no reader accepts. Once every byte is written a reader
+    may already rely on the file, so a failing flush keeps it and raises; so does an interruption
+    of the write, which may have written every byte.
 
     Args:
         target: New name for the file; a file or link already there is never replaced.

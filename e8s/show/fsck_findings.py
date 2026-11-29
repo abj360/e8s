@@ -20,15 +20,18 @@ Contains:
     relative_path(): names a path under the root relative to it, with `/` separators
     is_plain_folder(): tells whether an lstat result is a folder and not a link or junction
     is_torn_manifest(): tells whether manifest bytes are a shorter start of a show's manifest
+    report_temp(): reports a temp-named entry, returning a temp file a writer left behind
 """
 
 import os
 import re
 import stat
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
+from e8s.show.durable_io import is_stale_temp
 from e8s.show.durable_reads import is_redirect
 from e8s.show.show_folders import show_folder
 from e8s.show.storage_models import FsckFinding
@@ -120,6 +123,35 @@ class Leftover(NamedTuple):
     info: os.stat_result
 
 
+def report_temp(
+    path: Path,
+    info: os.stat_result,
+    cutoff: datetime | None,
+    report: Callable[[str, Path, str], None],
+) -> Leftover | None:
+    """Reports a temp-named entry: a temp file a writer left, or an entry that is no file.
+
+    A temp file younger than `cutoff` belongs to a writer that may still be running, so it is
+    neither reported nor returned.
+
+    Args:
+        path: The entry, whose name starts with TEMP_PREFIX.
+        info: The entry's lstat result.
+        cutoff: Moment before which a temp file counts as left behind; None reports every one.
+        report: Records a finding: its code, path and message.
+
+    Returns:
+        temp: The temp file reported as STALE_TEMP, which a clean-up may remove, or None.
+    """
+    if not stat.S_ISREG(info.st_mode):
+        report(UNKNOWN_FILE, path, "has a temp file's name but is not a regular file")
+        return None
+    if cutoff is not None and not is_stale_temp(path.name, info, cutoff):
+        return None
+    report(STALE_TEMP, path, "temp file a writer left behind")
+    return Leftover(path, info)
+
+
 class Repairable(NamedTuple):
     """Holds a torn file a repair may remove, and the checks it must still pass when removed.
 
@@ -149,6 +181,7 @@ class ShowScan(NamedTuple):
         repairable: Torn files a repair may remove: a torn last slot after an intact slot, and a
             torn manifest of a show with no slot.
         last_seq: Number of the last slot, 0 before the first.
+        temps: Temp files a writer left in the show folder or its subfolders, reported as stale.
     """
 
     folder: Path
@@ -158,6 +191,7 @@ class ShowScan(NamedTuple):
     set_aside: list[Leftover]
     repairable: list[Repairable]
     last_seq: int
+    temps: list[Leftover]
 
     @property
     def is_failing(self) -> bool:

@@ -7,6 +7,7 @@ and every read is capped at a size before it allocates.
 Contains:
     READ_FLAGS: opens stored files without following symlinks or blocking on FIFOs
     SYMLINK_OPEN_ERRNOS: lists the errno values an O_NOFOLLOW open of a symlink raises
+    HELD_OPEN_PAUSES_S: sets the pause before each retry of an open Windows refused for a moment
     opened_capped(): opens a regular file of at most a given size for reading, never following a
         symlink
     read_capped(): reads a regular file of at most a given size, reporting problems through a hook
@@ -30,6 +31,7 @@ Contains:
 import errno
 import os
 import stat
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import BinaryIO
@@ -48,15 +50,31 @@ READ_FLAGS = (
 )
 # open(O_NOFOLLOW) on a symlink fails with ELOOP on Linux and macOS, EMLINK on FreeBSD.
 SYMLINK_OPEN_ERRNOS = frozenset({errno.ELOOP, errno.EMLINK})
+# Right after another process renames a file into place, Windows may refuse an open of it with
+# EACCES for a moment, while that process still holds it. An open refused so is tried again after
+# each pause, 0.425 s in all; one still refused then is a real refusal and raises.
+HELD_OPEN_PAUSES_S = (0.005, 0.02, 0.05, 0.1, 0.25)
 
 
 def _open_no_follow(path: Path, fail: Callable[[Path, str], Exception]) -> int:
-    try:
-        return os.open(path, READ_FLAGS)
-    except OSError as error:
-        if error.errno in SYMLINK_OPEN_ERRNOS:
-            raise fail(path, "file is a symbolic link") from error
-        raise
+    """Opens a stored file for reading; on Windows an open refused for a moment is tried again.
+
+    Every read of a stored file goes through here, so readers of a file another writer has just
+    renamed into place wait for it as long as HELD_OPEN_PAUSES_S allows, then raise the refusal.
+    """
+    pauses = iter(HELD_OPEN_PAUSES_S if IS_WINDOWS else ())
+    while True:
+        try:
+            return os.open(path, READ_FLAGS)
+        except PermissionError:
+            pause = next(pauses, None)
+            if pause is None:
+                raise
+            time.sleep(pause)
+        except OSError as error:
+            if error.errno in SYMLINK_OPEN_ERRNOS:
+                raise fail(path, "file is a symbolic link") from error
+            raise
 
 
 def _read_sized(

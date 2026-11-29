@@ -3,11 +3,15 @@
 """
 test_commit_writes.py --- tests how a layout-2 commit places its files, with and without hard links
 
+The flush-order, failed-flush and freed-name tests pin the in-place create, so they refuse
+exclusive renames as well as hard links.
+
 Contains:
     test_commit_lands_without_hard_links: stores and reads back a show where os.link fails with
         EPERM, trying a link only for the probe and leaving no temp file
     test_one_winner_without_hard_links: lands exactly one of eight racing threads in each of 200
         trials without hard links, every loser naming the winner
+    test_one_winner_creating_in_place: does the same where exclusive renames are refused too
     test_hard_links_are_probed_once_per_backend: probes on a backend's first commit only, with
         and without hard links
     test_failed_probe_fails_closed_and_is_tried_again: fails a commit whose probe link fails for
@@ -49,6 +53,7 @@ from e8s.show.file_backend import SLOT_DIGITS, FileBackend
 from e8s.show.history_models import Revision
 from e8s.show.layout import read_layout
 from e8s.show.show_folders import show_folder
+from tests.fixtures.no_hard_links import refuse_exclusive_renames
 
 AT = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 SHOW_ID = "unlinked"
@@ -97,6 +102,13 @@ def _without_hard_links(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
         raise PermissionError(errno.EPERM, "Operation not permitted")
 
     monkeypatch.setattr(os, "link", refuse)
+    return tried
+
+
+def _creating_in_place(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Refuses hard links and exclusive renames, so each file is created in place and written."""
+    tried = _without_hard_links(monkeypatch)
+    refuse_exclusive_renames(monkeypatch)
     return tried
 
 
@@ -160,7 +172,7 @@ def _race(root: Path, parent: str) -> list[tuple[bool, str]]:
         except ConflictError as error:
             outcomes.append((False, str(error.context["head"])))
         except E8sError as error:
-            outcomes.append((False, f"{error.code}: {error.message}"))
+            outcomes.append((False, f"{error.code}: {error.message} {error.context}"))
         else:
             outcomes.append((True, landed.id))
 
@@ -173,9 +185,8 @@ def _race(root: Path, parent: str) -> list[tuple[bool, str]]:
     return outcomes
 
 
-@pytest.mark.slow
-def test_one_winner_without_hard_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _without_hard_links(monkeypatch)
+def _require_one_winner_per_trial(tmp_path: Path) -> None:
+    """Races RACERS commits in each of RACE_TRIALS roots, requiring one winner each time."""
     for trial in range(RACE_TRIALS):
         root = tmp_path / str(trial)
         parent = ""
@@ -189,6 +200,18 @@ def test_one_winner_without_hard_links(tmp_path: Path, monkeypatch: pytest.Monke
         assert all(named == winners[0] for _, named in outcomes), (trial, outcomes)
         history = [revision.id for revision in FileBackend(root).log(SHOW_ID)]
         assert history == ([parent, winners[0]] if parent else [winners[0]]), trial
+
+
+@pytest.mark.slow
+def test_one_winner_without_hard_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _without_hard_links(monkeypatch)
+    _require_one_winner_per_trial(tmp_path)
+
+
+@pytest.mark.slow
+def test_one_winner_creating_in_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _creating_in_place(monkeypatch)
+    _require_one_winner_per_trial(tmp_path)
 
 
 def _probes(calls: list[tuple[str, ...]]) -> int:
@@ -303,7 +326,7 @@ def test_flush_order_is_the_same_without_hard_links(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     linked = _second_commit_writes(tmp_path / "linked", monkeypatch)
-    _without_hard_links(monkeypatch)
+    _creating_in_place(monkeypatch)
     unlinked = _second_commit_writes(tmp_path / "unlinked", monkeypatch)
     assert unlinked == [
         (PLACE, "objects"),
@@ -344,7 +367,7 @@ def test_first_commit_flushes_its_folders_before_the_slot_without_hard_links(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     linked = _first_commit_writes(tmp_path / "linked", monkeypatch)
-    _without_hard_links(monkeypatch)
+    _creating_in_place(monkeypatch)
     unlinked = _first_commit_writes(tmp_path / "unlinked", monkeypatch)
     assert _folders_before_the_slot(linked) == _chain("linked")
     assert _folders_before_the_slot(unlinked) == _chain("unlinked")
@@ -423,7 +446,7 @@ def test_regression_failed_flush_keeps_a_visible_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     """Keeps a file whose bytes were all written when its flush fails: a reader may rely on it."""
-    _without_hard_links(monkeypatch)
+    _creating_in_place(monkeypatch)
     history = VISIBLE_FILES[case](tmp_path, monkeypatch)
     assert len(history) == 2
 
@@ -479,7 +502,7 @@ def test_regression_name_freed_by_a_failed_writer_is_placed_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     """Places a file again when the writer that took its name failed and removed it."""
-    _without_hard_links(monkeypatch)
+    _creating_in_place(monkeypatch)
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
     freed = _freed_by_a_failed_writer(monkeypatch, _second_files()[kind], 1)
     landed = _landed(FileBackend(tmp_path), 2)
@@ -491,7 +514,7 @@ def test_regression_name_freed_by_a_failed_writer_is_placed_again(
 def test_name_freed_on_every_attempt_fails_with_a_retryable_io(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    _without_hard_links(monkeypatch)
+    _creating_in_place(monkeypatch)
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
     name = _second_files()[kind]
     backend = FileBackend(tmp_path)

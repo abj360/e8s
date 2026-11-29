@@ -4,10 +4,10 @@
 test_crash_repair_hints.py --- tests that a file a crashed writer left torn fails with a hint
 that names the repair, and that the repair works
 
-Without hard links a commit or an upgrade creates each file under its final name and then
-writes it, so one stopped in between leaves the file empty or cut short. Each test stops a real
-writer there, checks the CORRUPT error and its hint, then runs the call the hint spells, taken
-from the hint's own text.
+Where neither hard links nor exclusive renames work, a commit or an upgrade creates each file
+under its final name and then writes it, so one stopped in between leaves the file empty or cut
+short. Each test stops a real writer there, checks the CORRUPT error and its hint, then runs the
+call the hint spells, taken from the hint's own text.
 
 Contains:
     Crash: stops a writer the way a killed process does
@@ -78,6 +78,7 @@ from tests.fixtures.fsck_repos import (
     relative,
     show_path,
 )
+from tests.fixtures.no_hard_links import refuse_exclusive_renames
 
 pytestmark = pytest.mark.usefixtures("no_reread_pauses")
 
@@ -125,7 +126,7 @@ def _refuse_link(source: StrPath, _target: StrPath, **_options: bool) -> None:
 def _stopped_writing(
     run: Callable[[], object], is_target: Callable[[Path], bool], share: float
 ) -> None:
-    """Runs a writer without hard links and stops it inside the write of one file.
+    """Runs a writer without hard links or exclusive renames and stops it inside one file write.
 
     Args:
         run: The commit or upgrade to stop.
@@ -143,6 +144,7 @@ def _stopped_writing(
 
     with pytest.MonkeyPatch.context() as patches:
         patches.setattr(os, "link", _refuse_link)
+        refuse_exclusive_renames(patches)
         patches.setattr(durable_io, "write_new", stopping)
         with pytest.raises(Crash):
             run()

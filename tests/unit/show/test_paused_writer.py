@@ -3,9 +3,10 @@
 """
 test_paused_writer.py --- tests commits that meet a file another writer created but has not written
 
-Without hard links a writer creates each file under its final name and writes it with its next
-call. These tests stop one writer between the two calls, run a second commit against the empty
-file, and stand for the wait with a simulated clock, so no outcome depends on real timing.
+Where neither hard links nor an exclusive rename work, a writer creates each file under its final
+name and writes it with its next call. These tests stop one writer between the two calls, run a
+second commit against the empty file, and stand for the wait with a simulated clock, so no
+outcome depends on real timing.
 
 Contains:
     test_regression_writer_stalled_for_a_second_is_waited_for: lands one of two commits and gives
@@ -35,6 +36,7 @@ from e8s.show.file_backend import FileBackend
 from e8s.show.fsck import fsck
 from e8s.show.history_models import Revision
 from e8s.show.storage import ROOT_REVISION
+from tests.fixtures.no_hard_links import refuse_exclusive_renames
 
 AT = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 SHOW_ID = "paused"
@@ -96,10 +98,13 @@ class _StalledWriter:
 
 
 def _without_hard_links(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuses hard links and exclusive renames, so each file is created in place."""
+
     def refuse(_source: str | Path, _target: str | Path, **_kwargs: object) -> None:
         raise PermissionError(errno.EPERM, "Operation not permitted")
 
     monkeypatch.setattr(os, "link", refuse)
+    refuse_exclusive_renames(monkeypatch)
 
 
 def _change(parent: str, path: str) -> tuple[Revision, dict[str, str], dict[str, bytes]]:

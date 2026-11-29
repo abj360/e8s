@@ -1,9 +1,10 @@
 """
 torn_reads.py --- rereads a stored file that another writer may still be filling in place
 
-Where a file system cannot hard-link, a writer creates each file under its final name and then
-writes it, so a reader can find the file empty or cut short for a moment. A reader that finds such
-a file pauses and reads it again before it judges the file.
+Where a file system has neither hard links nor an exclusive rename, a writer creates each file
+under its final name and then writes it, so a reader can find the file empty or cut short for a
+moment; so can a reader of a file an older release or a stopped writer left that way. A reader
+that finds such a file pauses and reads it again before it judges the file.
 
 Contains:
     TORN_READ_PAUSES_S: sets the pause before each reread of a file that looks torn
