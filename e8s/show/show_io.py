@@ -68,18 +68,20 @@ def load_show_at(ws: Workspace, revision: str) -> Show:
             hint="save a show first with save_show()",
             context={"show": ws.show_id},
         )
-    _seed_encode_cache(ws, show)
+    _seed_encode_cache(ws, show, revision)
     return show
 
 
-def _seed_encode_cache(ws: Workspace, show: Show) -> None:
+def _seed_encode_cache(ws: Workspace, show: Show, revision: str) -> None:
     """Seeds the repository's encode cache with a show decoded from current-format documents.
 
-    A show migrated from an older format was not decoded from the stored bytes, so it is left
-    out.
+    The seed reads the tree of the revision the show was decoded at, never the workspace's
+    head: digests of another revision would be recorded under the show's objects, and a later
+    save of those objects would skip documents that differ. A show migrated from an older
+    format was not decoded from the stored bytes, so it is left out.
     """
     cache = encode_cache_of(ws.repo)
-    tree = ws.tree_at(ws.revision)
+    tree = ws.tree_at(revision)
     if cache is None or not isinstance(tree, LazyBlobs) or is_older_tree(tree):
         return
     cache.seed(show, tree, tree.digests)

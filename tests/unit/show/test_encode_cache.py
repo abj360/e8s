@@ -23,6 +23,9 @@ Contains:
         checked contents, so seeding them again encodes
     test_normalizing_check_finds_the_same_documents_with_and_without_a_cache: a non-canonical
         stored document is found by digest through a seeded cache and by bytes without one
+    test_regression_restoring_a_set_loaded_from_an_older_revision_is_saved: a set taken from
+        load_show_at of an older revision and put back into the head show lands as a new
+        revision whose tree equals a fresh encode
     test_encode_documents_returns_only_the_named_documents: picks documents out of their groups
     test_loaded_show_edited_at_one_spot_encodes_only_the_edited_set_documents: a show loaded
         through a fresh workspace and edited at one spot encodes only that set's documents; a
@@ -62,7 +65,7 @@ from e8s.show.integrity import LazyBlobs, blob_digest
 from e8s.show.memory_backend import InMemoryRepository
 from e8s.show.models import Show
 from e8s.show.set_keys import set_key
-from e8s.show.show_io import load_show, save_show
+from e8s.show.show_io import load_show, load_show_at, save_show
 from e8s.show.workspace import _normalizing_changes, open_workspace
 from tests.fixtures.generators import seeded_show
 
@@ -353,3 +356,21 @@ def test_normalizing_check_finds_the_same_documents_with_and_without_a_cache() -
     assert _normalizing_changes(stored, tree, list(reformatted), cache) == expected
     assert cache.misses - before == 1
     assert _normalizing_changes(stored, reformatted, list(reformatted)) == expected
+
+
+def test_regression_restoring_a_set_loaded_from_an_older_revision_is_saved() -> None:
+    repo = InMemoryRepository()
+    ws = open_workspace(repo, SHOW_ID)
+    first = save_show(ws, seeded_show(SEED, SPOTS, SETS), AT)
+    second = save_show(ws, _one_spot_edit(load_show(ws), -1.0), AT + STEP)
+    gc.collect()
+    fresh = open_workspace(repo, SHOW_ID)
+    head = load_show(fresh)
+    old = load_show_at(fresh, first.id)
+    assert old.sets[EDITED_SET] != head.sets[EDITED_SET]
+    sets = (*head.sets[:EDITED_SET], old.sets[EDITED_SET], *head.sets[EDITED_SET + 1 :])
+    restored = head.replace(sets=sets)
+    third = save_show(fresh, restored, AT + 2 * STEP)
+    assert third.id != second.id
+    tree = fresh.tree_at(third.id)
+    assert {path: tree[path] for path in encode_show(restored)} == encode_show(restored)
