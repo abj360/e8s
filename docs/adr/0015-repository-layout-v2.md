@@ -788,3 +788,55 @@ revision_id)`. The kit's `revision_matches_log` check fails a backend whose `rev
   behaved so.
 - **Still O(n).** `events_since` and `changelog` read the whole log once (twice before): they
   need the revisions after `since`, and `Repository.revisions()` takes no `since`.
+
+### Addendum 2026-11-29: the first save after reopening a repository decodes only what it changed
+
+Decision 9 left the cold first commit of a process without a budget. Measured by the storage
+budgets (`tests/bench/test_storage_budgets.py`, `reopened` rows: a new `FileRepository` on the
+same root, a new workspace, `load_show`, a one-spot edit, `save_show`), it took 228 ms at
+300 x 60 and 7.5 to 10.3 s at the caps, against 20 ms for the same save within one session. The
+commit check decoded the whole new tree: the new repository's decode cache was cold, while
+`load_show` had just decoded the same documents through the workspace's own cache.
+
+- **Decision.** A workspace records, for each show it decodes, the decode-cache entries the
+  decode read, hit or miss: path, key (the path's digest and the digests of the documents read
+  with it) and decoded document. `load_show` and `load_show_at` seed the repository's decode
+  cache with the entries of the revision they return. Both caches decode in the current
+  format's ID context under the same keys, so a seeded entry is exactly what a miss would
+  decode. The commit check still assembles and validates the whole show, checks every changed
+  path, and decodes every document the save changed.
+- **Work.** At 20 and 80 sets (6 spots), the first save after reopening decodes 2 documents
+  (the changed set's entry and the show.json format check) instead of 63 and 243, and reads 4
+  distinct blobs (show.json, and the edited set's set.json and unchanged role documents).
+  `tests/unit/show/test_reopened_save.py` counts both.
+- **Refusals unchanged.** A seeded and a cold commit check refuse the same invalid writes with
+  the same error, code, message, hint and context: garbled JSON, a schema-invalid or wrong-kind
+  document, forms naming another set, a spot outside the cast, a cast dropping a placed spot, a
+  set listed without its folder, a tree naming a blob neither sent nor stored, and bytes sent
+  under a digest they do not hash to.
+- **Behaviour change.** The commit check of the save after `load_show` no longer reads the
+  documents that save leaves unchanged. `load_show` read each of them, checked it against its
+  digest and decoded it; damage stored after the load is reported by `fsck` and by the next
+  load, as it already was within one session. A commit through a repository that loaded
+  nothing (a raw `transaction` or `put_show` on a new repository object) still reads and
+  decodes the whole tree and refuses a damaged document.
+- **Memory.** The repository's decode cache keeps its bound (`DECODE_CACHE_SIZE`, 4,096
+  entries); it now also fills on `load_show`, not only on commits, so a process that loads a
+  show and drops it keeps its documents until they are evicted, as a save already did. The
+  recorded entries add about 10 KB per decoded revision at 300 x 60 beyond the show they
+  belong to, at most `WORKSPACE_SHOWS` revisions per workspace.
+- **Numbers** (min of rounds, files backend, Apple M4, 1-minute load 2.8 to 4.1). 300 x 60:
+  243.9 ms before (228 ms in the X2 run), 21.7 ms after; the same session save is 20.1 ms.
+  At the caps this change alone leaves the encode a one-spot save already pays within a
+  session (5.2 s at 300 x 1,000, 7.6 s at 5,000 x 60, measured at load 7 to 10); with the
+  digest-based encode cache of the same date, the reopened save takes 80.3 ms at 300 x 1,000
+  and 70.2 ms at 5,000 x 60. What remains beyond a session save is the head record and
+  show.json reads of a cold backend, about 10 ms. `load_show` at 300 x 60 is unchanged
+  (392.5 ms, 390.3 ms in the X2 run).
+- **Alternatives.** Sharing the repository's cache with every workspace (decision 9's wording)
+  was rejected here: history walks would then fill the repository cache through
+  `show_at`/`parts_at`, the per-workspace bound of 512 entries would no longer hold, and the
+  decode counts that tests pin per workspace would change. Checking only the changed documents
+  was rejected: rules across documents (forms against their set, placements against the cast,
+  paths against both sets) need the unchanged documents decoded, and an incremental model check
+  would need its own equivalence proof.
