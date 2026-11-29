@@ -446,7 +446,7 @@ def non_finite_curves_raise_geometry_errors(e8s: ModuleType) -> Mapping[str, Out
         e8s: The e8s module under test.
 
     Returns:
-        outputs: One record per call: the error class, code and context, or "ok".
+        outputs: One record per call: the error class, code, context and message, or "ok".
     """
     square = ((0.0, 0.0), (5.0, 0.0), (5.0, 5.0), (0.0, 5.0))
     curves = [
@@ -468,6 +468,7 @@ def non_finite_curves_raise_geometry_errors(e8s: ModuleType) -> Mapping[str, Out
             except Exception as error:
                 record = describe_error(error)
                 record["context"] = getattr(error, "context", None)
+                record["message"] = getattr(error, "message", None)
                 records.append(record)
             else:
                 records.append("ok")

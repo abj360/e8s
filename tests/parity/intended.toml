@@ -126,3 +126,160 @@ length = "GeometryError"
 point_at = "GeometryError"
 tangent_at = "GeometryError"
 project = "GeometryError"
+
+[[case]]
+name = "geo.non_finite_curves_raise_geometry_errors"
+reason = """\
+  a non-finite curve result names its reason as "the result is not finite"; v0.4.0 named \
+  numpy's floating-point error, such as "overflow encountered in power"; class, code, hint \
+  and context are unchanged"""
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "spline curve length is not finite: the result is not finite"
+context = { kind = "spline", operation = "length" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "spline curve point_at is not finite: the result is not finite"
+context = { kind = "spline", operation = "point_at" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "spline curve tangent_at is not finite: the result is not finite"
+context = { kind = "spline", operation = "tangent_at" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "spline curve to_polyline is not finite: the result is not finite"
+context = { kind = "spline", operation = "to_polyline" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "spline curve length is not finite: the result is not finite"
+context = { kind = "spline", operation = "length" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve length is not finite: the result is not finite"
+context = { kind = "svg", operation = "length" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve point_at is not finite: the result is not finite"
+context = { kind = "svg", operation = "point_at" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve tangent_at is not finite: the result is not finite"
+context = { kind = "svg", operation = "tangent_at" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve to_polyline is not finite: the result is not finite"
+context = { kind = "svg", operation = "to_polyline" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve length is not finite: the result is not finite"
+context = { kind = "svg", operation = "length" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve length is not finite: the result is not finite"
+context = { kind = "svg", operation = "length" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve point_at is not finite: the result is not finite"
+context = { kind = "svg", operation = "point_at" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve tangent_at is not finite: the result is not finite"
+context = { kind = "svg", operation = "tangent_at" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve to_polyline is not finite: the result is not finite"
+context = { kind = "svg", operation = "to_polyline" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve length is not finite: the result is not finite"
+context = { kind = "svg", operation = "length" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve length is not finite: the result is not finite"
+context = { kind = "svg", operation = "length" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve point_at is not finite: the result is not finite"
+context = { kind = "svg", operation = "point_at" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve tangent_at is not finite: the result is not finite"
+context = { kind = "svg", operation = "tangent_at" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve to_polyline is not finite: the result is not finite"
+context = { kind = "svg", operation = "to_polyline" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve length is not finite: the result is not finite"
+context = { kind = "svg", operation = "length" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve length is not finite: the result is not finite"
+context = { kind = "svg", operation = "length" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve point_at is not finite: the result is not finite"
+context = { kind = "svg", operation = "point_at" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve tangent_at is not finite: the result is not finite"
+context = { kind = "svg", operation = "tangent_at" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve to_polyline is not finite: the result is not finite"
+context = { kind = "svg", operation = "to_polyline" }
+
+[[case.expect.non_finite]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "svg curve length is not finite: the result is not finite"
+context = { kind = "svg", operation = "length" }

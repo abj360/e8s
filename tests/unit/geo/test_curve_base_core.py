@@ -8,6 +8,8 @@ Contains:
         length or target, never a GeometryError or a finite answer
     test_regression_curve_kind_outside_the_core_raises_geometry_error: raises GeometryError
         naming the kind for a CurveModel subclass the core does not evaluate
+    test_regression_non_finite_curve_error_says_the_result_is_not_finite: names the same reason
+        for every overflow, whichever operation overflowed first
 """
 
 from collections.abc import Callable
@@ -54,3 +56,18 @@ def test_regression_curve_kind_outside_the_core_raises_geometry_error() -> None:
         with pytest.raises(GeometryError) as raised:
             call()
         assert raised.value.context == {"kind": "wave"}
+
+
+OVERFLOWING_SPLINE = SplineCurve(
+    points=((0.0, 0.0), (5.0, 0.0), (5.0, 5.0), (0.0, 5.0)), alpha=1e308
+)
+
+
+@pytest.mark.parametrize("operation", ["length", "point_at", "tangent_at", "to_polyline"])
+def test_regression_non_finite_curve_error_says_the_result_is_not_finite(operation: str) -> None:
+    """Gives one reason; v0.4.0 repeated numpy's, such as "overflow encountered in power"."""
+    with pytest.raises(GeometryError) as raised:
+        getattr(OVERFLOWING_SPLINE, operation)(*(() if operation == "length" else (0.5,)))
+    assert raised.value.message == (
+        f"spline curve {operation} is not finite: the result is not finite"
+    )
