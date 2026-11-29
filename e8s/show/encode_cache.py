@@ -92,6 +92,8 @@ class DocumentGroup(NamedTuple):
         encode: Encodes the documents, one bytes value per path.
         inputs: Values decoding takes from outside the documents, such as the counts a
             transition is given from its destination set; part of the content a seed matches.
+        reads: Other stored paths whose bytes shape the decoded sources, such as the forms
+            document a set's form list is relisted from; their digests join that content.
         is_weakly_held: Whether a cache entry references the sources weakly; show.json's field
             values cannot be, so its entries hold them.
     """
@@ -101,6 +103,7 @@ class DocumentGroup(NamedTuple):
     paths: tuple[str, ...]
     encode: Callable[[], tuple[bytes, ...]]
     inputs: tuple[str, ...] = ()
+    reads: tuple[str, ...] = ()
     is_weakly_held: bool = True
 
 
@@ -184,9 +187,9 @@ def document_groups(show: Show) -> list[DocumentGroup]:
     forms = _forms_by_set(show)
     for current in show.sets:
         folder = keys[current.id]
-        groups.append(
-            _group((set_doc(folder), *role_docs(folder)), (current,), partial(_dump_set, current))
-        )
+        paths = (set_doc(folder), *role_docs(folder))
+        group = _group(paths, (current,), partial(_dump_set, current))
+        groups.append(group._replace(reads=(forms_doc(folder),)))
         if current.id in forms:
             found = forms[current.id]
             groups.append(_group((forms_doc(folder),), found, partial(_dump_models, found)))
@@ -246,9 +249,11 @@ class _Entry(NamedTuple):
 
 
 def _content(group: DocumentGroup, digests: Mapping[str, str]) -> Hashable:
-    """Names a group's stored documents by digest, with its inputs; None when one is missing."""
+    """Names a group's documents and reads by digest, with its inputs; None if one is missing."""
     stored = tuple(digests.get(path) for path in group.paths)
-    return None if None in stored else (group.paths, stored, group.inputs)
+    if None in stored:
+        return None
+    return (group.paths, stored, tuple(digests.get(path) for path in group.reads), group.inputs)
 
 
 def _is_stored(paths: tuple[str, ...], digests: tuple[str, ...], stored: Mapping[str, str]) -> bool:

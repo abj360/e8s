@@ -25,6 +25,9 @@ Contains:
         checked contents, so seeding them again encodes
     test_normalizing_check_finds_the_same_documents_with_and_without_a_cache: a non-canonical
         stored document is found by digest through a seeded cache and by bytes without one
+    test_regression_seeding_reads_the_forms_document_a_set_is_relisted_from: a set whose
+        stored documents are unchanged but whose forms document adds a form decodes relisted,
+        so its checked content cannot vouch for it
     test_regression_restoring_a_set_loaded_from_an_older_revision_is_saved: a set taken from
         load_show_at of an older revision and put back into the head show lands as a new
         revision whose tree equals a fresh encode
@@ -54,7 +57,7 @@ from e8s.choreo.form_ops import edit
 from e8s.choreo.models import PlacementPatch
 from e8s.core.caps import MAX_SETS
 from e8s.show import encode_cache
-from e8s.show.document_paths import SHEET_DOC, paths_doc, role_docs, set_doc
+from e8s.show.document_paths import SHEET_DOC, forms_doc, paths_doc, role_docs, set_doc
 from e8s.show.document_repository import encode_cache_of
 from e8s.show.documents import decode_show, dump_json, encode_documents, encode_show
 from e8s.show.encode_cache import (
@@ -388,3 +391,18 @@ def test_regression_restoring_a_set_loaded_from_an_older_revision_is_saved() -> 
     assert third.id != second.id
     tree = fresh.tree_at(third.id)
     assert {path: tree[path] for path in encode_show(restored)} == encode_show(restored)
+
+
+def test_regression_seeding_reads_the_forms_document_a_set_is_relisted_from() -> None:
+    show = seeded_show(SEED, SPOTS, SETS)
+    docs = encode_show(show)
+    owner = next(current for current in show.sets if current.forms)
+    path = forms_doc(set_key(owner))
+    forms = json.loads(docs[path])
+    relisted = {**docs, path: dump_json([*forms, {**forms[0], "id": "unlisted"}])}
+    cache = EncodeCache()
+    cache.seed(decode_show(docs), docs, _digests(docs))
+    decoded = decode_show(relisted)
+    assert "unlisted" in next(s for s in decoded.sets if s.id == owner.id).forms
+    cache.seed(decoded, relisted, _digests(relisted))
+    assert _rebuilt(cache, decoded, relisted) == encode_show(decoded)
