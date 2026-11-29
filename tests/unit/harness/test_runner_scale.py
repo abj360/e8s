@@ -45,6 +45,7 @@ import pytest
 
 from tests.bench.runner_scale import (
     MAX_FACTOR,
+    RECORD_COMMAND,
     REFERENCE_FILE,
     WORKLOAD_NAME,
     WORKLOAD_VERSION,
@@ -243,8 +244,11 @@ def test_reference_with_a_zero_time_fails_closed(tmp_path: Path) -> None:
 
 def test_reference_for_another_version_fails_closed(tmp_path: Path) -> None:
     path = write_reference(tmp_path / "reference.json", version=WORKLOAD_VERSION + 1)
-    with pytest.raises(RunnerScaleError, match=f"v{WORKLOAD_VERSION + 1}, the workload is"):
+    with pytest.raises(
+        RunnerScaleError, match=f"v{WORKLOAD_VERSION + 1}, the workload is"
+    ) as raised:
         load_reference(path)
+    assert str(raised.value).endswith(RECORD_COMMAND)
 
 
 def test_reference_for_another_workload_fails_closed(tmp_path: Path) -> None:
@@ -255,5 +259,6 @@ def test_reference_for_another_workload_fails_closed(tmp_path: Path) -> None:
 
 def test_reference_with_a_changed_digest_fails_closed(tmp_path: Path) -> None:
     path = write_reference(tmp_path / "reference.json", digest="0" * 64)
-    with pytest.raises(RunnerScaleError, match="the workload changed since"):
+    with pytest.raises(RunnerScaleError, match="the workload changed since") as raised:
         load_reference(path)
+    assert str(raised.value).endswith(RECORD_COMMAND)
