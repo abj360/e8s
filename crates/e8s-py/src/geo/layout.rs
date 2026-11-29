@@ -57,7 +57,9 @@ fn stroke_record<'py>(py: Python<'py>, stroke: &LaidStroke) -> PyResult<Bound<'p
 /// ...                 (1.0, 0.0), 0.0, height=2.0, letter_spacing=0.0, line_spacing=1.2)
 /// [[(0, ((1.0, 0.0), (1.0, 2.0)), False)]]
 #[pyfunction]
-#[pyo3(signature = (glyphs, placed, origins, at, rotation, *, height, letter_spacing, line_spacing))]
+#[pyo3(signature = (
+    glyphs, placed, origins, at, rotation, *, height, letter_spacing, line_spacing
+))]
 #[expect(
     clippy::too_many_arguments,
     reason = "keyword arguments of one Python call"
