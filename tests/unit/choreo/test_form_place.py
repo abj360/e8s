@@ -46,6 +46,8 @@ Contains:
         form, and every other form the set owned, on a set that listed none
     test_regression_replay_of_a_rebuilt_unlisted_form_equals_head: replays the events of a
         rebuild of a form the set did not list to the saved head show
+    test_regression_place_lists_its_forms_by_id_so_a_re_place_replays: lists placed forms by ID,
+        so re-placing stored forms in another order replays to the saved head show
 """
 
 from datetime import UTC, datetime, timedelta
@@ -53,11 +55,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from e8s.cast.spots import delete_spots
+from e8s.choreo.form_models import Form
 from e8s.choreo.form_place import filled_forms, place, rebuild
 from e8s.choreo.forms import circle_form, line_form, text_form
 from e8s.choreo.match_models import MatchOptions
 from e8s.choreo.match_ops import with_set
-from e8s.choreo.models import PlacementPatch
+from e8s.choreo.models import PlacementPatch, Set
 from e8s.core.errors import (
     E8sError,
     LockedError,
@@ -226,7 +229,7 @@ def test_regression_place_keeps_forms_that_pinned_placements_reference() -> None
     first, _ = place(show, "2", [line_form("a", ["T1", "T2"], (0, 9), (2, 9), n=2)])
     pinned = pin_spot(with_set(show, first), "2", "T1")
     again, _ = place(pinned, "2", [line_form("b", ["T3", "T4"], (0, 12), (2, 12))])
-    assert again.forms == ("b", "a")
+    assert again.forms == ("a", "b")
     assert again.get("T1").form == "a"
     assert again.get("T2").form is None
     assert again.get("T2").order is None
@@ -418,3 +421,28 @@ def test_regression_replay_of_a_rebuilt_unlisted_form_equals_head() -> None:
     head = load_show(designer)
     assert replayed.replace(revision=head.revision) == head
     assert head.set("1").forms == ("row",)
+
+
+def _stored(show: Show, placed: tuple[Set, list[Form]]) -> Show:
+    """Stores a placed set and its filled forms in the show."""
+    edited, filled = placed
+    return with_set(show, edited).replace(forms={**show.forms, **{f.id: f for f in filled}})
+
+
+def test_regression_place_lists_its_forms_by_id_so_a_re_place_replays() -> None:
+    """Lists placed forms by ID, so re-placing stored forms in another order replays to head."""
+    front = line_form("a", ["T1", "T2"], (0, 9), (2, 9))
+    back = line_form("b", ["T3", "T4"], (0, 12), (2, 12))
+    show = two_set_show()
+    assert place(show, "2", [back, front])[0].forms == ("a", "b")
+    _, agent, designer = open_session(_stored(show, place(show, "2", [front, back])), AT)
+    start = designer.revision
+    base = load_show(designer)
+    again = [base.forms[back.id], base.forms[front.id]]
+    save_show(designer, _stored(base, place(base, "2", again)), AT + timedelta(minutes=1))
+    replayed = base
+    for event in events_since(agent, start):
+        replayed = apply_event(replayed, event)
+    head = load_show(designer)
+    assert replayed.replace(revision=head.revision) == head
+    assert head.set("2").forms == ("a", "b")

@@ -23,6 +23,7 @@ from e8s.choreo.match_ops import (
     with_set,
 )
 from e8s.choreo.models import Placement, Set
+from e8s.choreo.set_forms import listed_forms
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import E8sError, MatchError, SchemaError, UnknownRefError
 from e8s.core.ids import FormId, SetId, SpotId
@@ -140,7 +141,9 @@ def place(
     the last member, is open: spots of the set that belong to no given form are matched into
     them from the previous set.
     Pinned placements stay untouched. Each placement's `form` and `order` record membership.
-    The set lists the placed forms plus any form a pinned placement still references; other
+    The set lists the placed forms plus any form a pinned placement still references: those it
+    listed already keep their order, and the others follow by ID, the order replayed form events
+    store new forms in; other
     placements that pointed at a form no longer placed lose their `form` and `order`. The
     show is not changed: store the returned forms, which carry the matched spots as members.
     A text form has no open slots: one whose member count differs from its `n` (a deleted
@@ -182,7 +185,8 @@ def place(
     updates = {p.entity: _placement(target.get(p.entity), p) for p in rows}
     updates.update(_clear_stale_forms(target, set(updates)))
     pinned_forms = (p.form for p in target.placements if p.pinned and p.form is not None)
-    form_ids = tuple(dict.fromkeys((*(f.id for f in stamped), *pinned_forms)))
+    keep = {*(f.id for f in stamped), *pinned_forms}
+    form_ids = listed_forms(tuple(f for f in target.forms if f in keep), keep)
     placed = target.with_placements(updates).replace(forms=form_ids)
     return placed, filled_forms(placed, stamped)
 

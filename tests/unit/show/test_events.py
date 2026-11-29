@@ -26,6 +26,8 @@ Contains:
         a form the head deleted
     test_regression_replay_of_a_form_stored_without_rebuild_equals_head: lists a form stored by
         `Show.replace` alone on its set, so the save replays to the head
+    test_regression_re_placing_an_upgraded_set_keeps_its_listing_order: re-places an upgraded set
+        with its own forms in another order, keeping its stored list, which replays as is
 """
 
 import json
@@ -38,6 +40,8 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from e8s.choreo.form_models import Form
+from e8s.choreo.form_place import place
+from e8s.choreo.match_ops import with_set
 from e8s.choreo.models import Placement
 from e8s.choreo.path_models import PathRow, TransitionSpec
 from e8s.choreo.recipe_models import LineRecipe
@@ -66,13 +70,14 @@ from e8s.show.proposals import accept, is_stale, propose
 from e8s.show.show_io import load_show, load_show_at, save_show
 from e8s.show.storage import ROOT_REVISION
 from e8s.show.structured import COMMENTS_DOC
-from e8s.show.workspace import Workspace
+from e8s.show.workspace import Workspace, open_workspace
 from tests.fixtures.legacy_v020 import v020_workspace
 from tests.fixtures.shows import two_set_show
 from tests.helpers import open_session
 
 AT = datetime(2026, 11, 11, 12, 0, tzinfo=UTC)
 STEP = timedelta(minutes=1)
+LATE = datetime(2026, 12, 1, tzinfo=UTC)
 FORM = Form(
     id=FormId("f1"),
     set=SetId("2"),
@@ -330,6 +335,12 @@ def _replayed_and_head(designer: Workspace, agent: Workspace, start: str) -> tup
     return replayed.replace(revision=head.revision), head
 
 
+def _placed(show: Show, *forms: Form) -> Show:
+    """Places `forms` on set 2 and stores the filled forms beside the show's other forms."""
+    placed, filled = place(show, "2", list(forms))
+    return with_set(show, placed).replace(forms={**show.forms, **{f.id: f for f in filled}})
+
+
 def test_regression_replay_of_a_form_stored_without_rebuild_equals_head() -> None:
     """Lists a form stored by `Show.replace` alone on its set, so the save replays to head."""
     _, agent, designer = open_session(two_set_show(), AT)
@@ -337,6 +348,21 @@ def test_regression_replay_of_a_form_stored_without_rebuild_equals_head() -> Non
     save_show(designer, load_show(designer).replace(forms={"f1": FORM}), AT + STEP)
     replayed, head = _replayed_and_head(designer, agent, start)
     assert head.set("2").forms == ("f1",)
+    assert replayed == head
+
+
+def test_regression_re_placing_an_upgraded_set_keeps_its_listing_order(tmp_path: Path) -> None:
+    """Re-places an upgraded set with its own forms in another order; its list replays as is."""
+    repo, designer, _ = v020_workspace(tmp_path)
+    agent = open_workspace(repo, designer.show_id)
+    start = designer.revision
+    base = load_show(designer)
+    listed = base.set("2").forms
+    assert listed != tuple(sorted(listed))
+    re_placed = _placed(base, *[base.forms[f] for f in reversed(listed)])
+    save_show(designer, re_placed, LATE)
+    replayed, head = _replayed_and_head(designer, agent, start)
+    assert head.set("2").forms == listed
     assert replayed == head
 
 
