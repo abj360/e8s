@@ -79,11 +79,13 @@ class RepositoryBackend(Protocol):
         ...
 
     def revision(self, show_id: str, revision_id: str) -> Revision:
-        """Returns the log entry with this ID, read and checked as log() reads and checks it.
+        """Returns the log entry with this ID, at a cost that does not grow with the history.
 
-        Its cost should not grow with the history, which a whole log() read does. A revision the
-        log does not hold raises the UnknownRefError revision_in_log() builds, close matches
-        included.
+        The entry is checked as log() checks it: its own stored revision and its link to its
+        parent. Damage elsewhere in the history is reported by log() and fsck, not here. A
+        revision the log does not hold raises the UnknownRefError revision_in_log() builds, close
+        matches included. A backend with no faster lookup may return
+        `revision_in_log(show_id, self.log(show_id), revision_id)`, at the cost of a log read.
         """
         ...
 
