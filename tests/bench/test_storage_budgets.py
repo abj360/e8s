@@ -19,6 +19,14 @@ once at a tiny size, so the module cannot rot.
 Shows come from show_cache.cached_show, which builds each seeded show once and caches it
 on disk.
 
+Save rows come in two kinds. `session` loads and saves through the repository object that
+wrote the history, as every save after the first in one process does; its decode cache is
+warm. `reopened` (files only) loads and saves through a new FileRepository on the same root, as
+the first save after opening a repository does; that save decodes the whole new tree to check
+its digests, so at 300 x 60 a files save meets 50 ms only from the second save in a process
+(about 20 ms), not on the first (about 230 ms). A memory repository cannot be reopened, so
+memory rows are `session` only.
+
 Contains:
     fresh_repo(): creates an empty repository of one backend
     reopen(): returns a repository on the same storage with cold caches
@@ -27,19 +35,22 @@ Contains:
     load_edit_save(): loads the head, edits one spot and saves it
     cold_workspace(): opens a workspace on a reopened repository
     primed_workspace(): opens a cold workspace that has already decoded a base revision
-    test_storage_helpers_at_a_tiny_size: runs every helper once at a tiny size
-    test_head: times head() at 1,000 revisions
-    test_events_since_200_revisions: times events_since over 200 revisions at 300 x 60
-    test_events_since_two_revisions: times events_since over 2 revisions at 300 x 1,000
-    test_one_spot_save: times save_show alone after a one-spot edit
-    test_load_edit_save: times loading the head, a one-spot edit and its save together
-    test_load_show: times load_show at 1 and at 1,000 revisions
-    test_validate_show: times whole-show validation
-    test_revalidate: times incremental validation of a one-spot edit
+    test_storage_helpers_at_a_tiny_size(): runs every helper once at a tiny size
+    test_cached_show_fails_closed(): refuses a cache file with a bad key, digest, body or bytes
+    test_head(): times head() at 1,000 revisions, warm and on a reopened repository
+    test_events_since_200_revisions(): times events_since over 200 revisions at 300 x 60
+    test_events_since_two_revisions(): times events_since over 2 revisions at 300 x 1,000
+    test_one_spot_save(): times save_show alone after a one-spot edit
+    test_load_edit_save(): times loading the head, a one-spot edit and its save together
+    test_load_show(): times load_show at 1 and at 1,000 revisions
+    test_validate_show(): times whole-show validation
+    test_revalidate(): times incremental validation of a one-spot edit
 """
 
 import gzip
+import hashlib
 import itertools
+import json
 import os
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -59,7 +70,7 @@ from e8s.show.show_io import load_show, save_show
 from e8s.show.storage import Repository
 from e8s.show.validate import validate_show
 from e8s.show.workspace import Workspace, open_workspace
-from tests.bench.show_cache import Size, StaleCacheError, cache_dir, cached_show
+from tests.bench.show_cache import Size, StaleCacheError, cache_dir, cache_path, cached_show
 from tests.bench.test_budgets import (
     AT,
     BENCH_SEED,
@@ -155,10 +166,23 @@ def edit_setup(repo: Repository, *, is_reopened: bool) -> Setup:
     return setup
 
 
-def load_edit_save(repo: Repository, n: int) -> Revision:
-    """Loads the head on a reopened repository, moves one spot to a new place and saves it."""
-    ws = open_workspace(reopen(repo), SHOW_ID)
+def load_edit_save(repo: Repository, n: int, *, is_reopened: bool) -> Revision:
+    """Loads the head, moves one spot to a new place and saves it.
+
+    Args:
+        repo: Repository holding the show.
+        n: Round number; each round moves the spot to another place.
+        is_reopened: Whether to go through a reopened repository instead of `repo` itself.
+
+    Returns:
+        revision: The saved revision.
+    """
+    ws = open_workspace(reopen(repo) if is_reopened else repo, SHOW_ID)
     return save_show(ws, _one_spot_edit(load_show(ws), TIMED_X - n), TIMED_AT + STEP * n)
+
+
+def _head(repo: Repository) -> str:
+    return repo.head(SHOW_ID)
 
 
 def cold_workspace(repo: Repository) -> Workspace:
@@ -236,12 +260,9 @@ def _report(reports: dict[Size, ValidationReport], size: Size, show: Show) -> Va
 
 
 def test_storage_helpers_at_a_tiny_size(tmp_path: Path) -> None:
-    show = cached_show(BENCH_SEED, TINY, tmp_path)
-    assert cached_show(BENCH_SEED, TINY, tmp_path) == show
-    (cached,) = tmp_path.iterdir()
-    cached.write_bytes(gzip.compress(b'{"key": "other"}\n{}'))
-    with pytest.raises(StaleCacheError):
-        cached_show(BENCH_SEED, TINY, tmp_path)
+    """Runs every helper the rows use once at 8 spots x 3 sets, on both backends."""
+    show = cached_show(BENCH_SEED, TINY, tmp_path / "cache")
+    assert cached_show(BENCH_SEED, TINY, tmp_path / "cache") == show
     for backend in BACKENDS:
         repo = fresh_repo(backend, tmp_path / backend)
         base = commit_history(repo, show, CAP_EDITS)
@@ -255,24 +276,61 @@ def test_storage_helpers_at_a_tiny_size(tmp_path: Path) -> None:
             assert isinstance(edited, Show)
             assert isinstance(at, datetime)
             saved = save_show(ws, edited, at)
-        assert load_edit_save(repo, CAP_EDITS).parent == saved.id
+        session = load_edit_save(repo, CAP_EDITS, is_reopened=False)
+        assert session.parent == saved.id
+        assert load_edit_save(repo, CAP_EDITS + 1, is_reopened=True).parent == session.id
         assert load_show(cold_workspace(repo)).revision == repo.head(SHOW_ID)
     after = _one_spot_edit(show, EDIT_X)
     assert revalidate(_report({}, TINY, show), show, after) == validate_show(after)
 
 
+def _tampered(header: dict[str, str], body: bytes) -> bytes:
+    return gzip.compress(json.dumps(header).encode() + b"\n" + body)
+
+
+@pytest.mark.parametrize("tamper", ["key", "digest", "body", "truncated"])
+def test_cached_show_fails_closed(tmp_path: Path, tamper: str) -> None:
+    """Refuses a cache file whose key, digest, body or bytes do not match, never rebuilding."""
+    cached_show(BENCH_SEED, TINY, tmp_path)
+    path = cache_path(BENCH_SEED, TINY, tmp_path)
+    raw = path.read_bytes()
+    header_line, _, body = gzip.decompress(raw).partition(b"\n")
+    header: dict[str, str] = json.loads(header_line)
+    empty = b"{}"
+    files = {
+        "key": _tampered({**header, "key": "0" * len(header["key"])}, body),
+        "digest": _tampered({**header, "sha256": "0" * len(header["sha256"])}, body),
+        "body": _tampered({**header, "sha256": hashlib.sha256(empty).hexdigest()}, empty),
+        "truncated": raw[: len(raw) // 2],
+    }
+    reasons = {"key": "key", "digest": "digest", "body": "decode", "truncated": "read"}
+    path.write_bytes(files[tamper])
+    with pytest.raises(StaleCacheError, match=reasons[tamper]):
+        cached_show(BENCH_SEED, TINY, tmp_path)
+    assert path.read_bytes() == files[tamper]
+
+
 @pytest.mark.bench
 @storage_bench
 @pytest.mark.parametrize("size", [SMALL], ids=[SMALL.label])
+@pytest.mark.parametrize("is_reopened", [False, True], ids=["warm", "reopened"])
 def test_head(
-    benchmark: BenchmarkFixture, backend: str, size: Size, long_history: Repository
+    benchmark: BenchmarkFixture,
+    backend: str,
+    size: Size,
+    is_reopened: bool,
+    long_history: Repository,
 ) -> None:
+    """Times head() at 1,000 revisions; `reopened` calls it on a new FileRepository each round."""
+    if is_reopened and backend == MEMORY:
+        pytest.skip("a memory repository cannot be reopened")
     head = _measure(
         benchmark,
-        long_history.head,
+        _head,
         HEAD_ROUNDS,
-        setup=lambda: ((SHOW_ID,), {}),
+        setup=lambda: ((reopen(long_history) if is_reopened else long_history,), {}),
         backend=backend,
+        reopened=is_reopened,
         size=size.label,
         revisions=len(long_history.revisions(SHOW_ID)),
         budget_s=BUDGET_S["head"],
@@ -286,6 +344,7 @@ def test_head(
 def test_events_since_200_revisions(
     benchmark: BenchmarkFixture, backend: str, size: Size, small: Show, tmp_path: Path
 ) -> None:
+    """Times events_since from the root over 200 one-spot edits, on a new workspace each round."""
     repo = fresh_repo(backend, tmp_path)
     base = commit_history(repo, small, HISTORY_REVISIONS)
     events = _measure(
@@ -381,11 +440,18 @@ def test_one_spot_save(
 
 @pytest.mark.bench
 @storage_bench
+@pytest.mark.parametrize("is_reopened", [False, True], ids=["session", "reopened"])
 def test_load_edit_save(
-    benchmark: BenchmarkFixture, backend: str, sized: tuple[Size, Show], tmp_path: Path
+    benchmark: BenchmarkFixture,
+    backend: str,
+    sized: tuple[Size, Show],
+    is_reopened: bool,
+    tmp_path: Path,
 ) -> None:
     """Times the whole path an editor takes: load the head, move one spot, save."""
     size, show = sized
+    if is_reopened and backend == MEMORY:
+        pytest.skip("a memory repository cannot be reopened")
     repo = fresh_repo(backend, tmp_path)
     commit_history(repo, show, 0)
     rounds = itertools.count(1)
@@ -393,8 +459,9 @@ def test_load_edit_save(
         benchmark,
         load_edit_save,
         _rounds(size),
-        setup=lambda: ((repo, next(rounds)), {}),
+        setup=lambda: ((repo, next(rounds)), {"is_reopened": is_reopened}),
         backend=backend,
+        reopened=is_reopened,
         size=size.label,
         revisions=1,
     )
