@@ -10,7 +10,8 @@ test instead of the test runner.
 Contains:
     run_nested(): runs one nesting probe in a subprocess and returns its outcome per call
     test_regression_deep_curve_nesting_raises_geometry_error: refuses a 20,000-level chain of
-        trims or joins with GeometryError instead of overflowing the stack
+        trims, joins or both alternating with GeometryError while it is built, instead of
+        overflowing a stack when the chain is evaluated or dropped
     test_curve_nesting_at_the_cap_evaluates_on_a_small_stack: evaluates trims, joins and both
         alternating, MAX_CURVE_DEPTH levels deep, with every operation on 128 KiB and 64 KiB
         thread stacks
@@ -68,6 +69,7 @@ def run():
             curve = nest(curve)
     except E8sError as error:
         outcome["build"] = type(error).__name__
+        outcome["built"] = nest.level - 1
     for name, call in calls.items():
         try:
             call(curve)
@@ -147,7 +149,7 @@ def run_nested(kind: str, levels: int, stack: int = SMALL_STACK_BYTES) -> dict[s
 
     Returns:
         outcome: Call name to "ok" or the class of the E8sError it raised; "build" names the
-            error that stopped the nesting, if one did.
+            error that stopped the nesting, if one did, and "built" how many levels were built.
     """
     done = subprocess.run(
         [sys.executable, "-c", PROBE, kind, str(levels), str(stack)],
@@ -162,20 +164,27 @@ def run_nested(kind: str, levels: int, stack: int = SMALL_STACK_BYTES) -> dict[s
 
 
 @pytest.mark.parametrize(
-    ("kind", "build"),
-    [("trimmed", {"build": "GeometryError"}), ("composite", {})],
-    ids=["trimmed", "composite"],
+    ("kind", "built", "operations"),
+    [
+        ("trimmed", MAX_CURVE_DEPTH + 1, "GeometryError"),
+        ("composite", MAX_CURVE_DEPTH, "ok"),
+        ("mixed", MAX_CURVE_DEPTH, "ok"),
+    ],
+    ids=["trimmed", "composite", "mixed"],
 )
 def test_regression_deep_curve_nesting_raises_geometry_error(
-    kind: str, build: dict[str, str]
+    kind: str, built: int, operations: str
 ) -> None:
-    """Refuses 20,000 nested levels with GeometryError; the core used to overflow its stack.
+    """Refuses a 20,000-level chain while it is built; it used to overflow a thread's stack.
 
-    A trim measures its base while it is built, so nesting stops past the cap; a one-part join
-    measures nothing, so the chain builds and every operation on it is refused.
+    A join measures itself while it is built, so the join that would nest MAX_CURVE_DEPTH + 1
+    levels deep is refused and the curve left is MAX_CURVE_DEPTH deep, which evaluates. A trim
+    measures only its base, so one trim past the cap is built and every operation on it is
+    refused; the next trim is refused while it is built.
     """
     outcome = run_nested(kind, DEEP_LEVELS)
-    assert outcome == build | dict.fromkeys(OPERATIONS, "GeometryError")
+    expected = {"build": "GeometryError", "built": built}
+    assert outcome == expected | dict.fromkeys(OPERATIONS, operations)
 
 
 @pytest.mark.parametrize("stack", CAP_STACKS_BYTES, ids=lambda stack: f"{stack // KIB}KiB")

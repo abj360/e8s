@@ -352,6 +352,9 @@ class CompositeCurve(CurveModel):
             _require_meeting(
                 _end_of(self.parts[-1]), _start_of(self.parts[0]), "last and first part"
             )
+        # Measuring converts the join, so one nested past MAX_CURVE_DEPTH is refused while it is
+        # built: Python could not even drop a chain of thousands of joins on a small stack.
+        self.length()
         return self
 
 
