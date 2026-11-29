@@ -44,6 +44,8 @@ Contains:
         one the generated-show property test uses
     test_regression_spec_holds_no_open_mutable_container: finds no dict, list or set anywhere in a
         spec with rows, routes, waypoints and every kind of motion parameters
+    test_regression_key_check_raises_a_fresh_error_each_time: a spec whose row key names another
+        spot is refused each time with a new error of the same message, never one cached object
 """
 
 import json
@@ -85,6 +87,7 @@ from e8s.core.types import FrozenModel, Point
 from e8s.geo.curves import Segment
 from e8s.show.migrate import CURRENT_VERSION
 from tests.fixtures.cast_shows import rich_show
+from tests.fixtures.generators import seeded_show
 from tests.fixtures.shows import two_set_show
 from tests.helpers import json_doc
 from tests.property.test_generated_shows import SCHEMA_NAME, encoded_tree
@@ -109,6 +112,9 @@ ALL_KINDS: list[EasingKind] = [
     "steps", "custom",
 ]  # fmt: skip
 CUSTOM_POINTS = ((0.0, 0.0), (1.0, 1.0))
+KEY_CHECK_SEED = 3
+KEY_CHECK_SPOTS = 4
+KEY_CHECK_SETS = 3
 
 
 def _custom_row(motion_fn: str | None, params: object) -> PathRow:
@@ -452,3 +458,18 @@ def test_regression_typed_values_validate_against_the_current_schema() -> None:
     validator = Draft202012Validator(json.loads(schema_path(SCHEMA_NAME).read_text()))
     errors = [e.message for e in validator.iter_errors(encoded_tree(show))]
     assert errors == []
+
+
+def test_regression_key_check_raises_a_fresh_error_each_time() -> None:
+    show = seeded_show(KEY_CHECK_SEED, KEY_CHECK_SPOTS, KEY_CHECK_SETS)
+    spec = show.transitions[0]
+    entity = show.cast.ids()[0]
+    rows = {SpotId("other"): PathRow._validated({"entity": entity})}
+    unvalidated = spec.model_construct(**{**dict(spec), "rows": rows})
+    errors: list[SchemaError] = []
+    for _ in range(2):
+        with pytest.raises(SchemaError, match="row key other holds") as raised:
+            show.replace(transitions=(unvalidated, *show.transitions[1:]))
+        errors.append(raised.value)
+    assert errors[0] is not errors[1]
+    assert str(errors[0]) == str(errors[1])
