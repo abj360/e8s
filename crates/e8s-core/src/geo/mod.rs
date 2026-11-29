@@ -6,6 +6,8 @@
 //!     curve: the eleven curve kinds and their arc-length evaluation
 //!     errors: the GeometryError and ZeroLengthError values the curve core raises
 //!     flatten: approximates a curve by a polyline within a chord tolerance
+//!     font_strokes: samples font stroke path data into points for measuring
+//!     fonts: checks the strokes of a stroke font
 //!     native: the native parameterizations of the sampled curve kinds
 //!     numeric: the array rules the curve port keeps from numpy and CPython
 //!     project: finds the arc length of the point on a curve closest to a target
@@ -18,6 +20,8 @@ pub mod build;
 pub mod curve;
 pub mod errors;
 pub mod flatten;
+pub mod font_strokes;
+pub mod fonts;
 pub mod native;
 pub mod numeric;
 pub mod project;

@@ -21,15 +21,23 @@ Contains:
     MAX_CURVE_DEPTH: bounds how deep joins and trims of curves nest
     svg_subpaths(): parses SVG path data into subpath records
     svg_piece_points(): returns a parsed piece's points at parameters 0..1
+    sample_stroke(): samples each subpath of one stroke into an array of points
+    sample_subpaths(): samples parsed subpaths into arrays of points
+    stroke_length(): measures the polyline length of sampled points
+    check_font_strokes(): checks every stroke of every glyph of a font
+    MAX_FONT_BYTES, MAX_GLYPH_PIECES, MAX_STROKE_PIECES: the font file caps
+    SAMPLES_PER_PIECE: the points sampled on each drawn piece of a font stroke
     ARC_FIT_TOL: the relative margin within which arc radii count as reaching the endpoint
 """
+
+from collections.abc import Sequence
 
 import numpy as np
 import numpy.typing as npt
 
 from e8s.core.types import Point
 from e8s.geo.curve_base import CurveBase
-from e8s.geo.svg import Piece, PieceRecord
+from e8s.geo.svg import Piece, PieceRecord, Subpath
 
 __all__ = [
     "ARC_FIT_TOL",
@@ -40,13 +48,18 @@ __all__ = [
     "KNOT_FLOOR",
     "MAX_BEZIER_DEGREE",
     "MAX_CURVE_DEPTH",
+    "MAX_FONT_BYTES",
+    "MAX_GLYPH_PIECES",
+    "MAX_STROKE_PIECES",
     "MAX_SUBDIVISION_DEPTH",
     "PROJECT_REFINE_STEPS",
     "PROJECT_SAMPLES",
+    "SAMPLES_PER_PIECE",
     "SPIRAL_SAMPLES_PER_TURN",
     "SPLINE_SAMPLES_PER_SEGMENT",
     "SVG_SAMPLES_PER_PIECE",
     "TABLE_SAMPLES",
+    "check_font_strokes",
     "curve_breaks",
     "curve_chord_error",
     "curve_length",
@@ -55,6 +68,9 @@ __all__ = [
     "curve_project",
     "curve_tangent_at",
     "curve_to_polyline",
+    "sample_stroke",
+    "sample_subpaths",
+    "stroke_length",
     "svg_piece_points",
     "svg_subpaths",
 ]
@@ -73,6 +89,10 @@ DERIVATIVE_STEP: float
 KNOT_FLOOR: float
 BREAK_MERGE_TOL_M: float
 MAX_CURVE_DEPTH: int
+MAX_FONT_BYTES: int
+MAX_GLYPH_PIECES: int
+MAX_STROKE_PIECES: int
+SAMPLES_PER_PIECE: int
 ARC_FIT_TOL: float
 
 def curve_length(curve: CurveBase) -> float: ...
@@ -85,3 +105,7 @@ def curve_project(curve: CurveBase, x: float, y: float) -> float: ...
 def curve_to_polyline(curve: CurveBase, tol: float, cap: int) -> npt.NDArray[np.float64]: ...
 def svg_subpaths(d: str) -> list[tuple[Point, list[PieceRecord], bool]]: ...
 def svg_piece_points(piece: Piece, u: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]: ...
+def sample_stroke(d: str) -> list[npt.NDArray[np.float64]]: ...
+def sample_subpaths(subpaths: Sequence[Subpath]) -> list[npt.NDArray[np.float64]]: ...
+def stroke_length(points: npt.NDArray[np.float64]) -> float: ...
+def check_font_strokes(font: str, glyphs: Sequence[tuple[str, Sequence[str]]]) -> None: ...

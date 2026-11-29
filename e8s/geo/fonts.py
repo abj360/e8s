@@ -18,13 +18,16 @@ Contains:
 """
 
 import functools
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Annotated, Literal, Self
 
-import numpy as np
 from pydantic import model_validator
 
+from e8s._core.geo import MAX_FONT_BYTES as MAX_FONT_BYTES
+from e8s._core.geo import MAX_GLYPH_PIECES as MAX_GLYPH_PIECES
+from e8s._core.geo import MAX_STROKE_PIECES as MAX_STROKE_PIECES
+from e8s._core.geo import check_font_strokes
 from e8s.core.caps import require_size
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import (
@@ -38,15 +41,8 @@ from e8s.core.resources import font_path
 from e8s.core.strict_json import parse_strict_json
 from e8s.core.types import FrozenModel
 from e8s.core.util import ASSET_PREFIX, asset_uri, close_matches
-from e8s.geo.font_strokes import sample_subpaths, stroke_length
 from e8s.geo.models import Font
-from e8s.geo.svg import Subpath, parse_path
 
-MAX_FONT_BYTES = 8 * 1024 * 1024
-# The most complex bundled glyph, hershey-script "8", has 51 path pieces, and the longest bundled
-# stroke, hershey-script "Z", has 38 (measured 2026-11-16); each cap is about 10 times that.
-MAX_GLYPH_PIECES = 512
-MAX_STROKE_PIECES = 384
 BUNDLED_FONT_HASHES = MappingProxyType(
     {
         "relief-singleline": "fd67c5b12e38ab886258f5bc16611b3f61f0bcc2d5711dc5ddf8fd42bc8f4b55",
@@ -195,73 +191,8 @@ def _bad_font(message: str, *, hint: str, **context: object) -> FontError:
 
 
 def _check_strokes(font: Font) -> None:
-    for char, glyph in font.glyphs.items():
-        parsed = _parse_glyph(font.name, char, glyph.strokes)
-        for index, subpaths in enumerate(parsed):
-            _check_stroke(font.name, char, index, subpaths)
-
-
-def _parse_glyph(name: str, char: str, strokes: Sequence[str]) -> list[list[Subpath]]:
-    """Parses a glyph's strokes, rejecting one that does not parse or too many pieces in all."""
-    parsed = []
-    pieces = 0
-    for index, stroke in enumerate(strokes):
-        try:
-            subpaths = parse_path(stroke)
-        except SchemaError as exc:
-            raise _bad_font(
-                f"glyph {char!r} stroke {index} does not parse: {exc.message}",
-                hint="write each stroke as SVG path data",
-                **_where(name, char, index),
-            ) from exc
-        stroke_pieces = sum(len(subpath.pieces) for subpath in subpaths)
-        _require_stroke_pieces(name, char, index, stroke_pieces)
-        pieces += stroke_pieces
-        try:
-            require_size(pieces, MAX_GLYPH_PIECES, what="glyph path pieces", error=FontError)
-        except FontError as exc:
-            raise _bad_font(
-                f"glyph {char!r} has over {MAX_GLYPH_PIECES} path pieces",
-                hint=f"simplify glyph {char!r} to at most {MAX_GLYPH_PIECES} path pieces in all",
-                **exc.context,
-                **_where(name, char, index),
-            ) from exc
-        parsed.append(subpaths)
-    return parsed
-
-
-def _require_stroke_pieces(name: str, char: str, index: int, pieces: int) -> None:
-    try:
-        require_size(pieces, MAX_STROKE_PIECES, what="stroke path pieces", error=FontError)
-    except FontError as exc:
-        raise _bad_font(
-            f"glyph {char!r} stroke {index} has over {MAX_STROKE_PIECES} path pieces",
-            hint=f"split stroke {index} of glyph {char!r} into strokes of at most "
-            f"{MAX_STROKE_PIECES} path pieces",
-            **exc.context,
-            **_where(name, char, index),
-        ) from exc
-
-
-def _where(name: str, char: str, index: int) -> dict[str, object]:
-    return {"font": name, "glyph": char, "stroke": index, "field": "glyphs"}
-
-
-def _check_stroke(name: str, char: str, index: int, subpaths: Sequence[Subpath]) -> None:
-    if len(subpaths) != 1:
-        raise _bad_font(
-            f"glyph {char!r} stroke {index} has {len(subpaths)} subpaths",
-            hint="write each stroke as one subpath starting with M",
-            **_where(name, char, index),
-        )
-    (points,) = sample_subpaths(subpaths)
-    length = stroke_length(points)
-    if not np.isfinite(points).all() or not 0 < length < float("inf"):
-        raise _bad_font(
-            f"glyph {char!r} stroke {index} has no finite positive length",
-            hint="give each stroke at least two distinct points",
-            **_where(name, char, index),
-        )
+    glyphs = [(char, list(glyph.strokes)) for char, glyph in font.glyphs.items()]
+    check_font_strokes(font.name, glyphs)
 
 
 def load_font(data: bytes) -> Font:

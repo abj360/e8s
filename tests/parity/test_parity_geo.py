@@ -14,6 +14,8 @@ Contains:
         curve to points at the same distance
     test_svg_pieces_match_v040_on_the_fuzz_corpus: parses the seeded SVG corpus into the same
         pieces, points and errors, and bundled font strokes as fast or faster
+    test_fonts_load_as_v040: loads bundled and broken fonts to the same fonts and errors, as
+        fast or faster
     test_regression_off_curve_arc_lengths_stay_within_their_v040_bound: projects targets off
         every curve to arc lengths within OFF_CURVE_ARC_LENGTH_BOUND_M of v0.4.0's, recorded as
         intended
@@ -24,7 +26,7 @@ from collections.abc import Callable
 import numpy as np
 
 from e8s._core import geo
-from e8s.geo import curve_base, svg
+from e8s.geo import curve_base, font_strokes, fonts, svg
 from tests.parity.run import AreaRun
 
 PREFIX = "geo."
@@ -96,4 +98,12 @@ def test_svg_pieces_match_v040_on_the_fuzz_corpus(parity_area: Callable[[str], A
     assert vars(svg)["svg_subpaths"] is geo.svg_subpaths
     run = parity_area("geo")
     for case in ("svg_pieces_on_the_fuzz_corpus", "svg_parse_timed"):
+        _passed(run, case)
+
+
+def test_fonts_load_as_v040(parity_area: Callable[[str], AreaRun]) -> None:
+    assert vars(font_strokes)["sample_subpaths"] is geo.sample_subpaths
+    assert vars(fonts)["check_font_strokes"] is geo.check_font_strokes
+    run = parity_area("geo")
+    for case in ("font_errors", "font_loads_timed"):
         _passed(run, case)

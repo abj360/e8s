@@ -7,6 +7,8 @@ checked before allocating, and hostile input raised as e8s errors
 Contains:
     test_regression_svg_parse_refuses_hostile_data_with_e8s_errors: refuses oversized, overflowing
         and junk path data with SchemaError, the size before reading the text
+    test_regression_core_font_check_raises_what_load_font_raises: names the same font, glyph and
+        stroke for a bad stroke as load_font does
     test_regression_lone_surrogates_show_as_replacement_characters: names a lone surrogate in
         path data as U+FFFD, at its own position
 """
@@ -18,8 +20,10 @@ import pytest
 
 from e8s._core import geo
 from e8s.core.caps import MAX_TEXT_CHARS
-from e8s.core.errors import E8sError, SchemaError
+from e8s.core.errors import E8sError, FontError, SchemaError
+from e8s.geo.fonts import load_font
 from e8s.geo.svg import parse_path
+from tests.fixtures.fonts import tiny_bytes
 
 ALLOCATION_BUDGET_BYTES = 1_000_000
 
@@ -42,6 +46,16 @@ def test_regression_svg_parse_refuses_hostile_data_with_e8s_errors() -> None:
         with pytest.raises(SchemaError):
             geo.svg_subpaths(d)
     assert geo.svg_subpaths("M0 0 L1e308 0 l1e308 0")[0][1][1][2] == (float("inf"), 0.0)
+
+
+def test_regression_core_font_check_raises_what_load_font_raises() -> None:
+    strokes = ["M0 0 L1 1 M2 2 L3 3"]
+    with pytest.raises(FontError) as loaded:
+        load_font(tiny_bytes(glyphs={"é": {"advance": 4, "strokes": strokes}}))
+    with pytest.raises(FontError) as checked:
+        geo.check_font_strokes("tiny", [("é", strokes)])
+    assert checked.value.to_dict() == loaded.value.to_dict()
+    assert loaded.value.message == "glyph 'é' stroke 0 has 2 subpaths"
 
 
 def test_regression_lone_surrogates_show_as_replacement_characters() -> None:

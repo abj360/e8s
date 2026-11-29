@@ -1,0 +1,137 @@
+//! fonts --- bindings of font stroke sampling and font stroke checks, which fill `e8s._core.geo`
+//!
+//! Contains:
+//!     sample_stroke(): samples each subpath of one stroke into an array of points
+//!     sample_subpaths(): samples parsed subpaths into arrays of points
+//!     stroke_length(): measures the polyline length of sampled points
+//!     check_font_strokes(): checks every stroke of every glyph of a font
+//!     add_all(): adds the functions and constants above to a module
+
+use e8s_core::geo::font_strokes::{self, SAMPLES_PER_PIECE};
+use e8s_core::geo::fonts::{self, MAX_FONT_BYTES, MAX_GLYPH_PIECES, MAX_STROKE_PIECES};
+use e8s_core::geo::numeric::Point;
+use e8s_core::geo::svg::Subpath;
+use numpy::{AllowTypeChange, PyArrayLike2};
+use pyo3::prelude::*;
+use pyo3::types::{PyList, PyString};
+
+use super::convert::svg_piece;
+use super::svg::{parsed, point_array, text_of, texts_of};
+use crate::base::host::run;
+
+fn sampled<'py>(py: Python<'py>, subpaths: &[Subpath]) -> PyResult<Bound<'py, PyList>> {
+    let arrays = font_strokes::sample_subpaths(subpaths)
+        .iter()
+        .map(|points| point_array(py, points))
+        .collect::<PyResult<Vec<_>>>()?;
+    PyList::new(py, arrays)
+}
+
+/// Samples each subpath of one stroke into an array of points.
+///
+/// Args:
+///     d: SVG path data of the stroke.
+///
+/// Returns:
+///     subpaths: One (N, 2) array per subpath, N = 9 per drawn piece; empty for a bare move.
+///
+/// >>> from e8s.geo.font_strokes import sample_stroke
+/// >>> [len(points) for points in sample_stroke("M0 0 L1 0 L1 1")]
+/// [18]
+#[pyfunction]
+fn sample_stroke<'py>(d: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyList>> {
+    sampled(d.py(), &parsed(d)?)
+}
+
+/// Samples parsed subpaths into arrays of points, 9 per drawn piece.
+///
+/// Args:
+///     subpaths: Subpaths as `parse_path` returns them.
+///
+/// Returns:
+///     subpaths: One (N, 2) array per subpath; empty for a bare move.
+///
+/// >>> from e8s.geo.font_strokes import sample_subpaths
+/// >>> from e8s.geo.svg import parse_path
+/// >>> [len(points) for points in sample_subpaths(parse_path("M0 0 L1 0"))]
+/// [9]
+#[pyfunction]
+fn sample_subpaths<'py>(subpaths: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyList>> {
+    let mut core = Vec::new();
+    for subpath in subpaths.try_iter()? {
+        let subpath = subpath?;
+        let (x, y): (f64, f64) = subpath.getattr("start")?.extract()?;
+        let pieces = subpath
+            .getattr("pieces")?
+            .try_iter()?
+            .map(|piece| svg_piece(&piece?))
+            .collect::<PyResult<Vec<_>>>()?;
+        let closed = subpath.getattr("closed")?.is_truthy()?;
+        core.push(Subpath {
+            start: [x, y],
+            pieces,
+            closed,
+        });
+    }
+    sampled(subpaths.py(), &core)
+}
+
+/// Measures the polyline length of sampled points.
+///
+/// Args:
+///     points: An (N, 2) array in drawing order.
+///
+/// Returns:
+///     length: Sum of the gaps between consecutive points; 0 for fewer than two points.
+///
+/// >>> from e8s.geo.font_strokes import sample_stroke, stroke_length
+/// >>> stroke_length(sample_stroke("M0 0 L3 4")[0])
+/// 5.0
+#[pyfunction]
+fn stroke_length(points: PyArrayLike2<'_, f64, AllowTypeChange>) -> f64 {
+    let rows: Vec<Point> = points
+        .as_array()
+        .rows()
+        .into_iter()
+        .map(|row| [row.get(0).copied(), row.get(1).copied()].map(|v| v.unwrap_or(f64::NAN)))
+        .collect();
+    font_strokes::stroke_length(&rows)
+}
+
+/// Checks every stroke of every glyph of a font, glyph by glyph: each stroke parses as SVG
+/// path data with at most `MAX_STROKE_PIECES` pieces, each glyph has at most
+/// `MAX_GLYPH_PIECES`, and then each stroke is one subpath of finite positive length.
+///
+/// >>> from e8s._core.geo import check_font_strokes
+/// >>> check_font_strokes("demo", [("I", ["M0 0 L0 6"])]) is None
+/// True
+#[pyfunction]
+fn check_font_strokes(
+    font: &Bound<'_, PyString>,
+    glyphs: Vec<(Bound<'_, PyString>, Vec<Bound<'_, PyString>>)>,
+) -> PyResult<()> {
+    let name = text_of(font)?;
+    let glyphs = glyphs
+        .iter()
+        .map(|(char, strokes)| Ok((text_of(char)?, texts_of(strokes)?)))
+        .collect::<PyResult<Vec<_>>>()?;
+    run(font.py(), "check_font_strokes", |host| {
+        fonts::check_font_strokes(host, &name, &glyphs)
+    })
+}
+
+/// Adds the stroke sampling and font check functions, and the font caps, to `e8s._core.geo`.
+///
+/// # Errors
+///
+/// Returns the error of adding any of them.
+pub fn add_all(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(sample_stroke, module)?)?;
+    module.add_function(wrap_pyfunction!(sample_subpaths, module)?)?;
+    module.add_function(wrap_pyfunction!(stroke_length, module)?)?;
+    module.add_function(wrap_pyfunction!(check_font_strokes, module)?)?;
+    module.add("MAX_FONT_BYTES", MAX_FONT_BYTES)?;
+    module.add("MAX_GLYPH_PIECES", MAX_GLYPH_PIECES)?;
+    module.add("MAX_STROKE_PIECES", MAX_STROKE_PIECES)?;
+    module.add("SAMPLES_PER_PIECE", SAMPLES_PER_PIECE)
+}

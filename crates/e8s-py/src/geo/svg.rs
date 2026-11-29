@@ -3,6 +3,8 @@
 //! Contains:
 //!     point_array(): builds an (N, 2) array of points
 //!     chars_of(): reads a Python string's characters, a lone surrogate as one U+FFFD
+//!     text_of(): reads a Python string as text, a lone surrogate as one U+FFFD
+//!     texts_of(): reads Python strings as texts
 //!     parsed(): parses path data after checking its length
 //!     svg_subpaths(): parses path data into subpath records the svg module builds pieces from
 //!     svg_piece_points(): returns a parsed piece's points at parameters 0..1
@@ -41,6 +43,14 @@ pub(super) fn chars_of(text: &Bound<'_, PyString>) -> PyResult<Vec<char>> {
         .into_iter()
         .map(|point| char::from_u32(point).unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect())
+}
+
+pub(super) fn text_of(text: &Bound<'_, PyString>) -> PyResult<String> {
+    Ok(chars_of(text)?.into_iter().collect())
+}
+
+pub(super) fn texts_of(texts: &[Bound<'_, PyString>]) -> PyResult<Vec<String>> {
+    texts.iter().map(text_of).collect()
 }
 
 /// Reads path data after checking its length, so oversized data is never copied.
