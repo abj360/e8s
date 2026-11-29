@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+
+"""
+test_save_work.py --- counts the work of a one-spot save, which must not grow with the show
+
+Each test loads a saved show through a fresh workspace, moves one spot and saves, at two show
+sizes, on both backends. Work is counted, not timed: documents encoded through the encoder's
+entry points and documents written.
+
+Contains:
+    test_regression_one_spot_save_encodes_only_the_changed_documents: encodes and writes only the
+        edited set's documents at either size, its base version checked by cached digest
+    test_regression_one_spot_save_lists_set_ids_a_few_times: Show.set_ids runs a few times per
+        save, not once per form
+    test_regression_one_spot_save_rechecks_no_unchanged_path_rows: the commit check validates
+        the whole show without walking the rows of transitions it already checked
+    test_regression_one_spot_save_reads_spots_only_of_forms_in_changed_sets: the stale-form
+        check reads a form's spots only where the save changes its set
+"""
+
+import inspect
+from collections.abc import Callable, ItemsView
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from e8s.choreo.form_models import Form
+from e8s.choreo.models import PlacementPatch
+from e8s.choreo.path_models import PathRow
+from e8s.core.readonly import ReadOnlyMap
+from e8s.show import encode_cache
+from e8s.show.document_paths import role_docs, set_doc
+from e8s.show.file_repository import FileRepository
+from e8s.show.memory_backend import InMemoryRepository
+from e8s.show.models import Show
+from e8s.show.set_keys import set_key
+from e8s.show.show_io import load_show, save_show
+from e8s.show.storage import Repository
+from e8s.show.workspace import Workspace, open_workspace
+from tests.fixtures.generators import seeded_show
+
+SHOW_ID = "work_show"
+AT = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+STEP = timedelta(seconds=1)
+SEED = 7
+SPOTS = 8
+SIZES = (40, 160)
+EDITED_SET = 3
+EDIT_X = -3.0
+BACKENDS = ("memory", "files")
+MAX_SET_ID_LISTS = 6
+MAX_ROW_WALKS = 2
+
+
+class Counter:
+    """Counts calls by name.
+
+    Attributes:
+        calls: Name to number of calls so far.
+    """
+
+    def __init__(self) -> None:
+        self.calls: dict[str, int] = {}
+
+    def wrap[**P, R](self, name: str, function: Callable[P, R]) -> Callable[P, R]:
+        """Returns `function` counting each call under `name`."""
+
+        def counted(*args: P.args, **kwargs: P.kwargs) -> R:
+            self.calls[name] = self.calls.get(name, 0) + 1
+            return function(*args, **kwargs)
+
+        return counted
+
+    def reset(self) -> None:
+        """Forgets every count so far."""
+        self.calls.clear()
+
+
+@pytest.fixture
+def counter(monkeypatch: pytest.MonkeyPatch) -> Counter:
+    """Counts every document the encoder writes, whatever path asks for it."""
+    counts = Counter()
+    for name in ("dump_dumped_json", "dump_show_doc"):
+        monkeypatch.setattr(encode_cache, name, counts.wrap("encodes", getattr(encode_cache, name)))
+    return counts
+
+
+@pytest.fixture(scope="module", params=SIZES, ids=[f"{SPOTS}x{n}" for n in SIZES])
+def sized_show(request: pytest.FixtureRequest) -> Show:
+    sets: int = request.param
+    return seeded_show(SEED, SPOTS, sets)
+
+
+def _repository(backend: str, root: Path) -> Repository:
+    return FileRepository(root) if backend == "files" else InMemoryRepository()
+
+
+def _one_spot_edit(show: Show) -> Show:
+    entity = show.cast.ids()[0]
+    edited = show.sets[EDITED_SET].with_placements({entity: PlacementPatch(x=EDIT_X)}, force=True)
+    return show.replace(sets=(*show.sets[:EDITED_SET], edited, *show.sets[EDITED_SET + 1 :]))
+
+
+def _edited_documents(show: Show) -> set[str]:
+    folder = set_key(show.sets[EDITED_SET])
+    return {set_doc(folder), *role_docs(folder)}
+
+
+def _saved_and_edited(backend: str, show: Show, root: Path) -> tuple[Workspace, Show]:
+    """Saves a show, loads it through a fresh workspace and moves one spot."""
+    repo = _repository(backend, root)
+    save_show(open_workspace(repo, SHOW_ID), show, AT)
+    ws = open_workspace(repo, SHOW_ID)
+    return ws, _one_spot_edit(load_show(ws))
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_regression_one_spot_save_encodes_only_the_changed_documents(
+    backend: str, sized_show: Show, counter: Counter, tmp_path: Path
+) -> None:
+    ws, edited = _saved_and_edited(backend, sized_show, tmp_path)
+    counter.reset()
+    revision = save_show(ws, edited, AT + STEP)
+    changed = _edited_documents(sized_show)
+    assert set(revision.changed) <= changed
+    assert revision.changed
+    assert counter.calls["encodes"] <= len(changed)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_regression_one_spot_save_lists_set_ids_a_few_times(
+    backend: str,
+    sized_show: Show,
+    counter: Counter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws, edited = _saved_and_edited(backend, sized_show, tmp_path)
+    monkeypatch.setattr(Show, "set_ids", counter.wrap("set_ids", Show.set_ids))
+    save_show(ws, edited, AT + STEP)
+    assert counter.calls["set_ids"] <= MAX_SET_ID_LISTS
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_regression_one_spot_save_rechecks_no_unchanged_path_rows(
+    backend: str,
+    sized_show: Show,
+    counter: Counter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws, edited = _saved_and_edited(backend, sized_show, tmp_path)
+    assert any(spec.rows for spec in edited.transitions)
+    items = ReadOnlyMap.items
+
+    def counted_items[K, V](mapping: ReadOnlyMap[K, V]) -> ItemsView[K, V]:
+        if isinstance(next(iter(mapping.values()), None), PathRow):
+            counter.calls["row walks"] = counter.calls.get("row walks", 0) + 1
+        return items(mapping)
+
+    monkeypatch.setattr(ReadOnlyMap, "items", counted_items)
+    save_show(ws, edited, AT + STEP)
+    assert counter.calls.get("row walks", 0) <= MAX_ROW_WALKS
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_regression_one_spot_save_reads_spots_only_of_forms_in_changed_sets(
+    backend: str,
+    sized_show: Show,
+    counter: Counter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws, edited = _saved_and_edited(backend, sized_show, tmp_path)
+    spots = inspect.getattr_static(Form, "spots")
+    assert isinstance(spots, property)
+    assert spots.fget is not None
+    monkeypatch.setattr(Form, "spots", property(counter.wrap("spots", spots.fget)))
+    save_show(ws, edited, AT + STEP)
+    assert counter.calls.get("spots", 0) <= len(edited.sets[EDITED_SET].forms)

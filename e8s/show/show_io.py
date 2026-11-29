@@ -97,7 +97,7 @@ def save_show(
     are not canonical are re-encoded in a revision of their own first; if the edit
     then conflicts, that revision stays, it changes no content, and the retry builds on it.
     Through a DocumentRepository, saves share its encode cache, so a document is encoded again
-    only when one of its source objects is new.
+    only when one of its source objects is new or its stored digest differs.
 
     Each font of a text form that is not bundled is stored as `/assets/fonts/<sha256>.json` in
     the same revision as the form, and a stored font no text form uses is deleted; history keeps
@@ -114,6 +114,7 @@ def save_show(
     """
     tree = ws.tree_at(show.revision)
     base = ws.parts_at(show.revision)
-    changes = show_changes(show, tree, base=base, cache=encode_cache_of(ws.repo))
+    digests = tree.digests if isinstance(tree, LazyBlobs) else None
+    changes = show_changes(show, tree, base=base, cache=encode_cache_of(ws.repo), digests=digests)
     changes |= font_changes(show, tree, font_registry)
     return ws._commit_normalizing(changes, at=at, expected_revision=show.revision, is_complete=True)
