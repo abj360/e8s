@@ -11,17 +11,18 @@
 //!     add_all(): adds the functions and constants above to a module
 
 use e8s_core::base::caps::{MAX_TEXT_CHARS, require_size};
+use e8s_core::base::{CoreError, ErrorCode, ErrorKind};
 use e8s_core::geo::native::SvgPiece;
 use e8s_core::geo::numeric::Point;
 use e8s_core::geo::svg::{Subpath, parse_path};
 use e8s_core::geo::svg_arc::ARC_FIT_TOL;
-use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
+use numpy::{AllowTypeChange, PyArray1, PyArray2, PyArrayLike1, PyArrayMethods};
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple};
 
 use super::convert::svg_piece;
 use crate::base::host::{code_points_of, run};
-use crate::errors::guard;
+use crate::errors::{guard, to_py_err};
 
 const LINE: u8 = 0;
 const QUAD: u8 = 1;
@@ -121,7 +122,26 @@ fn svg_subpaths<'py>(d: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyList>> {
     Ok(records)
 }
 
-/// Returns a parsed piece's points at parameters 0..1 as an (N, 2) array.
+/// Reads piece parameters as float64: a 1-D array of any real dtype, or a sequence of numbers.
+fn parameters<'py>(u: &Bound<'py, PyAny>) -> PyResult<PyArrayLike1<'py, f64, AllowTypeChange>> {
+    u.extract().map_err(|_| {
+        let type_name = u
+            .get_type()
+            .name()
+            .map_or_else(|_| "?".to_owned(), |n| n.to_string());
+        let err = CoreError::new(
+            ErrorKind::Schema,
+            ErrorCode::Schema,
+            format!("piece parameters must be a 1-D array of real numbers, got {type_name}"),
+            "pass u as a 1-D array or a sequence of numbers from 0 to 1",
+        )
+        .with_context("type", type_name);
+        to_py_err(u.py(), &err)
+    })
+}
+
+/// Returns a parsed piece's points at parameters 0..1 as an (N, 2) float64 array; the
+/// parameters are a 1-D array of any real dtype, or a sequence of numbers.
 ///
 /// >>> import numpy as np
 /// >>> from e8s._core.geo import svg_piece_points
@@ -131,10 +151,14 @@ fn svg_subpaths<'py>(d: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyList>> {
 #[pyfunction]
 fn svg_piece_points<'py>(
     piece: &Bound<'py, PyAny>,
-    u: PyReadonlyArray1<'py, f64>,
+    u: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
     let core = svg_piece(piece)?;
-    let points: Vec<Point> = u.as_array().iter().map(|t| core.evaluate(*t)).collect();
+    let points: Vec<Point> = parameters(u)?
+        .as_array()
+        .iter()
+        .map(|t| core.evaluate(*t))
+        .collect();
     point_array(piece.py(), &points)
 }
 

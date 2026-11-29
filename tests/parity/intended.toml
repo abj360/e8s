@@ -541,3 +541,53 @@ expect = { errors = [
   "{'error': {'type': 'UnknownRefError', 'code': 'UNKNOWN_REF', 'message': \"font 'simplex' has no glyph for '\\ufffd'\", 'hint': \"use A-Z, 0-9, space, '-' or '.'\", 'context': {'char': '\\ufffd'}}}",
   "{'error': {'type': 'UnknownRefError', 'code': 'UNKNOWN_REF', 'message': \"unknown font '\\ufffdx'\", 'hint': \"use one of ['simplex']\", 'context': {'font': '\\ufffdx'}}}",
 ] }
+
+[[case]]
+name = "geo.svg_piece_parameter_types"
+reason = """\
+  every piece kind's evaluate takes a 1-D array of any real dtype, or a sequence of numbers, and \
+  returns float64 points; a 0-d array, a scalar or a 2-D array raises SchemaError. v0.4.0 \
+  broadcast those for LinePiece only, raised TypeError, IndexError or AxisError for the other \
+  kinds and for lists to them, and returned float32 points from ArcPiece for float32 input"""
+expect = { evaluate = [
+  ["LinePiece", "int64", [2, 2], "float64"],
+  ["LinePiece", "float32", [2, 2], "float64"],
+  ["LinePiece", "bool", [2, 2], "float64"],
+  ["LinePiece", "empty", [0, 2], "float64"],
+  ["LinePiece", "list", [2, 2], "float64"],
+  ["LinePiece", "tuple", [2, 2], "float64"],
+  ["LinePiece", "int_list", [2, 2], "float64"],
+  ["LinePiece", "zero_d", "SchemaError"],
+  ["LinePiece", "two_d", "SchemaError"],
+  ["LinePiece", "scalar", "SchemaError"],
+  ["QuadPiece", "int64", [2, 2], "float64"],
+  ["QuadPiece", "float32", [2, 2], "float64"],
+  ["QuadPiece", "bool", [2, 2], "float64"],
+  ["QuadPiece", "empty", [0, 2], "float64"],
+  ["QuadPiece", "list", [2, 2], "float64"],
+  ["QuadPiece", "tuple", [2, 2], "float64"],
+  ["QuadPiece", "int_list", [2, 2], "float64"],
+  ["QuadPiece", "zero_d", "SchemaError"],
+  ["QuadPiece", "two_d", "SchemaError"],
+  ["QuadPiece", "scalar", "SchemaError"],
+  ["CubicPiece", "int64", [2, 2], "float64"],
+  ["CubicPiece", "float32", [2, 2], "float64"],
+  ["CubicPiece", "bool", [2, 2], "float64"],
+  ["CubicPiece", "empty", [0, 2], "float64"],
+  ["CubicPiece", "list", [2, 2], "float64"],
+  ["CubicPiece", "tuple", [2, 2], "float64"],
+  ["CubicPiece", "int_list", [2, 2], "float64"],
+  ["CubicPiece", "zero_d", "SchemaError"],
+  ["CubicPiece", "two_d", "SchemaError"],
+  ["CubicPiece", "scalar", "SchemaError"],
+  ["ArcPiece", "int64", [2, 2], "float64"],
+  ["ArcPiece", "float32", [2, 2], "float64"],
+  ["ArcPiece", "bool", [2, 2], "float64"],
+  ["ArcPiece", "empty", [0, 2], "float64"],
+  ["ArcPiece", "list", [2, 2], "float64"],
+  ["ArcPiece", "tuple", [2, 2], "float64"],
+  ["ArcPiece", "int_list", [2, 2], "float64"],
+  ["ArcPiece", "zero_d", "SchemaError"],
+  ["ArcPiece", "two_d", "SchemaError"],
+  ["ArcPiece", "scalar", "SchemaError"],
+] }

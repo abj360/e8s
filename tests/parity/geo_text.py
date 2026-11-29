@@ -19,6 +19,7 @@ Contains:
     svg_pieces_on_the_fuzz_corpus(): parses the corpus into piece kinds, points and errors
     svg_arcs_that_fit_their_chord(): records the center and angles of arcs that fit exactly
     text_with_lone_surrogates(): records the errors of text holding a lone surrogate
+    svg_piece_parameter_types(): records what evaluate does with parameters of each type
     svg_parse_timed(): parses every stroke of every bundled font, timed
     text_outline_for_every_bundled_font(): lays out every glyph of every bundled font
     text_layout_timed(): lays out lines of curved and straight text, timed
@@ -287,6 +288,49 @@ def text_with_lone_surrogates(e8s: ModuleType) -> Mapping[str, Output]:
     return {"errors": records}
 
 
+# Any: the parameters are deliberately of many types, and the pieces the module's own classes.
+PARAMETER_INPUTS: tuple[tuple[str, Any], ...] = (
+    ("int64", np.array([0, 1])),
+    ("float32", np.array([0.0, 0.5], dtype=np.float32)),
+    ("bool", np.array([True, False])),
+    ("empty", np.array([])),
+    ("list", [0.0, 0.5]),
+    ("tuple", (0.0, 0.5)),
+    ("int_list", [0, 1]),
+    ("zero_d", np.array(0.5)),
+    ("two_d", np.array([[0.0, 0.5]])),
+    ("scalar", 0.5),
+)
+PIECE_FIELDS: tuple[tuple[str, tuple[Any, ...]], ...] = (
+    ("LinePiece", ((0.0, 0.0), (2.0, 1.0))),
+    ("QuadPiece", ((0.0, 0.0), (1.0, 2.0), (2.0, 0.0))),
+    ("CubicPiece", ((0.0, 0.0), (1.0, 2.0), (2.0, -1.0), (3.0, 0.0))),
+    ("ArcPiece", ((1.0, 0.0), (-1.0, 0.0), (0.0, 0.0), 1.0, 1.0, 0.0, 0.0, 180.0)),
+)
+
+
+def svg_piece_parameter_types(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records what each piece kind's evaluate does with parameters of each type and shape.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: Per kind and input, the result's shape and dtype, or the error's class.
+    """
+    records: list[JsonValue] = []
+    for kind, fields in PIECE_FIELDS:
+        piece = getattr(e8s, kind)(*fields)
+        for name, u in PARAMETER_INPUTS:
+            try:
+                points = np.asarray(piece.evaluate(u))
+            except Exception as error:
+                records.append([kind, name, type(error).__name__])
+            else:
+                records.append([kind, name, list(points.shape), str(points.dtype)])
+    return {"evaluate": records}
+
+
 def _bundled_strokes(e8s: ModuleType) -> list[str]:
     registry = e8s.bundled_fonts()
     return [
@@ -480,6 +524,7 @@ TEXT_CASES = (
     _case(svg_pieces_on_the_fuzz_corpus),
     _case(svg_arcs_that_fit_their_chord),
     _case(text_with_lone_surrogates),
+    _case(svg_piece_parameter_types),
     _case(svg_parse_timed, timed=True),
     _case(text_outline_for_every_bundled_font),
     _case(text_layout_timed, timed=True),

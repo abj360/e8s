@@ -13,6 +13,8 @@ Contains:
         stroke for a bad stroke as load_font does
     test_regression_core_layout_refuses_non_finite_frames: raises GeometryError for a layout
         whose matrix overflows, never a panic
+    test_regression_piece_evaluate_takes_any_real_parameter_array: evaluates every piece kind
+        at a 1-D array of any real dtype or a sequence of numbers, refusing other shapes
     test_regression_lone_surrogates_show_as_replacement_characters: names a lone surrogate in
         path data or a simplex lookup as U+FFFD, at its own position
 """
@@ -20,13 +22,14 @@ Contains:
 import tracemalloc
 from collections.abc import Callable
 
+import numpy as np
 import pytest
 
 from e8s._core import geo
 from e8s.core.caps import MAX_TEXT_CHARS
 from e8s.core.errors import E8sError, FontError, GeometryError, SchemaError, UnknownRefError
 from e8s.geo.fonts import MAX_GLYPH_PIECES, load_font
-from e8s.geo.svg import parse_path
+from e8s.geo.svg import ArcPiece, CubicPiece, LinePiece, Piece, QuadPiece, parse_path
 from e8s.geo.text import glyph_strokes
 from e8s.geo.text_layout import MAX_LAYOUT_CHARS, MAX_LAYOUT_PIECES, layout_text
 from tests.fixtures.fonts import tiny_bytes
@@ -104,3 +107,31 @@ def test_regression_lone_surrogates_show_as_replacement_characters() -> None:
     with pytest.raises(UnknownRefError) as missing:
         glyph_strokes("\ud800", "simplex")
     assert missing.value.context == {"char": "\ufffd"}
+
+
+PIECES: tuple[Piece, ...] = (
+    LinePiece((0.0, 0.0), (2.0, 1.0)),
+    QuadPiece((0.0, 0.0), (1.0, 2.0), (2.0, 0.0)),
+    CubicPiece((0.0, 0.0), (1.0, 2.0), (2.0, -1.0), (3.0, 0.0)),
+    ArcPiece((1.0, 0.0), (-1.0, 0.0), (0.0, 0.0), 1.0, 1.0, 0.0, 0.0, 180.0),
+)
+REAL_PARAMETERS = (
+    np.array([0, 1]),
+    np.array([0.0, 1.0], dtype=np.float32),
+    np.array([False, True]),
+    [0.0, 1.0],
+    (0, 1),
+)
+REFUSED_PARAMETERS = (np.array(0.5), np.array([[0.0, 1.0]]), 0.5, "01")
+
+
+def test_regression_piece_evaluate_takes_any_real_parameter_array() -> None:
+    for piece in PIECES:
+        expected = piece.evaluate(np.array([0.0, 1.0]))
+        for u in REAL_PARAMETERS:
+            points = piece.evaluate(u)  # type: ignore[arg-type]  # array-likes on purpose
+            assert points.dtype == np.float64
+            np.testing.assert_array_equal(points, expected)
+        for refused in REFUSED_PARAMETERS:
+            with pytest.raises(SchemaError):
+                piece.evaluate(refused)  # type: ignore[arg-type]  # refused shapes on purpose
