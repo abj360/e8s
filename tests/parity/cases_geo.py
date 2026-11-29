@@ -65,6 +65,7 @@ PROJECTION_OFFSET_M = 0.05
 OFF_CURVE_OFFSETS_M = (0.05, 0.3, -0.3)
 CURVATURE_STEP_M = 1e-4
 STIFFNESS_FLOOR = 1e-12
+WINDOW_FLOOR_ULPS = 4
 EPSILON = float(np.finfo(np.float64).eps)
 POLYLINE_TOLS = (0.05, 0.002)
 TIMED_BATCH = 20_000
@@ -374,7 +375,7 @@ def _off_curve_window(curve: Any, target: np.ndarray, s: float) -> float:
     along_normal = float(np.dot(offset, curve.normal_at(s)))
     stiffness = max(abs(1.0 - curvature * along_normal), STIFFNESS_FLOOR)
     rounding = 2.0 * EPSILON * float(np.hypot(*target)) * distance
-    return math.sqrt(rounding / stiffness)
+    return max(math.sqrt(rounding / stiffness), WINDOW_FLOOR_ULPS * float(np.spacing(abs(s))))
 
 
 def off_curve_windows(e8s: ModuleType) -> np.ndarray:
@@ -385,6 +386,10 @@ def off_curve_windows(e8s: ModuleType) -> np.ndarray:
     (1 - kappa h) (s - s*)^2, kappa the curvature and h measured along the normal, so
     golden-section search can stop anywhere within sqrt(2 eps |target| h / |1 - kappa h|) of
     the minimum: the arc length's conditioning, which last-bit differences move it within.
+    Where the distance is not flat, such as a target that clamps near the curve's length,
+    that window falls below one ulp of the arc length, yet the arc length itself (a sum along
+    the curve's table) can differ by its last bits between platforms; so each window is at
+    least WINDOW_FLOOR_ULPS ulps of its arc length.
 
     Args:
         e8s: The e8s module to evaluate the curves with.

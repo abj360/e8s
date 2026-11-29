@@ -32,7 +32,13 @@ import numpy as np
 import e8s
 from e8s._core import geo
 from e8s.geo import curve_base, font_strokes, fonts, svg, text, text_layout
-from tests.parity.cases_geo import SMALL_BATCH, SMALL_BATCHES, TIMED_BATCH, off_curve_windows
+from tests.parity.cases_geo import (
+    SMALL_BATCH,
+    SMALL_BATCHES,
+    TIMED_BATCH,
+    WINDOW_FLOOR_ULPS,
+    off_curve_windows,
+)
 from tests.parity.run import AreaRun
 
 PREFIX = "geo."
@@ -106,6 +112,7 @@ def test_regression_off_curve_arc_lengths_stay_within_their_v040_bound(
     oracle = np.asarray(run.oracle[OFF_CURVE_CASE][OFF_CURVE_KEY])
     windows = off_curve_windows(e8s)
     assert core.shape == oracle.shape == windows.shape
+    assert bool((windows >= WINDOW_FLOOR_ULPS * np.spacing(np.abs(core))).all())
     assert bool((np.abs(core - oracle) <= WINDOW_MARGIN * windows).all())
 
 
