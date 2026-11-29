@@ -18,6 +18,7 @@ Contains:
     test_row_stores_its_numbers_in_extra_info: the benchmark keeps raw and scaled budgets
     test_row_line_format: one terse line per scaled row, in milliseconds
     test_scale_line_warns_only_when_the_budgets_loosen: W: marks a slow runner
+    test_runner_budget_logs_each_scaled_row: the session log gains one line per gating row
     test_measure_takes_the_fastest_timed_round: the warm-up is untimed, the minimum counts
     test_record_then_load_round_trips: a recorded file loads back unchanged
     test_committed_reference_matches_the_workload: the committed file fits the current workload
@@ -44,6 +45,7 @@ from tests.bench.runner_scale import (
     REFERENCE_FILE,
     WORKLOAD_NAME,
     WORKLOAD_VERSION,
+    RunnerBudget,
     RunnerScale,
     RunnerScaleError,
     load_reference,
@@ -134,10 +136,10 @@ def test_row_stores_its_numbers_in_extra_info() -> None:
 
 
 def test_row_line_format() -> None:
+    clock_row = RunnerScale(0.3, 0.25, 1.2).row("clock", 2.254e-7, 0.001)
+    assert clock_row.line() == "clock: raw 0.0002254 ms, budget 1 ms x 1.20 = 1.2 ms"
     row = RunnerScale(0.3, 0.25, 1.2).row("test_migrate::decode", 1.058, 1.0)
-    assert row.line() == (
-        "test_migrate::decode: raw 1058.000 ms, budget 1000.000 ms x 1.20 = 1200.000 ms"
-    )
+    assert row.line() == ("test_migrate::decode: raw 1058 ms, budget 1000 ms x 1.20 = 1200 ms")
 
 
 def test_scale_line_warns_only_when_the_budgets_loosen() -> None:
@@ -145,6 +147,20 @@ def test_scale_line_warns_only_when_the_budgets_loosen() -> None:
     slow = RunnerScale(0.3, 0.25, 1.2)
     assert same.line() == "Runner factor 1.00: workload 250.0 ms, reference 250.0 ms"
     assert slow.line() == "W: runner factor 1.20: workload 300.0 ms, reference 250.0 ms"
+
+
+def test_runner_budget_logs_each_scaled_row() -> None:
+    scale = RunnerScale(0.3, 0.25, 1.2)
+    budget = RunnerBudget(scale, [scale.line()])
+    extra_info: dict[str, object] = {}
+    assert budget.budget("decode", 0.9, 1.0, extra_info) == pytest.approx(1.2, abs=1e-12)
+    assert budget.budget("check_id", 0.015, 0.02) == pytest.approx(0.024, abs=1e-12)
+    assert budget.lines == [
+        "W: runner factor 1.20: workload 300.0 ms, reference 250.0 ms",
+        "decode: raw 900 ms, budget 1000 ms x 1.20 = 1200 ms",
+        "check_id: raw 15 ms, budget 20 ms x 1.20 = 24 ms",
+    ]
+    assert extra_info["scaled_budget_s"] == pytest.approx(1.2, abs=1e-12)
 
 
 def test_measure_takes_the_fastest_timed_round(tmp_path: Path) -> None:

@@ -19,6 +19,8 @@ Contains:
     RunnerScale.scaled(): returns a base budget multiplied by the factor
     RunnerScale.row(): scales one row's budget and keeps its raw time beside it
     RunnerScale.line(): formats the factor as one log line
+    RunnerBudget: the session's scale plus one log line per scaled row
+    RunnerBudget.budget(): scales one row's budget, logs it and returns the scaled budget
     reference_workload(): runs the fixed CPU-bound workload and returns its checksum
     workload_digest(): hashes the workload's source and constants
     time_rounds(): times a workload over several rounds with an injected clock
@@ -37,7 +39,7 @@ import platform
 import statistics
 import time
 from collections.abc import Callable, MutableMapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -112,11 +114,11 @@ class ScaledRow:
     scaled_budget_s: float
 
     def line(self) -> str:
-        """Formats the row as one log line, times in milliseconds."""
+        """Formats the row as one log line, times in milliseconds to four significant digits."""
         return (
-            f"{self.name}: raw {self.raw_s * MS_PER_S:.3f} ms, budget "
-            f"{self.budget_s * MS_PER_S:.3f} ms x {self.factor:.2f} = "
-            f"{self.scaled_budget_s * MS_PER_S:.3f} ms"
+            f"{self.name}: raw {self.raw_s * MS_PER_S:.4g} ms, budget "
+            f"{self.budget_s * MS_PER_S:.4g} ms x {self.factor:.2f} = "
+            f"{self.scaled_budget_s * MS_PER_S:.4g} ms"
         )
 
     def extra_info(self) -> dict[str, float]:
@@ -177,6 +179,41 @@ class RunnerScale:
             f"{prefix} factor {self.factor:.2f}: workload {self.runner_s * MS_PER_S:.1f} ms, "
             f"reference {self.reference_s * MS_PER_S:.1f} ms"
         )
+
+
+@dataclass(frozen=True)
+class RunnerBudget:
+    """Scales the gating budgets of one session and keeps a log line per scaled row.
+
+    Attributes:
+        scale: The session's runner factor.
+        lines: The factor's line, then one line per scaled row, in order.
+    """
+
+    scale: RunnerScale
+    lines: list[str] = field(default_factory=list)
+
+    def budget(
+        self,
+        name: str,
+        raw_s: float,
+        budget_s: float,
+        extra_info: MutableMapping[str, object] | None = None,
+    ) -> float:
+        """Scales one row's budget, logs the row and returns the scaled budget.
+
+        Args:
+            name: Name of the gating row, for the log line.
+            raw_s: Measured time, with the statistic the row gates on.
+            budget_s: Budget set on the reference machine.
+            extra_info: A benchmark's extra_info to update, if the row has one.
+
+        Returns:
+            scaled_budget_s: budget_s multiplied by the runner factor.
+        """
+        scaled_row = self.scale.row(name, raw_s, budget_s, extra_info)
+        self.lines.append(scaled_row.line())
+        return scaled_row.scaled_budget_s
 
 
 def reference_workload() -> int:
