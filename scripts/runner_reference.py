@@ -23,7 +23,7 @@ Contains:
     RunLine: one run's workload identity, times and machine
     RunLine.text(): formats the run as one parseable line
     parse_line(): reads one run line back
-    read_run_lines(): reads every run line in a log, ignoring other lines
+    read_run_lines(): reads every run line in a log from its marker on, ignoring other lines
     summarize(): checks the runs agree and formats the summary line
     reference_from_runs(): builds the non-provisional reference from the nightly's runs
     cpu_from_cpuinfo(): reads the CPU model from Linux /proc/cpuinfo text
@@ -147,16 +147,20 @@ def parse_line(line: str) -> RunLine:
 
 
 def read_run_lines(log: Path) -> list[RunLine]:
-    """Reads every run line in a log, ignoring the other lines.
+    """Reads every run line in a log from its marker on, ignoring the other lines.
+
+    A line copied from `gh run view --log` starts with the job, the step and a time stamp; the
+    run is the text from the `runner-reference:` marker to the end of the line.
 
     Args:
         log: A file holding the output of several runs.
 
     Returns:
-        runs: The runs, in log order.
+        runs: The runs, in log order; any malformed run line fails the whole log.
     """
     lines = log.read_text(encoding="utf-8").splitlines()
-    runs = [parse_line(line) for line in lines if line.startswith(LINE_PREFIX)]
+    marked = (line[line.find(LINE_PREFIX) :] for line in lines if LINE_PREFIX in line)
+    runs = [parse_line(line) for line in marked]
     if not runs:
         raise RunLineError(f"E: {log} holds no {LINE_PREFIX} line")
     return runs

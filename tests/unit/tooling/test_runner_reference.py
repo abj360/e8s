@@ -11,6 +11,8 @@ Contains:
     test_parse_rejects_another_line: a wrong prefix, missing field or bad number fails
     test_read_run_lines_skips_other_output: only run lines count
     test_read_run_lines_fails_on_a_log_without_runs: an empty log never summarizes
+    test_read_run_lines_reads_lines_copied_from_a_job_log: a job, step and time prefix is skipped
+    test_read_run_lines_fails_on_a_garbled_run_line: one bad line among good ones fails closed
     test_summarize_takes_the_median_of_the_minimums: the reference statistic
     test_summarize_rejects_runs_that_disagree: mixed Pythons or rounds fail
     test_cpu_from_cpuinfo_reads_the_model_name: the first model name wins
@@ -104,6 +106,21 @@ def test_read_run_lines_skips_other_output(tmp_path: Path) -> None:
     log = tmp_path / "runs.log"
     log.write_text(f"Resolved 40 packages\n{LINE}\n{run(min_s=0.3).text()}\n", encoding="utf-8")
     assert read_run_lines(log) == [run(), run(min_s=0.3)]
+
+
+def test_read_run_lines_reads_lines_copied_from_a_job_log(tmp_path: Path) -> None:
+    log = tmp_path / "runs.log"
+    prefix = "tests, slow, fuzz and large benchmarks\tRun reference\t2026-11-29T12:30:17.9710434Z "
+    log.write_text(f"{prefix}{LINE}\n{prefix}{run(min_s=0.3).text()}\n", encoding="utf-8")
+    assert read_run_lines(log) == [run(), run(min_s=0.3)]
+
+
+def test_read_run_lines_fails_on_a_garbled_run_line(tmp_path: Path) -> None:
+    log = tmp_path / "runs.log"
+    garbled = "runner-reference: name=lcg-loop-and-sort version=1 min=0.2"
+    log.write_text(f"{LINE}\n{garbled}\n{run(min_s=0.3).text()}\n", encoding="utf-8")
+    with pytest.raises(RunLineError, match=r"^E: not a run line"):
+        read_run_lines(log)
 
 
 def test_read_run_lines_fails_on_a_log_without_runs(tmp_path: Path) -> None:
