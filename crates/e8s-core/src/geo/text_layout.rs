@@ -361,6 +361,50 @@ pub fn lay_out_strokes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::ContextValue;
+    use crate::base::text::StdText;
+
+    /// A straight stroke of `pieces` pieces, all past the layout extent, so laying it out would
+    /// raise the extent error at once.
+    fn far_zigzag(pieces: usize) -> String {
+        let steps: String = (0..pieces)
+            .map(|i| format!(" L{} {}", 2e6 + (i % 2) as f64, i + 1))
+            .collect();
+        format!("M2e6 0{steps}")
+    }
+
+    #[test]
+    fn layout_caps_are_checked_before_any_stroke_is_laid() {
+        let pieces = 512;
+        let copies = usize::try_from(MAX_LAYOUT_PIECES).unwrap_or(0) / pieces + 1;
+        let glyph = LayoutGlyph {
+            char: "I".to_owned(),
+            font: "far".to_owned(),
+            scale: 1.0,
+            strokes: vec![far_zigzag(pieces)],
+        };
+        let placed: Vec<Placed> = (0..copies).map(|index| (0, 0, index as f64)).collect();
+        let frame = LayoutFrame {
+            at: [0.0, 0.0],
+            rotation: 0.0,
+            origins: vec![[0.0, 0.0]],
+            height: 1.0,
+            letter_spacing: 0.0,
+            line_spacing: 1.2,
+        };
+        let Err(err) = lay_out_strokes(&StdText, &[glyph], &placed, &frame) else {
+            unreachable!("text over the piece cap was laid out");
+        };
+        assert_eq!(
+            err.message(),
+            "the text's glyphs hold over 512000 path pieces"
+        );
+        let requested = i64::try_from(copies * pieces).unwrap_or(i64::MAX);
+        assert!(
+            err.context()
+                .contains(&("requested".into(), ContextValue::Int(requested)))
+        );
+    }
 
     #[test]
     fn format_g_matches_python() {

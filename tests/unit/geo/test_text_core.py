@@ -53,7 +53,12 @@ def _zigzag(pieces: int) -> str:
 
 
 def test_regression_layout_caps_raise_before_allocating() -> None:
-    """A 1,001-character text, and placed glyphs over the piece cap, raise within 1 MB."""
+    """A 1,001-character text, and placed glyphs over the piece cap, raise within 1 MB.
+
+    tracemalloc sees Python's allocations only, not the core's: the Rust test
+    layout_caps_are_checked_before_any_stroke_is_laid pins that the core checks both piece caps
+    before it lays out a stroke.
+    """
     long_text = "H" * (MAX_LAYOUT_CHARS + 1)
     peak = _peak_bytes_of_refusal(
         lambda: layout_text(long_text, ["simplex"], 1.0, (0.0, 0.0)), SchemaError
