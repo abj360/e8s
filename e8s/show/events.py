@@ -224,9 +224,9 @@ def events_since(ws: Workspace, revision: str) -> list[CanvasEvent]:
     Events are derived from the items each revision changed. What a revision changed is read
     from the blob digests of its tree and its parent's, never from its stored record, and only
     the documents it changed are decoded: a revision that changed no show document decodes
-    nothing. `revision` itself is found in the log, not decoded, so its documents that no later
-    revision changed are never read. A revision that changed show.json, the cast or a set's ID,
-    or that is stored in an older format or layout, is compared as two whole shows instead.
+    nothing. `revision` itself is found in the log, not decoded; its documents that no later
+    revision changed are read only when a later revision changed show.json, the cast or a set's
+    ID, or is stored in an older format or layout, and so is compared as two whole shows.
     Replaying the events with apply_event() on the show at `revision` reproduces each later
     placement, form, path and count edit. Structural edits (sets added or removed, cast or sheet
     changes) show up in changelog() only. Replaying a log that holds unpin events or pin
@@ -241,6 +241,7 @@ def events_since(ws: Workspace, revision: str) -> list[CanvasEvent]:
 
     >>> from datetime import UTC, datetime
     >>> from e8s.examples import two_set_show
+    >>> from e8s.show.changes import apply_change
     >>> from e8s.show.collab_models import CountsOp
     >>> from e8s.show.memory_backend import InMemoryRepository
     >>> from e8s.show.show_io import load_show, save_show
