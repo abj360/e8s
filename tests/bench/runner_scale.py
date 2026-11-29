@@ -3,17 +3,17 @@
 """
 runner_scale.py --- scales the gating wall-clock budgets of the benchmarks to the runner's speed
 
-A gating benchmark row compares an absolute wall-clock time with a budget set on the reference
-machine. A shared runner can be 1.2x to 1.9x slower on one night than on the next for the same
-code, so each session times a fixed reference workload, divides by the time recorded once on the
-reference machine, and multiplies every gating budget by that factor. The factor is never below
-1.0, so a runner as fast as the reference keeps every budget exactly as strict; above MAX_FACTOR
-the runner is treated as broken and the gating rows fail. The workload imports no e8s code, so a
-change to the library cannot move it.
+A gating benchmark row compares an absolute wall-clock time with a budget set for the reference
+machine, the nightly's ubuntu-24.04 runner. A shared runner can be 1.2x to 1.9x slower on one
+night than on the next for the same code, so each session times a fixed reference workload,
+divides by the reference time (reference_file.py reads it), and multiplies every gating budget
+by that factor. The factor is never below 1.0, so a runner as fast as the reference or faster,
+such as a developer's Mac, keeps every budget exactly as strict; above MAX_FACTOR the runner is
+treated as broken and the gating rows fail. The workload imports no e8s code, so a change to the
+library cannot move it.
 
 Contains:
     RunnerScaleError: the reference file or the runner cannot give a trusted factor
-    RunnerReference: the reference workload time recorded on the reference machine
     ScaledRow: one gating row's raw time, base budget and scaled budget
     RunnerScale: the session's two workload times and the factor derived from them
     RunnerScale.factor: max(1.0, runner / reference); a scale over MAX_FACTOR cannot be built
@@ -27,27 +27,17 @@ Contains:
     workload_digest(): hashes the workload's source and constants
     time_rounds(): times a workload over several rounds with an injected clock
     runner_factor(): divides the runner time by the reference time, floored at 1.0 and capped
-    load_reference(): reads and checks the committed reference file
     measure_runner_scale(): times the workload on this runner and returns its scale
-    record_reference(): times the workload on this machine and writes the reference file
-    main(): records the reference file from the command line
 """
 
-import argparse
 import hashlib
 import inspect
-import json
-import platform
-import statistics
 import time
 from collections.abc import Callable, MutableMapping, Sequence
-from dataclasses import asdict, dataclass
-from datetime import UTC, date, datetime
-from pathlib import Path
+from dataclasses import dataclass
 
 import numpy as np
 
-REFERENCE_FILE = Path(__file__).with_name("runner_reference.json")
 WORKLOAD_NAME = "lcg-loop-and-sort"
 WORKLOAD_VERSION = 1
 MAX_FACTOR = 3.0
@@ -58,43 +48,10 @@ LCG_INCREMENT = 12_345
 LCG_MODULUS = 2**31
 ARRAY_SIZE = 400_000
 MS_PER_S = 1_000.0
-JSON_INDENT = 2
-RECORD_COMMAND = 'uv run python tests/bench/runner_scale.py --record "<machine description>"'
 
 
 class RunnerScaleError(Exception):
     """Reports that the reference file or the runner cannot give a trusted factor."""
-
-
-@dataclass(frozen=True)
-class RunnerReference:
-    """Holds the reference workload time recorded on the reference machine.
-
-    Attributes:
-        workload: Name of the timed workload.
-        version: Version of the workload; changing the workload bumps it.
-        digest: SHA-256 of the workload's source and constants when it was recorded.
-        seconds: Fastest of the recorded rounds, in seconds.
-        rounds: Number of rounds timed.
-        median_s: Median of the recorded rounds, in seconds.
-        max_s: Slowest of the recorded rounds, in seconds.
-        machine: Description of the reference machine.
-        python: Python version that recorded it.
-        method: How the time was measured.
-        recorded: ISO date of the recording.
-    """
-
-    workload: str
-    version: int
-    digest: str
-    seconds: float
-    rounds: int
-    median_s: float
-    max_s: float
-    machine: str
-    python: str
-    method: str
-    recorded: str
 
 
 @dataclass(frozen=True)
@@ -298,85 +255,8 @@ def runner_factor(runner_s: float, reference_s: float, cap: float = MAX_FACTOR) 
     return factor
 
 
-def _reference_fields(path: Path) -> dict[str, object]:
-    try:
-        fields: object = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError as error:
-        raise RunnerScaleError(f"E: {path.name} is missing; run {RECORD_COMMAND}") from error
-    except json.JSONDecodeError as error:
-        raise RunnerScaleError(f"E: {path.name} is not valid JSON: {error}") from error
-    if not isinstance(fields, dict):
-        raise RunnerScaleError(f"E: {path.name} must hold one JSON object")
-    keys = {str(key) for key in fields}
-    expected = set(RunnerReference.__dataclass_fields__)
-    if keys != expected:
-        raise RunnerScaleError(f"E: {path.name} keys differ from {sorted(expected)}")
-    return {str(key): value for key, value in fields.items()}
-
-
-def _text(fields: dict[str, object], key: str) -> str:
-    value = fields[key]
-    if not isinstance(value, str):
-        raise RunnerScaleError(f"E: reference field {key} must be a string, got {value!r}")
-    return value
-
-
-def _count(fields: dict[str, object], key: str) -> int:
-    value = fields[key]
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise RunnerScaleError(f"E: reference field {key} must be an integer, got {value!r}")
-    return value
-
-
-def _seconds(fields: dict[str, object], key: str) -> float:
-    value = fields[key]
-    if isinstance(value, bool) or not isinstance(value, int | float) or not value > 0.0:
-        raise RunnerScaleError(f"E: reference field {key} must be a positive time, got {value!r}")
-    return float(value)
-
-
-def _parse_reference(fields: dict[str, object]) -> RunnerReference:
-    return RunnerReference(
-        workload=_text(fields, "workload"),
-        version=_count(fields, "version"),
-        digest=_text(fields, "digest"),
-        seconds=_seconds(fields, "seconds"),
-        rounds=_count(fields, "rounds"),
-        median_s=_seconds(fields, "median_s"),
-        max_s=_seconds(fields, "max_s"),
-        machine=_text(fields, "machine"),
-        python=_text(fields, "python"),
-        method=_text(fields, "method"),
-        recorded=_text(fields, "recorded"),
-    )
-
-
-def load_reference(path: Path = REFERENCE_FILE) -> RunnerReference:
-    """Reads the reference file and checks it was recorded with the current workload.
-
-    Args:
-        path: The committed reference file.
-
-    Returns:
-        reference: The recorded reference time and how it was measured.
-    """
-    reference = _parse_reference(_reference_fields(path))
-    if (reference.workload, reference.version) != (WORKLOAD_NAME, WORKLOAD_VERSION):
-        raise RunnerScaleError(
-            f"E: {path.name} was recorded for {reference.workload} v{reference.version}, the "
-            f"workload is {WORKLOAD_NAME} v{WORKLOAD_VERSION}; on the reference machine run "
-            f"{RECORD_COMMAND}"
-        )
-    if reference.digest != workload_digest():
-        raise RunnerScaleError(
-            f"E: the workload changed since {path.name} was recorded; bump WORKLOAD_VERSION, "
-            f"then on the reference machine run {RECORD_COMMAND}"
-        )
-    return reference
-
-
 def measure_runner_scale(
-    reference: RunnerReference,
+    reference_s: float,
     work: Callable[[], object] = reference_workload,
     clock: Callable[[], float] = time.perf_counter,
     rounds: int = RUNNER_ROUNDS,
@@ -384,7 +264,7 @@ def measure_runner_scale(
     """Times the workload on this runner and returns the factor against the reference.
 
     Args:
-        reference: The recorded reference time.
+        reference_s: The recorded reference time, in seconds.
         work: The workload to time; the reference workload unless a test injects one.
         clock: Monotonic clock in seconds.
         rounds: Number of timed rounds; the fastest one counts.
@@ -393,67 +273,4 @@ def measure_runner_scale(
         scale: The runner time, the reference time and the factor between them.
     """
     runner_s = min(time_rounds(work, rounds, clock))
-    return RunnerScale(runner_s, reference.seconds)
-
-
-def record_reference(
-    path: Path,
-    machine: str,
-    today: date,
-    work: Callable[[], object] = reference_workload,
-    clock: Callable[[], float] = time.perf_counter,
-    rounds: int = RUNNER_ROUNDS,
-) -> RunnerReference:
-    """Times the workload on this machine and writes the reference file.
-
-    Args:
-        path: The reference file to write.
-        machine: Description of this machine: model, chip, operating system.
-        today: Date of the recording.
-        work: The workload to time.
-        clock: Monotonic clock in seconds.
-        rounds: Number of timed rounds; the fastest one is the reference.
-
-    Returns:
-        reference: What was written.
-    """
-    times_s = time_rounds(work, rounds, clock)
-    reference = RunnerReference(
-        workload=WORKLOAD_NAME,
-        version=WORKLOAD_VERSION,
-        digest=workload_digest(),
-        seconds=min(times_s),
-        rounds=rounds,
-        median_s=statistics.median(times_s),
-        max_s=max(times_s),
-        machine=machine,
-        python=platform.python_version(),
-        method=(
-            f"fastest of {rounds} time.perf_counter rounds after one warm-up call, on a quiet "
-            "machine; the factor uses the same statistic and number of rounds"
-        ),
-        recorded=today.isoformat(),
-    )
-    path.write_text(json.dumps(asdict(reference), indent=JSON_INDENT) + "\n", encoding="utf-8")
-    return reference
-
-
-def main(argv: Sequence[str] | None = None) -> None:
-    """Records the reference file from the command line and prints the result."""
-    parser = argparse.ArgumentParser(description="Records the runner reference time.")
-    parser.add_argument("--record", required=True, metavar="MACHINE", help="machine description")
-    args = parser.parse_args(argv)
-    reference = record_reference(REFERENCE_FILE, args.record, datetime.now(UTC).date())
-    fastest, median, slowest = (
-        reference.seconds * MS_PER_S,
-        reference.median_s * MS_PER_S,
-        reference.max_s * MS_PER_S,
-    )
-    print(
-        f"Recorded {reference.workload} v{reference.version}: {fastest:.1f} ms "
-        f"(median {median:.1f} ms, max {slowest:.1f} ms)"
-    )
-
-
-if __name__ == "__main__":
-    main()
+    return RunnerScale(runner_s, reference_s)

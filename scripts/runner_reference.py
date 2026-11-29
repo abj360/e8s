@@ -10,10 +10,13 @@ of RUNNER_ROUNDS rounds after one warm-up call) and prints:
         os=<platform> cpu=<model>
 
 as one line. The nightly runs it five times before the bench step; `--summarize LOG` reads
-those lines back and prints the median of the per-run minimums, the reference statistic.
+those lines back and prints the median of the per-run minimums, the reference statistic, and
+`--write LOG` turns the lines of nightly runs into tests/bench/runner_reference.json.
 
     uv run python -m scripts.runner_reference
     uv run python -m scripts.runner_reference --summarize runner-reference.log
+    uv run python -m scripts.runner_reference --write runner-reference.log \
+        --recorded-on "GitHub-hosted ubuntu-24.04 runner" --date 2026-11-30
 
 Contains:
     RunLineError: a line is missing, malformed or disagrees with the other runs
@@ -22,10 +25,11 @@ Contains:
     parse_line(): reads one run line back
     read_run_lines(): reads every run line in a log, ignoring other lines
     summarize(): checks the runs agree and formats the summary line
+    reference_from_runs(): builds the non-provisional reference from the nightly's runs
     cpu_from_cpuinfo(): reads the CPU model from Linux /proc/cpuinfo text
     cpu_model(): returns this machine's CPU model, or "unknown"
     measure_run(): times the workload and returns this run's line
-    main(): prints one run line, or the summary of a log
+    main(): prints one run line, the summary of a log, or writes the reference file
 """
 
 import argparse
@@ -36,8 +40,15 @@ import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
+from tests.bench.reference_file import (
+    REFERENCE_FILE,
+    RunnerReference,
+    reference_from_minimums,
+    write_reference,
+)
 from tests.bench.runner_scale import (
     RUNNER_ROUNDS,
     WORKLOAD_NAME,
@@ -151,6 +162,13 @@ def read_run_lines(log: Path) -> list[RunLine]:
     return runs
 
 
+def _agreed(runs: Sequence[RunLine]) -> RunLine:
+    identities = {(run.name, run.version, run.rounds, run.python) for run in runs}
+    if len(identities) != 1:
+        raise RunLineError(f"E: runs disagree on workload, rounds or Python: {sorted(identities)}")
+    return runs[0]
+
+
 def summarize(runs: Sequence[RunLine]) -> str:
     """Checks the runs share one workload, round count and Python, and formats the summary.
 
@@ -160,16 +178,37 @@ def summarize(runs: Sequence[RunLine]) -> str:
     Returns:
         summary: One line with the median of the per-run minimums and their range.
     """
-    identities = {(run.name, run.version, run.rounds, run.python) for run in runs}
-    if len(identities) != 1:
-        raise RunLineError(f"E: runs disagree on workload, rounds or Python: {sorted(identities)}")
-    first = runs[0]
+    first = _agreed(runs)
     minimums = [run.min_s for run in runs]
     return (
         f"{SUMMARY_PREFIX} name={first.name} version={first.version} runs={len(runs)} "
         f"median_of_min={statistics.median(minimums)!r} lowest={min(minimums)!r} "
         f"highest={max(minimums)!r} rounds={first.rounds} python={first.python}"
     )
+
+
+def reference_from_runs(
+    runs: Sequence[RunLine], recorded_on: str, recorded: date
+) -> RunnerReference:
+    """Builds the non-provisional reference from the nightly's runs of the current workload.
+
+    Args:
+        runs: The runs read from a nightly log.
+        recorded_on: The runner the runs were measured on.
+        recorded: Date of the nightly runs.
+
+    Returns:
+        reference: The median of the per-run minimums, with every run kept.
+    """
+    first = _agreed(runs)
+    current = (WORKLOAD_NAME, WORKLOAD_VERSION, RUNNER_ROUNDS)
+    if (first.name, first.version, first.rounds) != current:
+        raise RunLineError(
+            f"E: runs timed {first.name} v{first.version} with {first.rounds} rounds, the bench "
+            f"times {WORKLOAD_NAME} v{WORKLOAD_VERSION} with {RUNNER_ROUNDS}"
+        )
+    minimums = [run.min_s for run in runs]
+    return reference_from_minimums(minimums, first.python, recorded_on, recorded, provisional=False)
 
 
 def cpu_from_cpuinfo(text: str) -> str | None:
@@ -229,17 +268,39 @@ def measure_run(
     )
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Prints one run line, or with --summarize the summary of a log of run lines."""
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Times the bench reference workload.")
-    parser.add_argument("--summarize", type=Path, metavar="LOG", help="summarize a log of runs")
-    args = parser.parse_args(argv)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--summarize", type=Path, metavar="LOG", help="summarize a log of runs")
+    mode.add_argument("--write", type=Path, metavar="LOG", help="write the reference from a log")
+    parser.add_argument("--recorded-on", help="the runner the log's runs were measured on")
+    parser.add_argument("--date", type=date.fromisoformat, help="date of the runs, YYYY-MM-DD")
+    parser.add_argument("--out", type=Path, default=REFERENCE_FILE, help="reference file path")
+    return parser
+
+
+def _write(args: argparse.Namespace) -> str:
+    if not (args.recorded_on and args.date):
+        raise RunLineError("E: --write needs --recorded-on and --date")
+    reference = reference_from_runs(read_run_lines(args.write), args.recorded_on, args.date)
+    write_reference(args.out, reference)
+    return f"Wrote {args.out}: {reference.seconds!r} s, median of {len(reference.runs)} runs"
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Prints one run line, the summary of a log, or writes the reference file from a log."""
+    args = _parser().parse_args(argv)
     try:
-        text = summarize(read_run_lines(args.summarize)) if args.summarize else None
+        if args.write:
+            text = _write(args)
+        elif args.summarize:
+            text = summarize(read_run_lines(args.summarize))
+        else:
+            text = measure_run().text()
     except RunLineError as error:
         print(error, file=sys.stderr)
         return 1
-    print(text or measure_run().text())
+    print(text)
     return 0
 
 

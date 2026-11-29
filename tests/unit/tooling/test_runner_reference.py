@@ -17,9 +17,15 @@ Contains:
     test_measure_run_times_the_bench_rounds: one warm-up, then RUNNER_ROUNDS timed rounds
     test_main_summarizes_a_log: --summarize prints the summary line
     test_main_fails_on_a_bad_log: an E: line on stderr and exit code 1
+    test_reference_from_runs_is_not_provisional: nightly runs make the final reference
+    test_reference_from_runs_rejects_another_round_count: runs of another statistic fail
+    test_main_writes_a_reference_that_loads: --write output passes load_reference
+    test_main_write_needs_the_runner_and_date: a reference without provenance is refused
 """
 
 from collections.abc import Iterator
+from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -32,8 +38,10 @@ from scripts.runner_reference import (
     measure_run,
     parse_line,
     read_run_lines,
+    reference_from_runs,
     summarize,
 )
+from tests.bench.reference_file import load_reference
 from tests.bench.runner_scale import RUNNER_ROUNDS, WORKLOAD_NAME, WORKLOAD_VERSION
 
 LINE = (
@@ -144,3 +152,43 @@ def test_main_fails_on_a_bad_log(tmp_path: Path, capsys: pytest.CaptureFixture[s
     log.write_text("nothing here\n", encoding="utf-8")
     assert main(["--summarize", str(log)]) == 1
     assert capsys.readouterr().err.startswith("E: ")
+
+
+RUNNER = "GitHub-hosted ubuntu-24.04 runner"
+RECORDED = date(2026, 11, 30)
+
+
+def test_reference_from_runs_is_not_provisional() -> None:
+    reference = reference_from_runs([run(min_s=value) for value in MINIMUMS], RUNNER, RECORDED)
+    assert (reference.seconds, reference.runs) == (0.3, MINIMUMS)
+    assert (reference.recorded_on, reference.recorded, reference.python) == (
+        RUNNER,
+        "2026-11-30",
+        "3.14.0",
+    )
+    assert reference.provisional is False
+
+
+def test_reference_from_runs_rejects_another_round_count() -> None:
+    with pytest.raises(RunLineError, match=f"the bench times {WORKLOAD_NAME}"):
+        reference_from_runs([replace(run(), rounds=RUNNER_ROUNDS + 1)], RUNNER, RECORDED)
+
+
+def test_main_writes_a_reference_that_loads(tmp_path: Path) -> None:
+    log, out = tmp_path / "runs.log", tmp_path / "reference.json"
+    log.write_text("".join(run(min_s=value).text() + "\n" for value in MINIMUMS), encoding="utf-8")
+    args = ["--write", str(log), "--recorded-on", RUNNER, "--date", "2026-11-30", "--out", str(out)]
+    assert main(args) == 0
+    assert load_reference(out) == reference_from_runs(
+        [run(min_s=value) for value in MINIMUMS], RUNNER, RECORDED
+    )
+
+
+def test_main_write_needs_the_runner_and_date(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log, out = tmp_path / "runs.log", tmp_path / "reference.json"
+    log.write_text(run().text() + "\n", encoding="utf-8")
+    assert main(["--write", str(log), "--out", str(out)]) == 1
+    assert capsys.readouterr().err == "E: --write needs --recorded-on and --date\n"
+    assert not out.exists()

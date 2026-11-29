@@ -3,11 +3,11 @@
   "version": 1,
   "digest": "784c62452e70bfb5cc010a6e77edfffe935a0133d0dd4068fee0916083a93b86",
   "seconds": 0.22871916694566607,
+  "runs": [0.22871916694566607],
   "rounds": 10,
-  "median_s": 0.23154704133048654,
-  "max_s": 0.2364224169868976,
-  "machine": "Apple M4, 10 cores (MacBook Air Mac16,12), macOS 26.6.2, on battery, low power mode off",
+  "statistic": "median of the per-run minimums; each run is a fresh process timing the fastest of 10 rounds after one warm-up call",
+  "recorded_on": "Apple M4 MacBook Air (Mac16,12), macOS 26.6.2, on battery; not the nightly runner",
   "python": "3.14.8",
-  "method": "fastest of 10 time.perf_counter rounds after one warm-up call, on a quiet machine; the factor uses the same statistic and number of rounds",
-  "recorded": "2026-11-29"
+  "recorded": "2026-11-29",
+  "provisional": true
 }

@@ -13,14 +13,12 @@ Contains:
     pytest_terminal_summary(): prints the runner factor and one line per scaled row
 """
 
+import platform
+
 import pytest
 
-from tests.bench.runner_scale import (
-    RunnerBudget,
-    RunnerScaleError,
-    load_reference,
-    measure_runner_scale,
-)
+from tests.bench.reference_file import load_reference, reference_warnings
+from tests.bench.runner_scale import RunnerBudget, RunnerScaleError, measure_runner_scale
 
 BUDGET_KEY = pytest.StashKey[RunnerBudget]()
 FAILURE_KEY = pytest.StashKey[str]()
@@ -29,13 +27,18 @@ SUMMARY_TITLE = "runner-scaled budgets"
 
 @pytest.fixture(scope="session")
 def runner_budget(request: pytest.FixtureRequest) -> RunnerBudget:
-    """Times the reference workload once and returns the session's budget scaler."""
+    """Times the reference workload once and returns the session's budget scaler.
+
+    Its log starts with the factor, then a W: line while the reference is provisional and one
+    when this runner's Python minor differs from the reference's.
+    """
     try:
-        scale = measure_runner_scale(load_reference())
+        reference = load_reference()
+        scale = measure_runner_scale(reference.seconds)
     except RunnerScaleError as error:
         failure = str(error)
     else:
-        budget = RunnerBudget(scale)
+        budget = RunnerBudget(scale, reference_warnings(reference, platform.python_version()))
         request.config.stash[BUDGET_KEY] = budget
         return budget
     request.config.stash[FAILURE_KEY] = failure
