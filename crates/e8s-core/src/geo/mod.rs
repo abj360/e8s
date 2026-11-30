@@ -1,6 +1,7 @@
 //! geo --- curves, shapes, regions, spacing and transforms of the `e8s.geo` package
 //!
 //! Contains:
+//!     alloc: reserves the vectors whose size comes from input, refusing what does not fit
 //!     affine: builds affine matrices and maps points, facings and curve frames through them
 //!     arc_length: the chord table that maps arc length to a curve's native parameter
 //!     build: converts the fields of each curve model into a curve
@@ -23,6 +24,7 @@
 //!     transform: pushes points along rays, respaces them along a polyline and blends them
 
 pub mod affine;
+pub mod alloc;
 pub mod arc_length;
 pub mod build;
 pub mod checks;

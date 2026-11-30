@@ -3,6 +3,7 @@
 //! Contains:
 //!     panic_in_a_bound_call_raises_e8s_error: a panic in a guarded call raises CORE_PANIC
 //!     core_error_raises_the_class_of_its_kind: a core error keeps its class and fields
+//!     out_of_memory_error_raises_memory_error: a refused allocation raises MemoryError
 //!     panic_message_names_no_build_path_and_cuts_a_long_payload: the CORE_PANIC message keeps
 //!         the source file's name and line only, and at most PANIC_DETAIL_CHARS of the payload
 
@@ -10,6 +11,7 @@
 
 use _core::errors::{PANIC_DETAIL_CHARS, PANIC_HINT, guard};
 use e8s_core::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
+use pyo3::exceptions::PyMemoryError;
 use pyo3::panic::PanicException;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -93,6 +95,19 @@ fn core_error_raises_the_class_of_its_kind() -> PyResult<()> {
         let context = value.getattr("context")?;
         assert_eq!(context.get_item("count")?.extract::<i64>()?, 3);
         assert!(context.get_item("ramp")?.extract::<bool>()?);
+        Ok(())
+    })
+}
+
+#[test]
+fn out_of_memory_error_raises_memory_error() -> PyResult<()> {
+    Python::attach(|py| {
+        import_e8s(py)?;
+        let refused = CoreError::out_of_memory("cannot allocate 9 more points");
+        let err = error_of(guard("probe", move || -> CoreResult<()> { Err(refused) }))?;
+        assert!(err.get_type(py).is(py.get_type::<PyMemoryError>()));
+        let shown = err.value(py).str()?.extract::<String>()?;
+        assert_eq!(shown, "cannot allocate 9 more points");
         Ok(())
     })
 }
