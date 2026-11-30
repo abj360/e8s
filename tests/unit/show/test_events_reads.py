@@ -8,6 +8,13 @@ Contains:
         edits on a cold workspace from a bounded number of blob reads, without show_at
     test_events_since_refuses_a_damaged_base_document_it_compares: fails closed when a base
         document the first later revision changed no longer matches its digest
+    test_regression_events_since_from_the_root_reads_no_whole_first_show: derives the events
+        from the root on a cold workspace from a bounded number of blob reads at two show sizes,
+        without show_at
+    test_events_since_from_the_root_refuses_a_damaged_first_document_it_compares: fails closed
+        when a first-revision document the next revision changed no longer matches its digest
+    test_events_since_from_the_root_reads_no_first_document_it_does_not_compare: gives the clean
+        events when a first-revision document no later revision changed is damaged
 """
 
 from collections.abc import Callable, Iterator
@@ -31,6 +38,7 @@ from e8s.show.integrity import LazyBlobs
 from e8s.show.memory_backend import InMemoryRepository, _MemoryBackend
 from e8s.show.models import Show
 from e8s.show.show_io import load_show, save_show
+from e8s.show.storage import ROOT_REVISION
 from e8s.show.workspace import Workspace, open_workspace
 from tests.fixtures.fsck_repos import show_path
 from tests.fixtures.generators import seeded_show
@@ -41,8 +49,10 @@ SHOW_ID = "events_reads"
 SEED = 11
 SPOTS = 8
 SETS = 120
-EDITED_SETS = ("2", "60")
+SIZES = (30, SETS)
+EDITED_SETS = ("2", "20")
 EDITED_DOC = f"/sets/{EDITED_SETS[0]}/drill.json"
+UNEDITED_DOC = "/sets/3/drill.json"
 # Per later revision: show.json (once per digest), and the edited set's set.json and unchanged
 # role documents, which the base and the revision share.
 READS_PER_REVISION = 4
@@ -59,6 +69,13 @@ REPOSITORIES: dict[str, tuple[Backend, RepositoryMaker]] = {
 @pytest.fixture(scope="module")
 def large_show() -> Show:
     return seeded_show(SEED, SPOTS, SETS)
+
+
+@pytest.fixture(scope="module", params=SIZES, ids=[f"{SPOTS}x{sets}" for sets in SIZES])
+def sized_show(request: pytest.FixtureRequest, large_show: Show) -> Show:
+    """Returns the seeded show at each of SIZES sets."""
+    sets: int = request.param
+    return large_show if sets == SETS else seeded_show(SEED, SPOTS, sets)
 
 
 def _one_spot_history(repo: DocumentRepository, show: Show) -> str:
@@ -122,16 +139,61 @@ def test_regression_events_since_reads_no_whole_base_show(
     assert len(blobs) <= 2 * len(changed) + READS_PER_REVISION * len(later)
 
 
+def _damaged(repo: FileRepository, revision: str, path: str) -> None:
+    """Overwrites the blob a revision stores for `path`, so its digest no longer matches."""
+    stored = repo.documents(SHOW_ID, revision)
+    assert isinstance(stored, LazyBlobs)
+    damaged = show_path(repo.root, SHOW_ID) / OBJECT_DIR / stored.digests[path]
+    damaged.chmod(0o600)
+    damaged.write_bytes(b"{}")
+
+
 def test_events_since_refuses_a_damaged_base_document_it_compares(
     large_show: Show, tmp_path: Path
 ) -> None:
     repo = FileRepository(tmp_path)
     base = _one_spot_history(repo, large_show)
-    stored = repo.documents(SHOW_ID, base)
-    assert isinstance(stored, LazyBlobs)
-    damaged = show_path(tmp_path, SHOW_ID) / OBJECT_DIR / stored.digests[EDITED_DOC]
-    damaged.chmod(0o600)
-    damaged.write_bytes(b"{}")
+    _damaged(repo, base, EDITED_DOC)
     with pytest.raises(StorageError) as caught:
         events_since(open_workspace(repo, SHOW_ID), base)
     assert caught.value.code == ErrorCode.CORRUPT
+
+
+@pytest.mark.parametrize("kind", sorted(REPOSITORIES))
+def test_regression_events_since_from_the_root_reads_no_whole_first_show(
+    kind: str, sized_show: Show, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend, make = REPOSITORIES[kind]
+    repo = make(tmp_path)
+    _one_spot_history(repo, sized_show)
+    later = repo.revisions(SHOW_ID)[1:]
+    changed = [path for r in later for path in r.changed]
+    with _counted(monkeypatch, backend) as (blobs, shows):
+        events = events_since(open_workspace(repo, SHOW_ID), ROOT_REVISION)
+    assert [(e.kind, e.revision) for e in events] == [("move", r.id) for r in later]
+    assert changed == [f"/sets/{set_id}/drill.json" for set_id in EDITED_SETS]
+    assert shows == []
+    assert len(blobs) <= 2 * len(changed) + READS_PER_REVISION * len(later)
+
+
+def test_events_since_from_the_root_refuses_a_damaged_first_document_it_compares(
+    large_show: Show, tmp_path: Path
+) -> None:
+    repo = FileRepository(tmp_path)
+    first = _one_spot_history(repo, large_show)
+    _damaged(repo, first, EDITED_DOC)
+    with pytest.raises(StorageError) as caught:
+        events_since(open_workspace(repo, SHOW_ID), ROOT_REVISION)
+    assert caught.value.code == ErrorCode.CORRUPT
+
+
+def test_events_since_from_the_root_reads_no_first_document_it_does_not_compare(
+    large_show: Show, tmp_path: Path
+) -> None:
+    repo = FileRepository(tmp_path)
+    first = _one_spot_history(repo, large_show)
+    clean = events_since(open_workspace(repo, SHOW_ID), ROOT_REVISION)
+    _damaged(repo, first, UNEDITED_DOC)
+    with pytest.raises(StorageError):
+        open_workspace(repo, SHOW_ID).show_at(first)
+    assert events_since(open_workspace(repo, SHOW_ID), ROOT_REVISION) == clean

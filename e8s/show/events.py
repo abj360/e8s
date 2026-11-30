@@ -176,15 +176,13 @@ def _whole_edits(ws: Workspace, r: Revision) -> list[Edit]:
 def _revision_edits(ws: Workspace, r: Revision, paths: list[str]) -> list[Edit]:
     """Derives a revision's edits, from its changed documents alone when they hold all of them.
 
-    A revision whose parent holds no show only has its show checked. One that changed no
-    show.json, cast document or set ID is read part by part: each changed document is decoded
-    and checked, and nothing else; pins live in show.json, so it has no pin edits.
+    A revision whose parent or itself holds no show has no edits, so none of its documents is
+    read. One that changed no show.json, cast document or set ID is read part by part: each
+    changed document is decoded and checked, with the unchanged documents it is read with, and
+    nothing else; pins live in show.json, so it has no pin edits.
     """
     before, after = ws.parts_at(r.parent), ws.parts_at(r.id)
-    if not after.has_show():
-        return []
-    if not before.has_show():
-        ws.show_at(r.id)
+    if not (before.has_show() and after.has_show()):
         return []
     delta = changes_alone(before, after, paths)
     if delta is not None:
@@ -222,11 +220,15 @@ def events_since(ws: Workspace, revision: str) -> list[CanvasEvent]:
     """Derives the canvas events of every revision after `revision`, oldest first.
 
     Events are derived from the items each revision changed. What a revision changed is read
-    from the blob digests of its tree and its parent's, never from its stored record, and only
-    the documents it changed are decoded: a revision that changed no show document decodes
-    nothing. `revision` itself is found in the log, not decoded; its documents that no later
-    revision changed are read only when a later revision changed show.json, the cast or a set's
-    ID, or is stored in an older format or layout, and so is compared as two whole shows.
+    from the blob digests of its tree and its parent's, never from its stored record. On both
+    sides only the show documents it changed are decoded, with the unchanged ones they are read
+    with: show.json, a changed set's other documents and the paths into a retimed set. A
+    revision that changed no show document decodes none, and neither does the first revision of
+    the show, which has no edits. A revision that changed show.json, the cast or a set's ID, or
+    that is stored in an older format or layout, is compared as two whole shows instead.
+    `revision` is found in the log, not decoded. Every document read is checked as a whole-show
+    decode checks it, so damage in it raises; damage in a document no comparison reads is not
+    reported here.
     Replaying the events with apply_event() on the show at `revision` reproduces each later
     placement, form, path and count edit. Structural edits (sets added or removed, cast or sheet
     changes) show up in changelog() only. Replaying a log that holds unpin events or pin
