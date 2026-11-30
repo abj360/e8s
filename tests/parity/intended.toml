@@ -834,17 +834,22 @@ reason = """\
   int, float, bool, Fraction, Decimal or numpy scalar, or a numpy array holding one real \
   number, an object array of one such number included (v0.4.0 read that for snap and \
   set_interval only); a list, an array of two or more, None, complex numbers, text and an \
-  object array of text raise SchemaError there, and results are float64. A masked value, in a \
-  number, in points or in a matrix, raises SchemaError, as NaN does; v0.4.0 read the data \
-  under the mask, warned and used NaN, or raised ValueError. Where Python checks the number \
-  first, as in v0.4.0 (snap's precision, expand's and contract's distance, set_interval's \
-  interval, interpolate_forms' u, scale's factors), a list, None, a complex number or text \
-  raises that check's TypeError first. v0.4.0 broadcast one-number arrays through snap, \
-  expand, contract, set_interval and interpolate_forms only, raised TypeError, ValueError, \
+  object array of text raise SchemaError there, and results are float64. A masked number \
+  raises SchemaError, as NaN does; v0.4.0 read the data under the mask, warned and used NaN, \
+  or raised ValueError. Points and matrices with masked values are read as their data, as \
+  v0.4.0's np.asarray read them for rotate, snap, affine and transform_points; a masked \
+  matrix is read the same way by transform_points, is_similarity, transform_facing and \
+  transform_curve, where v0.4.0 raised ValueError or AttributeError, warned and used NaN, or \
+  judged the masked Gram matrix not a similarity. Where Python checks the number first, as \
+  in v0.4.0 (snap's precision, expand's and contract's distance, set_interval's interval, \
+  interpolate_forms' u, scale's factors), a list, None, a complex number or text raises that \
+  check's TypeError first. v0.4.0 broadcast one-number arrays through snap, expand, \
+  contract, set_interval and interpolate_forms only, raised TypeError, ValueError, \
   IndexError, UFuncTypeError or ComplexWarning for the rest, built object, complex or masked \
   arrays from Fractions, None, complex numbers and masked arrays, and computed part of \
   set_interval in float32 for a float32 interval (up to 5e-8 m from the float64 result)"""
 [case.expect]
+masked_matrix_is_similarity = true
 "pos:set_interval_float32" = [
   2.5800000071525573,
   -0.5599999904632569,
@@ -1049,8 +1054,14 @@ parameters = [
   ["about", "complex", { error = "TypeError" }],
   ["about", "fraction", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["about", "float32", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
-  ["masked_points", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
-  ["masked_matrix", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["rotate_points", "masked_true", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["snap_points", "masked_true", { ok = "tuple" }],
+  ["affine_matrix", "masked_true", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["transform_points_points", "masked_true", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["transform_points_matrix", "masked_true", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["is_similarity_matrix", "masked_true", { ok = "bool" }],
+  ["transform_facing_matrix", "masked_true", { ok = "float" }],
+  ["transform_curve_matrix", "masked_true", { ok = "Segment" }],
 ]
 
 [[case]]

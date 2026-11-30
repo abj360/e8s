@@ -10,8 +10,10 @@ Contains:
     test_regression_parameters_that_are_not_real_raise_schema_error: None, complex numbers and
         lists raise SchemaError where v0.4.0 raised TypeError or ValueError, or built an object
         matrix
-    test_regression_masked_values_raise_schema_error: a masked number, point or matrix entry is
-        refused with SchemaError, as NaN is, instead of being read as the data under the mask
+    test_regression_masked_values_raise_schema_error: a masked number is refused with
+        SchemaError, as NaN is, instead of being read as the data under the mask
+    test_regression_masked_points_and_matrices_read_their_data: points and matrices with masked
+        values are read as their data, as v0.4.0's np.asarray read them
     test_regression_object_arrays_of_one_number_are_read_as_numbers: an object array holding one
         real number (a Fraction, Decimal, int, float or bool) is read as it, as v0.4.0 read it
         for snap and set_interval; text, None and nested arrays raise SchemaError
@@ -107,15 +109,12 @@ MASKED_CALLS: tuple[Callable[[], object], ...] = (
     lambda: loose(set_transforms.set_interval)(POINTS, MASKED_HALF),
     lambda: loose(affine.rotation_matrix)(MASKED_HALF, (0.0, 0.0)),
     lambda: loose(set_snapping.align)(POINTS, "x", MASKED_HALF),
-    lambda: affine.transform_points(np.ma.array(POINTS, mask=POINTS > 3.5), np.eye(3)),
-    lambda: affine.transform_points(POINTS, np.ma.array(np.eye(3), mask=np.eye(3) > 0.5)),
-    lambda: affine.is_similarity(np.ma.array(np.eye(3), mask=np.eye(3) > 0.5)),
 )
 
 
 @pytest.mark.parametrize("call", MASKED_CALLS)
 def test_regression_masked_values_raise_schema_error(call: Callable[[], object]) -> None:
-    """Refuses masked data as invalid; the core read the value under the mask."""
+    """Refuses a masked number as invalid; the core read the value under the mask."""
     with pytest.raises(SchemaError, match="masked"):
         call()
 
@@ -145,3 +144,19 @@ def test_regression_object_arrays_of_one_number_are_read_as_numbers() -> None:
     for refused in (_objects("30"), _objects(None), _objects(np.array([30.0])), _objects(1.0, 2.0)):
         with pytest.raises(SchemaError):
             loose(affine.rotation_matrix)(refused, (0.0, 0.0))
+
+
+ONE_MASKED = np.zeros_like(POINTS, dtype=bool)
+ONE_MASKED[1, 1] = True
+EYE_MASKED = np.ma.array(np.eye(3), mask=np.eye(3) > 0.5)
+
+
+def test_regression_masked_points_and_matrices_read_their_data() -> None:
+    """Reads masked points and matrices as their data, as rotate and snap always did."""
+    masked = np.ma.array(POINTS, mask=ONE_MASKED)
+    assert _same(set_transforms.rotate(masked, 30.0), set_transforms.rotate(POINTS, 30.0))
+    assert _same(set_snapping.snap(masked, 0.5)[0], set_snapping.snap(POINTS, 0.5)[0])
+    assert _same(set_transforms.affine(POINTS, EYE_MASKED), POINTS)
+    assert _same(affine.transform_points(masked, np.eye(3)), POINTS)
+    assert _same(affine.transform_points(POINTS, EYE_MASKED), POINTS)
+    assert affine.is_similarity(EYE_MASKED)

@@ -72,9 +72,10 @@ fn shape_text(shape: &[usize]) -> String {
     }
 }
 
-/// Refuses a masked array with any masked element, as NaN is refused: masked data is marked
-/// invalid, and reading the values under the mask would fail open.
-fn require_unmasked(obj: &Bound<'_, PyAny>, what: &str) -> PyResult<()> {
+/// Refuses a masked number, as NaN is refused: a masked value is marked invalid, and reading
+/// the value under the mask would fail open. Points and matrices are read as their data, as
+/// v0.4.0's np.asarray read them.
+fn require_unmasked(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<()> {
     let py = obj.py();
     let numpy = loaded(py, "numpy")?;
     if obj.get_type().is(&numpy.getattr(intern!(py, "ndarray"))?)
@@ -92,8 +93,8 @@ fn require_unmasked(obj: &Bound<'_, PyAny>, what: &str) -> PyResult<()> {
     }
     Err(schema_error(
         py,
-        format!("{what} hold masked values"),
-        "fill or drop the masked values first, e.g. with np.ma.filled or compressed()",
+        format!("{field} is masked"),
+        "pass the number itself, or fill the mask first, e.g. with np.ma.filled",
         repr_of(obj),
     ))
 }
@@ -111,15 +112,13 @@ fn float_array<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyArrayDyn<f
 }
 
 /// Reads an array-like of points as `np.asarray(obj, dtype=float64)` does; its last axis must
-/// hold x and y, and a masked point is refused.
+/// hold x and y. A masked array is read as its data, as np.asarray reads it.
 ///
 /// # Errors
 ///
-/// Returns a SchemaError for any other shape or a masked value, and numpy's error for an
-/// object it cannot read.
+/// Returns a SchemaError for any other shape, and numpy's error for an object it cannot read.
 pub fn points_of<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Points<'py>> {
     let py = obj.py();
-    require_unmasked(obj, "points")?;
     let array = float_array(obj)?;
     if array.shape().last() != Some(&COORDINATES) {
         return Err(schema_error(
@@ -176,19 +175,18 @@ pub fn scratch<'py, T: Element>(
 }
 
 /// Reads the first rows and columns of a 2-D matrix-like, padded from the identity; it must
-/// have at least `rows` rows and `columns` columns, or exactly 3 of each when `exact`.
+/// have at least `rows` rows and `columns` columns, or exactly 3 of each when `exact`. A
+/// masked array is read as its data, as np.asarray reads it.
 ///
 /// # Errors
 ///
-/// Returns a SchemaError for any other shape or a masked value, and numpy's error for an
-/// object it cannot read.
+/// Returns a SchemaError for any other shape, and numpy's error for an object it cannot read.
 pub fn matrix_of(
     obj: &Bound<'_, PyAny>,
     rows: usize,
     columns: usize,
     exact: bool,
 ) -> PyResult<Matrix> {
-    require_unmasked(obj, "matrix entries")?;
     let array = float_array(obj)?;
     let shape = array.shape().to_vec();
     let fits = match shape.as_slice() {
