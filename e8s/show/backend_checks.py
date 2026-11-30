@@ -352,7 +352,10 @@ def require_caller_ids(
     _caller_id(show_id, revision.id, "revision id")
     if revision.parent != ROOT_REVISION:
         _caller_id(show_id, revision.parent, "parent id")
-    for digest in [*blobs, *tree.values()]:
+    digests = [*blobs, *tree.values()]
+    if all(map(REVISION_ID_PATTERN.fullmatch, digests)):
+        return
+    for digest in digests:
         _caller_id(show_id, digest, "blob digest")
 
 
