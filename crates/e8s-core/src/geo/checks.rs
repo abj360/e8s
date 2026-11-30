@@ -74,15 +74,14 @@ fn listed(reprs: impl Iterator<Item = String>) -> String {
 /// order (Python's sort of text) and up to three close matches, best first.
 ///
 /// Args:
-/// kind: What the name names, such as "axis"; also the context key.
+/// kind: What the name names, such as "axis"; the binding puts the name under it in context.
 /// name: The unknown name.
-/// shown: The name as context text.
 /// options: The known options.
 ///
 /// Returns:
 /// error: An UnknownRefError.
 #[must_use]
-pub fn unknown_option(kind: &str, name: &Choice, shown: String, options: &[Choice]) -> CoreError {
+pub fn unknown_option(kind: &str, name: &Choice, options: &[Choice]) -> CoreError {
     let mut sorted: Vec<&Choice> = options.iter().collect();
     sorted.sort_by(|a, b| a.code_points.cmp(&b.code_points));
     let pool: Vec<Vec<u32>> = options.iter().map(|c| c.code_points.clone()).collect();
@@ -95,7 +94,6 @@ pub fn unknown_option(kind: &str, name: &Choice, shown: String, options: &[Choic
         format!("unknown {kind} {}", name.repr),
         format!("use one of {known}; did you mean {close}?"),
     )
-    .with_context(kind.to_owned(), shown)
 }
 
 #[cfg(test)]
@@ -128,13 +126,13 @@ mod tests {
     #[test]
     fn unknown_option_sorts_by_code_point_and_suggests_close_names() {
         let options = [choice("y"), choice("x"), choice("xy")];
-        let err = unknown_option("snap axes", &choice("xx"), "xx".to_owned(), &options);
+        let err = unknown_option("snap axes", &choice("xx"), &options);
         assert_eq!(err.message(), "unknown snap axes 'xx'");
         assert_eq!(
             err.hint(),
             "use one of ['x', 'xy', 'y']; did you mean ['x', 'xy']?"
         );
-        let none = unknown_option("mode", &choice(""), String::new(), &[]);
+        let none = unknown_option("mode", &choice(""), &[]);
         assert_eq!(none.hint(), "use one of []; did you mean []?");
     }
 }

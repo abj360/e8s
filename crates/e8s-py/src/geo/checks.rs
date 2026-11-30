@@ -6,11 +6,14 @@
 //!     add_all(): adds pick to a module
 
 use e8s_core::geo::checks::{Choice, unknown_option};
+use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::PyString;
+use pyo3::types::{PyDict, PyString};
 
 use crate::base::host::code_points_of;
-use crate::errors::to_py_err;
+use crate::errors::loaded;
+
+const ERRORS_MODULE: &str = "e8s.core.errors";
 
 fn choice(text: &Bound<'_, PyString>) -> PyResult<Choice> {
     Ok(Choice {
@@ -19,17 +22,26 @@ fn choice(text: &Bound<'_, PyString>) -> PyResult<Choice> {
     })
 }
 
-/// Builds the error of a name that is not one of `options`, as `pick` words it; a name or an
-/// option that is not text raises TypeError.
+/// Builds the error of a name that is not one of `options`, as `pick` words it, with the name
+/// itself in the context, so a lone surrogate is kept; a name or an option that is not text
+/// raises TypeError.
 fn unknown(kind: &str, name: &Bound<'_, PyAny>, options: &Bound<'_, PyAny>) -> PyResult<PyErr> {
+    let py = name.py();
     let known = options
         .try_iter()?
         .map(|key| choice(key?.cast::<PyString>()?))
         .collect::<PyResult<Vec<_>>>()?;
     let text = name.cast::<PyString>()?;
-    let shown = text.to_string_lossy().into_owned();
-    let err = unknown_option(kind, &choice(text)?, shown, &known);
-    Ok(to_py_err(name.py(), &err))
+    let err = unknown_option(kind, &choice(text)?, &known);
+    let class = loaded(py, ERRORS_MODULE)?.getattr(intern!(py, "UnknownRefError"))?;
+    let context = PyDict::new(py);
+    context.set_item(kind, name)?;
+    let kwargs = PyDict::new(py);
+    kwargs.set_item(intern!(py, "hint"), err.hint())?;
+    kwargs.set_item(intern!(py, "context"), context)?;
+    Ok(PyErr::from_value(
+        class.call((err.message(),), Some(&kwargs))?,
+    ))
 }
 
 /// Looks up a named option; an unknown name raises UnknownRefError with close matches.

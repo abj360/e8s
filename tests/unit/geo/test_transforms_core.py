@@ -27,6 +27,8 @@ Contains:
         MemoryError, before reading a point
     test_pick_reports_options_in_python_order: names unknown options with Python's repr, sort
         order and close matches, from the core
+    test_regression_pick_keeps_a_lone_surrogate_in_its_context: echoes the unknown name in the
+        error context as given, a lone surrogate included
     test_regression_transforms_of_nested_curves_run_on_a_small_stack: maps, pushes and snaps
         trims and joins MAX_CURVE_DEPTH levels deep on 128 KiB and 64 KiB thread stacks, where
         v0.4.0's recursion overflowed on CPython 3.13
@@ -219,6 +221,17 @@ def test_pick_reports_options_in_python_order() -> None:
     assert caught.value.hint == "use one of ['e', 'è', 'ê']; did you mean []?"
     assert caught.value.context == {"font": "é"}
     assert pick("axis", "y", {"x": 0, "y": 1}) == 1
+
+
+LONE_SURROGATE_NAME = "x\ud800"
+
+
+def test_regression_pick_keeps_a_lone_surrogate_in_its_context() -> None:
+    """Keeps the name as given; the core wrote U+FFFD for the surrogate in the context."""
+    with pytest.raises(UnknownRefError) as caught:
+        pick("axis", LONE_SURROGATE_NAME, {"x": 0})
+    assert caught.value.context == {"axis": LONE_SURROGATE_NAME}
+    assert caught.value.message == f"unknown axis {LONE_SURROGATE_NAME!r}"
 
 
 NESTED_PROBE = f"""
