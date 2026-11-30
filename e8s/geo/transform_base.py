@@ -13,6 +13,7 @@ Contains:
     apply_matrix(): maps points or a curve through an affine matrix
     apply_pointwise(): maps points or a curve's points through a function
     map_curve(): maps a curve's defining points, or a dense polyline when it has none
+    MAX_MAPPED_CURVES: bounds how many curves, counting each use of a shared part, a map rebuilds
 """
 
 from collections.abc import Callable
@@ -20,7 +21,7 @@ from typing import Literal, cast
 
 import numpy as np
 
-from e8s.core.errors import SchemaError
+from e8s.core.errors import GeometryError, SchemaError
 from e8s.core.types import Point, Points
 from e8s.core.util import as_points
 from e8s.geo.affine import Matrix, map_nested, transform_curve, transform_points
@@ -40,6 +41,10 @@ type About = Literal["center", "centroid"] | Point
 type PointMap = Callable[[Points], Points]
 
 FALLBACK_TOL = 0.001
+# A point map runs once per use of a part, as v0.4.0 did, so a join that reuses a part through
+# n levels rebuilds 2**n curves. At about 10 us per rebuilt curve the cap keeps one map near a
+# second; v0.4.0 had no cap and ran 2**n times.
+MAX_MAPPED_CURVES = 100_000
 
 
 def require_points_or_curve(obj: object) -> None:
@@ -109,22 +114,48 @@ def _ring(pts: Points) -> tuple[Point, ...]:
     return tuple((float(x), float(y)) for x, y in pts)
 
 
+def _join_parts(curve: CurveModel) -> tuple[CurveModel, ...]:
+    return curve.parts if isinstance(curve, CompositeCurve) else ()
+
+
+def _require_uses_within_cap(curve: CurveModel) -> None:
+    uses: int = map_nested(curve, _join_parts, lambda _node, parts: 1 + sum(parts))
+    if uses > MAX_MAPPED_CURVES:
+        raise GeometryError(
+            f"mapping the curve rebuilds {uses} curves, one per use of each part, over the cap "
+            f"of {MAX_MAPPED_CURVES}",
+            hint="join fewer parts, or stop reusing one join as several parts of the next",
+            context={"curves": uses, "cap": MAX_MAPPED_CURVES},
+        )
+
+
 def map_curve(curve: CurveModel, fn: PointMap) -> AnyCurve:
     """Maps a curve's defining points; curves without them become a dense Polyline.
 
-    Segments, polylines, splines and Béziers keep their family; composites map each part.
+    Segments, polylines, splines and Béziers keep their family; composites map each part. A
+    part used more than once is mapped once per use, in depth-first order, so `fn` sees every
+    use; the walk keeps its own stack, and the uses are counted against MAX_MAPPED_CURVES
+    before `fn` first runs.
 
     >>> map_curve(Segment(a=(0, 0), b=(1, 0)), lambda p: p + 1).b
     (2.0, 1.0)
     """
-
-    def parts_of(node: CurveModel) -> tuple[CurveModel, ...]:
-        return node.parts if isinstance(node, CompositeCurve) else ()
-
-    def build(node: CurveModel, parts: tuple[AnyCurve, ...]) -> AnyCurve:
-        return CompositeCurve(parts=parts) if parts else _map_points(node, fn)
-
-    return map_nested(curve, parts_of, build)
+    _require_uses_within_cap(curve)
+    built: list[AnyCurve] = []
+    pending: list[tuple[CurveModel, bool]] = [(curve, False)]
+    while pending:
+        node, ready = pending.pop()
+        parts = _join_parts(node)
+        if not parts:
+            built.append(_map_points(node, fn))
+        elif not ready:
+            pending.append((node, True))
+            pending.extend((part, False) for part in reversed(parts))
+        else:
+            mapped = tuple(built[-len(parts) :])
+            del built[-len(parts) :]
+            built.append(CompositeCurve(parts=mapped))
+    return built[0]
 
 
 def _map_points(curve: CurveModel, fn: PointMap) -> AnyCurve:

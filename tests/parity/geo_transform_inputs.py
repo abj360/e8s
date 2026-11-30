@@ -13,6 +13,7 @@ refuses to respace spots that have no piece long enough to give a direction.
 Contains:
     describe(): records an outcome: the error's class and code, or what came back
     transform_errors(): records the errors of refused transform, snap and pick parameters
+    shared_parts(): snaps, maps and transforms joins that reuse one part, each use counted
     is_similarity_scaled_rotation(): asks whether scaled rotations are similarities
     is_similarity_small_anisotropy(): asks whether small non-uniform scales are similarities
     affine_nan_inputs(): records what NaN points, matrix entries, angles and anchors raise
@@ -47,6 +48,8 @@ NAN_MATRIX = np.array([[1.0, 0.0, NAN], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 NAN_LINEAR = np.array([[1.0, NAN, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 INF_MATRIX = np.array([[INF, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 SCALES = (1e3, 1e5, 1e8)
+RING = ((0.26, 0.0), (1.0, 0.26), (0.0, 1.0))
+SHARED_DIAMOND_STEPS = 4
 ROTATION_DEG = 30.0
 SMALL_SCALES = ((1e-5, 2e-5), (1e-4, 1.5e-4), (1e-6, 1e-6 * 1.01))
 TOO_SHORT_POINTS = np.array([[i * 4e-13, 0.0] for i in range(5)])
@@ -380,8 +383,62 @@ def respace_without_a_direction(e8s: ModuleType) -> Mapping[str, Output]:
     return {"respace": [_full(lambda: e8s.set_interval(TOO_SHORT_POINTS, 1.0))]}
 
 
+# Any: the curves are models of the e8s module under test.
+def _shared_curves(e8s: ModuleType) -> list[Any]:
+    ring = e8s.Polyline(points=RING, closed=True)
+
+    def join(*parts: Any) -> Any:
+        return e8s.CompositeCurve.model_construct(parts=parts, closed=True, kind="composite")
+
+    root = join(ring)
+    for _ in range(SHARED_DIAMOND_STEPS):
+        root = join(join(root), root)
+    return [e8s.CompositeCurve(parts=(ring, ring)), root]
+
+
+def shared_parts(e8s: ModuleType) -> Mapping[str, Output]:
+    """Snaps, maps and transforms a join of one ring twice and a diamond of shared joins.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: Snap reports, the point counts a stateful map saw in call order, `pos:` the
+            fields of every result, and the signature of each.
+    """
+    # Imported here: geo_transforms imports this module for its INPUT_CASES.
+    from tests.parity.geo_transforms import flatten_curve
+
+    map_curve = importlib.import_module(f"{e8s.__name__}.geo.transform_base").map_curve
+    calls: list[JsonValue] = []
+    reports: list[tuple[int, float]] = []
+    floats: list[float] = []
+    signatures: list[JsonValue] = []
+
+    def shift(points: np.ndarray) -> np.ndarray:
+        calls.append(len(points))
+        return points + 1.0
+
+    for curve in _shared_curves(e8s):
+        snapped, report = e8s.snap(curve, 0.5)
+        reports.append((int(report.moved), float(report.max_shift)))
+        matrix = e8s.rotation_matrix(30.0, (1.0, 2.0))
+        for result in (snapped, map_curve(curve, shift), e8s.transform_curve(curve, matrix)):
+            numbers, signature = flatten_curve(result)
+            floats.extend(numbers)
+            signatures.append(signature)
+    return {
+        "moved": [moved for moved, _ in reports],
+        "val:max_shift": np.asarray([shift for _, shift in reports], dtype=np.float64),
+        "calls": calls,
+        "pos:fields": np.asarray(floats, dtype=np.float64),
+        "signatures": signatures,
+    }
+
+
 INPUT_CASES = (
     Case(area="geo", name="transform_errors", run=transform_errors),
+    Case(area="geo", name="shared_parts", run=shared_parts),
     Case(area="geo", name="is_similarity_scaled_rotation", run=is_similarity_scaled_rotation),
     Case(area="geo", name="is_similarity_small_anisotropy", run=is_similarity_small_anisotropy),
     Case(area="geo", name="affine_nan_inputs", run=affine_nan_inputs),

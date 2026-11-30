@@ -19,7 +19,7 @@ Contains:
     transform_points(): maps an (N, 2) array
     transform_facing(): maps a facing so it points the same way relative to the mapped picture
     transform_curve(): maps a curve, keeping its family when exact
-    map_nested(): rebuilds a curve from its mapped parts, innermost first, without recursion
+    map_nested(): folds a curve from its parts' results, innermost first, without recursion
 """
 
 from collections.abc import Callable
@@ -86,24 +86,25 @@ def _fallback(curve: AnyCurve, matrix: Matrix) -> Polyline:
     return Polyline(points=tuple((x, y) for x, y in mapped), closed=curve.closed)
 
 
-def map_nested(
+def map_nested[R](
     curve: CurveModel,
     parts_of: Callable[[CurveModel], tuple[CurveModel, ...]],
-    build: Callable[[CurveModel, tuple[AnyCurve, ...]], AnyCurve],
-) -> AnyCurve:
-    """Rebuilds a curve from the bottom up, each nested curve once, with no recursion.
+    build: Callable[[CurveModel, tuple[R, ...]], R],
+) -> R:
+    """Folds a curve from the bottom up, each distinct nested curve once, with no recursion.
 
     Joins and trims nest up to MAX_CURVE_DEPTH levels, and recursing through them overflows a
-    small thread stack on CPython 3.13, so the walk keeps its own stack. Parts are built in the
-    order a depth-first recursion would build them.
+    small thread stack on CPython 3.13, so the walk keeps its own stack. A part shared by
+    several joins is built once and reused, so `build` must be pure; distinct curves are built
+    in the order a depth-first recursion would first reach them.
 
     Args:
-        curve: The curve to rebuild.
-        parts_of: Returns the curves a curve is rebuilt from, or () for one built on its own.
-        build: Builds one curve from its rebuilt parts, in the order parts_of gave them.
+        curve: The curve to fold.
+        parts_of: Returns the curves a curve is built from, or () for one built on its own.
+        build: Builds one curve's result from its parts' results, in the order parts_of gave.
 
     Returns:
-        rebuilt: The rebuilt curve.
+        result: The result for `curve`.
 
     >>> from e8s.geo.curves import CompositeCurve
     >>> join = CompositeCurve(parts=(Segment(a=(0, 0), b=(1, 0)),))
@@ -112,7 +113,7 @@ def map_nested(
     >>> map_nested(join, parts, build).parts[0].b
     (2.0, 0.0)
     """
-    rebuilt: dict[int, AnyCurve] = {}
+    rebuilt: dict[int, R] = {}
     pending: list[tuple[CurveModel, bool]] = [(curve, False)]
     while pending:
         node, ready = pending.pop()
