@@ -15,3 +15,13 @@
 # UP-9.1-67 was flipped in G1 (`to_polyline(tol=1e-300)` is refused within 1 s, where v0.4.0
 # needed 20 s to 27 s) with no entry here: both sides raise the same GeometryError, so no
 # parity output differs, and a case would add those 20 s to 27 s to every oracle run.
+
+[[case]]
+name = "geo.is_similarity_scaled_rotation"
+ledger = "UP-9.1-17"
+expect = { similar = [true, true, true] }
+
+[[case]]
+name = "geo.is_similarity_small_anisotropy"
+ledger = "UP-9.1-18"
+expect = { similar = [false, false, false] }

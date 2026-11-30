@@ -6,6 +6,9 @@ Curves stay exact where the family is closed under the map: point-defined curves
 and spirals under similarities (rotation, translation, uniform scale, mirror). Anything
 else is mapped as a dense polyline.
 
+The matrices, the point and facing maps and the similarity test come from the compiled core;
+this module keeps transform_curve, which builds the mapped curve models.
+
 Contains:
     translation_matrix(): builds a translation
     rotation_matrix(): builds a counter-clockwise rotation about a point
@@ -16,21 +19,33 @@ Contains:
     transform_points(): maps an (N, 2) array
     transform_facing(): maps a facing so it points the same way relative to the mapped picture
     transform_curve(): maps a curve, keeping its family when exact
+    map_nested(): folds a curve from its parts' results, innermost first, without recursion
 """
 
-import math
+from collections.abc import Callable
+from typing import cast
 
 import numpy as np
 import numpy.typing as npt
 
-from e8s.core.types import Degrees, Point, Points
-from e8s.core.units import facing_vector, vector_facing
+from e8s._core.geo import FALLBACK_TOL as FALLBACK_TOL
+from e8s._core.geo import SIMILARITY_TOL as SIMILARITY_TOL
+from e8s._core.geo import compose_rows, map_ring, round_frame, similarity_parts
+from e8s._core.geo import is_similarity as is_similarity
+from e8s._core.geo import mirror_matrix as mirror_matrix
+from e8s._core.geo import rotation_matrix as rotation_matrix
+from e8s._core.geo import scale_matrix as scale_matrix
+from e8s._core.geo import skew_matrix as skew_matrix
+from e8s._core.geo import transform_facing as transform_facing
+from e8s._core.geo import transform_points as transform_points
+from e8s._core.geo import translation_matrix as translation_matrix
 from e8s.geo.curves import (
     AnyCurve,
     ArcCurve,
     BezierCurve,
     CircleCurve,
     CompositeCurve,
+    CurveModel,
     Polyline,
     Segment,
     SpiralCurve,
@@ -41,128 +56,12 @@ from e8s.geo.curves import (
 
 type Matrix = npt.NDArray[np.float64]
 
-FALLBACK_TOL = 0.001
-# Relative to the squared scale factor, so the test means the same at every scale.
-SIMILARITY_TOL = 1e-9
-
-
-def translation_matrix(dx: float, dy: float) -> Matrix:
-    """Builds a translation.
-
-    >>> translation_matrix(1, 2)[:2, 2].tolist()
-    [1.0, 2.0]
-    """
-    return np.array([[1.0, 0.0, dx], [0.0, 1.0, dy], [0.0, 0.0, 1.0]])
-
-
-def _about(linear: Matrix, about: Point) -> Matrix:
-    m = np.eye(3)
-    m[:2, :2] = linear
-    return translation_matrix(*about) @ m @ translation_matrix(-about[0], -about[1])
-
-
-def rotation_matrix(deg: Degrees, about: Point) -> Matrix:
-    """Builds a counter-clockwise rotation about a point.
-
-    >>> transform_points(np.array([[1.0, 0.0]]), rotation_matrix(90, (0, 0))).round(6).tolist()
-    [[0.0, 1.0]]
-    """
-    rad = math.radians(deg)
-    c, s = math.cos(rad), math.sin(rad)
-    return _about(np.array([[c, -s], [s, c]]), about)
-
-
-def scale_matrix(sx: float, sy: float, about: Point) -> Matrix:
-    """Builds a scale about a point.
-
-    >>> scale_matrix(2, 3, (0, 0))[:2, :2].tolist()
-    [[2.0, 0.0], [0.0, 3.0]]
-    """
-    return _about(np.array([[sx, 0.0], [0.0, sy]]), about)
-
-
-def mirror_matrix(a: Point, b: Point) -> Matrix:
-    """Builds a reflection across the line through `a` and `b`.
-
-    >>> transform_points(np.array([[1.0, 5.0]]), mirror_matrix((0, 0), (0, 1))).round(6).tolist()
-    [[-1.0, 5.0]]
-    """
-    angle = math.atan2(b[1] - a[1], b[0] - a[0])
-    c, s = math.cos(2 * angle), math.sin(2 * angle)
-    return _about(np.array([[c, s], [s, -c]]), a)
-
-
-def skew_matrix(deg_x: Degrees, deg_y: Degrees, about: Point) -> Matrix:
-    """Builds a shear: x shifts by tan(deg_x)·y and y by tan(deg_y)·x, about a point.
-
-    >>> skew_matrix(45, 0, (0, 0))[0, 1].round(6)
-    np.float64(1.0)
-    """
-    shear = np.array([[1.0, math.tan(math.radians(deg_x))], [math.tan(math.radians(deg_y)), 1.0]])
-    return _about(shear, about)
-
-
-def is_similarity(matrix: Matrix) -> bool:
-    """Reports whether the map is a rotation, translation, uniform scale or mirror.
-
-    The linear part L is a similarity when L^T L is s^2 times the identity. Both checks are
-    judged against SIMILARITY_TOL times s^2, so rounding in a large map never rejects it and a
-    small non-uniform scale is never accepted.
-
-    >>> is_similarity(scale_matrix(2, 2, (0, 0))), is_similarity(scale_matrix(2, 1, (0, 0)))
-    (True, False)
-    >>> is_similarity(scale_matrix(1e5, 1e5, (0, 0)) @ rotation_matrix(30, (0, 0)))
-    True
-    """
-    linear = matrix[:2, :2]
-    gram = linear.T @ linear
-    tolerance = SIMILARITY_TOL * (gram[0, 0] + gram[1, 1]) / 2
-    return bool(abs(gram[0, 1]) <= tolerance and abs(gram[0, 0] - gram[1, 1]) <= tolerance)
-
-
-def transform_points(points: Points, matrix: Matrix) -> Points:
-    """Maps an (N, 2) array of points.
-
-    >>> transform_points(np.array([[0.0, 0.0]]), translation_matrix(1, 1)).tolist()
-    [[1.0, 1.0]]
-    """
-    mapped: Points = np.asarray(points, dtype=float) @ matrix[:2, :2].T + matrix[:2, 2]
-    return mapped
-
-
-def transform_facing(theta: Degrees, matrix: Matrix) -> Degrees:
-    """Maps a facing through the linear part of the map.
-
-    >>> round(transform_facing(0.0, rotation_matrix(90, (0, 0))), 6)
-    90.0
-    """
-    v = matrix[:2, :2] @ np.asarray(facing_vector(theta))
-    return vector_facing((float(v[0]), float(v[1])))
-
-
-def _point(p: Point, matrix: Matrix) -> Point:
-    q = transform_points(np.asarray([p]), matrix)[0]
-    return float(q[0]), float(q[1])
-
-
-def _ring(points: tuple[Point, ...], matrix: Matrix) -> tuple[Point, ...]:
-    return tuple(_point(p, matrix) for p in points)
-
-
-def _similarity_parts(matrix: Matrix) -> tuple[float, bool]:
-    linear = matrix[:2, :2]
-    return math.sqrt(abs(np.linalg.det(linear))), bool(np.linalg.det(linear) < 0)
-
-
-def _angle_of(center: Point, p: Point) -> Degrees:
-    return math.degrees(math.atan2(p[1] - center[1], p[0] - center[0]))
-
 
 def _map_round(curve: ArcCurve | CircleCurve | SpiralCurve, matrix: Matrix) -> AnyCurve:
-    scale, flips = _similarity_parts(matrix)
-    center = _point(curve.center, matrix)
     start = curve.point_at(0.0)
-    start_deg = _angle_of(center, _point((float(start[0]), float(start[1])), matrix))
+    scale, flips, center, start_deg = round_frame(
+        matrix, curve.center, (float(start[0]), float(start[1]))
+    )
     if isinstance(curve, ArcCurve):
         sweep = -curve.sweep_deg if flips else curve.sweep_deg
         return ArcCurve(
@@ -183,8 +82,65 @@ def _fallback(curve: AnyCurve, matrix: Matrix) -> Polyline:
     pts = curve.to_polyline(FALLBACK_TOL)
     if curve.closed:
         pts = pts[:-1]
-    mapped = transform_points(pts, matrix)
-    return Polyline(points=tuple((float(x), float(y)) for x, y in mapped), closed=curve.closed)
+    mapped = transform_points(pts, matrix).tolist()
+    return Polyline(points=tuple((x, y) for x, y in mapped), closed=curve.closed)
+
+
+def map_nested[R](
+    curve: CurveModel,
+    parts_of: Callable[[CurveModel], tuple[CurveModel, ...]],
+    build: Callable[[CurveModel, tuple[R, ...]], R],
+) -> R:
+    """Folds a curve from the bottom up, each distinct nested curve once, with no recursion.
+
+    Joins and trims nest up to MAX_CURVE_DEPTH levels, and recursing through them overflows a
+    small thread stack on CPython 3.13, so the walk keeps its own stack. A part shared by
+    several joins is built once and reused, so `build` must be pure; distinct curves are built
+    in the order a depth-first recursion would first reach them.
+
+    Args:
+        curve: The curve to fold.
+        parts_of: Returns the curves a curve is built from, or () for one built on its own.
+        build: Builds one curve's result from its parts' results, in the order parts_of gave.
+
+    Returns:
+        result: The result for `curve`.
+
+    >>> from e8s.geo.curves import CompositeCurve
+    >>> join = CompositeCurve(parts=(Segment(a=(0, 0), b=(1, 0)),))
+    >>> parts = lambda c: c.parts if isinstance(c, CompositeCurve) else ()
+    >>> build = lambda c, done: CompositeCurve(parts=done) if done else c.replace(b=(2.0, 0.0))
+    >>> map_nested(join, parts, build).parts[0].b
+    (2.0, 0.0)
+    """
+    rebuilt: dict[int, R] = {}
+    pending: list[tuple[CurveModel, bool]] = [(curve, False)]
+    while pending:
+        node, ready = pending.pop()
+        if id(node) in rebuilt:
+            continue
+        parts = parts_of(node)
+        if ready or not parts:
+            rebuilt[id(node)] = build(node, tuple(rebuilt[id(part)] for part in parts))
+            continue
+        pending.append((node, True))
+        pending.extend((part, False) for part in reversed(parts))
+    return rebuilt[id(curve)]
+
+
+def _map_leaf(curve: AnyCurve, matrix: Matrix, *, similar: bool) -> AnyCurve:
+    if isinstance(curve, Segment):
+        a, b = map_ring((curve.a, curve.b), matrix)
+        return Segment(a=a, b=b)
+    if isinstance(curve, Polyline | SplineCurve):
+        return curve.replace(points=map_ring(curve.points, matrix))
+    if isinstance(curve, BezierCurve):
+        return BezierCurve(control=map_ring(curve.control, matrix))
+    if isinstance(curve, SvgCurve):
+        return curve.replace(transform=compose_rows(matrix, curve.transform))
+    if isinstance(curve, ArcCurve | CircleCurve | SpiralCurve) and similar:
+        return _map_round(curve, matrix)
+    return _fallback(curve, matrix)
 
 
 def transform_curve(curve: AnyCurve, matrix: Matrix) -> AnyCurve:
@@ -194,22 +150,20 @@ def transform_curve(curve: AnyCurve, matrix: Matrix) -> AnyCurve:
     (0.0, 2.0)
     """
     similar = is_similarity(matrix)
-    if isinstance(curve, Segment):
-        return Segment(a=_point(curve.a, matrix), b=_point(curve.b, matrix))
-    if isinstance(curve, Polyline | SplineCurve):
-        return curve.replace(points=_ring(curve.points, matrix))
-    if isinstance(curve, BezierCurve):
-        return BezierCurve(control=_ring(curve.control, matrix))
-    if isinstance(curve, SvgCurve):
-        composed = matrix @ np.asarray(curve.transform)
-        rows = tuple((float(r[0]), float(r[1]), float(r[2])) for r in composed)
-        return curve.replace(transform=rows)
-    if isinstance(curve, CompositeCurve):
-        return CompositeCurve(parts=tuple(transform_curve(p, matrix) for p in curve.parts))
-    if isinstance(curve, TrimmedCurve) and similar:
-        scale, _ = _similarity_parts(matrix)
-        base = transform_curve(curve.base, matrix)
-        return TrimmedCurve(base=base, s0=curve.s0 * scale, s1=curve.s1 * scale)
-    if isinstance(curve, ArcCurve | CircleCurve | SpiralCurve) and similar:
-        return _map_round(curve, matrix)
-    return _fallback(curve, matrix)
+
+    def parts_of(node: CurveModel) -> tuple[CurveModel, ...]:
+        if isinstance(node, CompositeCurve):
+            return node.parts
+        if isinstance(node, TrimmedCurve) and similar:
+            return (node.base,)
+        return ()
+
+    def build(node: CurveModel, parts: tuple[AnyCurve, ...]) -> AnyCurve:
+        if isinstance(node, CompositeCurve):
+            return CompositeCurve(parts=parts)
+        if isinstance(node, TrimmedCurve) and similar:
+            scale, _ = similarity_parts(matrix)
+            return TrimmedCurve(base=parts[0], s0=node.s0 * scale, s1=node.s1 * scale)
+        return _map_leaf(cast(AnyCurve, node), matrix, similar=similar)
+
+    return map_nested(curve, parts_of, build)

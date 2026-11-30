@@ -1,32 +1,17 @@
 """
 checks.py --- parameter checks that raise geometry-family errors instead of SchemaError
 
+The option lookup comes from the compiled core.
+
 Contains:
     pick(): looks up a named option, raising UnknownRefError with suggestions
     require_positive(): checks a finite number above 0 and raises GeometryError
     require_finite_as(): checks a finite, bounded number and raises the caller's error class
 """
 
-from collections.abc import Mapping
-
-from e8s.core.errors import E8sError, GeometryError, SchemaError, UnknownRefError
-from e8s.core.util import close_matches
+from e8s._core.geo import pick as pick
+from e8s.core.errors import E8sError, GeometryError, SchemaError
 from e8s.core.validation import require_finite
-
-
-def pick[V](kind: str, name: str, options: Mapping[str, V]) -> V:
-    """Looks up a named option; an unknown name raises UnknownRefError with close matches.
-
-    >>> pick("axis", "x", {"x": 0, "y": 1})
-    0
-    """
-    if name not in options:
-        raise UnknownRefError(
-            f"unknown {kind} {name!r}",
-            hint=f"use one of {sorted(options)}; did you mean {close_matches(name, options)}?",
-            context={kind: name},
-        )
-    return options[name]
 
 
 def require_finite_as(

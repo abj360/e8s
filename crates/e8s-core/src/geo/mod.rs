@@ -1,8 +1,10 @@
 //! geo --- curves, shapes, regions, spacing and transforms of the `e8s.geo` package
 //!
 //! Contains:
+//!     affine: builds affine matrices and maps points, facings and curve frames through them
 //!     arc_length: the chord table that maps arc length to a curve's native parameter
 //!     build: converts the fields of each curve model into a curve
+//!     checks: the input and result checks of transforms, and the unknown-option error
 //!     curve: the eleven curve kinds and their arc-length evaluation
 //!     errors: the GeometryError and ZeroLengthError values the curve core raises
 //!     flatten: approximates a curve by a polyline within a chord tolerance
@@ -11,15 +13,19 @@
 //!     native: the native parameterizations of the sampled curve kinds
 //!     numeric: the array rules the curve port keeps from numpy and CPython
 //!     project: finds the arc length of the point on a curve closest to a target
+//!     snapping: snaps points to a grid, lines them up and evens them out
 //!     svg: parses SVG path data into line, quadratic, cubic and elliptical arc pieces
 //!     svg_arc: converts an SVG arc from endpoint to center parameterization
 //!     svg_tokens: splits SVG path data into command letters, numbers and arc flags
 //!     text: the built-in single-stroke simplex font
 //!     text_layout: maps placed glyphs' strokes onto the stage plane, within the layout caps
 //!     text_matrix: the 3x3 affine products text layout builds, with numpy's error flags
+//!     transform: pushes points along rays, respaces them along a polyline and blends them
 
+pub mod affine;
 pub mod arc_length;
 pub mod build;
+pub mod checks;
 pub mod curve;
 pub mod errors;
 pub mod flatten;
@@ -28,9 +34,11 @@ pub mod fonts;
 pub mod native;
 pub mod numeric;
 pub mod project;
+pub mod snapping;
 pub mod svg;
 pub mod svg_arc;
 pub mod svg_tokens;
 pub mod text;
 pub mod text_layout;
 pub mod text_matrix;
+pub mod transform;

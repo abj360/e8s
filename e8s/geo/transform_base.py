@@ -13,6 +13,7 @@ Contains:
     apply_matrix(): maps points or a curve through an affine matrix
     apply_pointwise(): maps points or a curve's points through a function
     map_curve(): maps a curve's defining points, or a dense polyline when it has none
+    MAX_SHARED_REBUILDS: bounds the rebuilds that sharing parts adds to a map of a curve
 """
 
 from collections.abc import Callable
@@ -20,10 +21,10 @@ from typing import Literal, cast
 
 import numpy as np
 
-from e8s.core.errors import SchemaError
+from e8s.core.errors import GeometryError, SchemaError
 from e8s.core.types import Point, Points
 from e8s.core.util import as_points
-from e8s.geo.affine import Matrix, transform_curve, transform_points
+from e8s.geo.affine import Matrix, map_nested, transform_curve, transform_points
 from e8s.geo.checks import pick
 from e8s.geo.curves import (
     AnyCurve,
@@ -40,6 +41,11 @@ type About = Literal["center", "centroid"] | Point
 type PointMap = Callable[[Points], Points]
 
 FALLBACK_TOL = 0.001
+# A point map runs once per use of a part, as v0.4.0 did, so a join that reuses a part through
+# n levels rebuilds 2**n curves from far fewer distinct ones. Only the rebuilds sharing adds
+# are capped: at about 10 us each the cap keeps them near a second, and a curve of many
+# distinct parts maps as in v0.4.0. v0.4.0 had no cap and ran every use.
+MAX_SHARED_REBUILDS = 100_000
 
 
 def require_points_or_curve(obj: object) -> None:
@@ -109,14 +115,64 @@ def _ring(pts: Points) -> tuple[Point, ...]:
     return tuple((float(x), float(y)) for x, y in pts)
 
 
+def _join_parts(curve: CurveModel) -> tuple[CurveModel, ...]:
+    return curve.parts if isinstance(curve, CompositeCurve) else ()
+
+
+def _require_uses_within_cap(curve: CurveModel) -> None:
+    distinct = 0
+
+    def uses(_node: CurveModel, parts: tuple[int, ...]) -> int:
+        nonlocal distinct
+        distinct += 1
+        return 1 + sum(parts)
+
+    total: int = map_nested(curve, _join_parts, uses)
+    extra = total - distinct
+    if extra > MAX_SHARED_REBUILDS:
+        raise GeometryError(
+            f"mapping the curve rebuilds {total} curves for its {distinct} distinct ones: "
+            f"sharing parts adds {extra} rebuilds, over the cap of {MAX_SHARED_REBUILDS}",
+            hint="stop reusing one join as several parts of the next, or join copies",
+            context={
+                "curves": total,
+                "distinct": distinct,
+                "extra": extra,
+                "cap": MAX_SHARED_REBUILDS,
+            },
+        )
+
+
 def map_curve(curve: CurveModel, fn: PointMap) -> AnyCurve:
     """Maps a curve's defining points; curves without them become a dense Polyline.
 
-    Segments, polylines, splines and Béziers keep their family; composites map each part.
+    Segments, polylines, splines and Béziers keep their family; composites map each part. A
+    part used more than once is mapped once per use, in depth-first order, so `fn` sees every
+    use; the walk keeps its own stack. The rebuilds that sharing adds, uses beyond the distinct
+    curves, are counted against MAX_SHARED_REBUILDS before `fn` first runs.
 
     >>> map_curve(Segment(a=(0, 0), b=(1, 0)), lambda p: p + 1).b
     (2.0, 1.0)
     """
+    _require_uses_within_cap(curve)
+    built: list[AnyCurve] = []
+    pending: list[tuple[CurveModel, bool]] = [(curve, False)]
+    while pending:
+        node, ready = pending.pop()
+        parts = _join_parts(node)
+        if not parts:
+            built.append(_map_points(node, fn))
+        elif not ready:
+            pending.append((node, True))
+            pending.extend((part, False) for part in reversed(parts))
+        else:
+            mapped = tuple(built[-len(parts) :])
+            del built[-len(parts) :]
+            built.append(CompositeCurve(parts=mapped))
+    return built[0]
+
+
+def _map_points(curve: CurveModel, fn: PointMap) -> AnyCurve:
     if isinstance(curve, Segment):
         a, b = fn(np.array([curve.a, curve.b], dtype=float))
         return Segment(a=(float(a[0]), float(a[1])), b=(float(b[0]), float(b[1])))
@@ -124,8 +180,6 @@ def map_curve(curve: CurveModel, fn: PointMap) -> AnyCurve:
         return curve.replace(points=_ring(fn(np.asarray(curve.points, float))))
     if isinstance(curve, BezierCurve):
         return BezierCurve(control=_ring(fn(np.asarray(curve.control, dtype=float))))
-    if isinstance(curve, CompositeCurve):
-        return CompositeCurve(parts=tuple(map_curve(part, fn) for part in curve.parts))
     pts = curve.to_polyline(FALLBACK_TOL)
     if curve.closed:
         pts = pts[:-1]
