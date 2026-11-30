@@ -891,42 +891,48 @@ commit check decoded the whole new tree: the new repository's decode cache was c
   load, as it already was within one session. A commit through a repository that loaded
   nothing (a raw `transaction` or `put_show` on a new repository object) still reads and
   decodes the whole tree and refuses a damaged document.
-- **Memory: a byte budget.** Seeding alone made the repository's decode cache keep every
-  loaded show's documents after the caller dropped the show, bounded only by 4,096 entries:
-  62 MiB per dropped 300 x 60 show and 1,029 MiB for one 5,000 x 60 show (tracemalloc), up to
-  about 1.3 GiB per repository object in a load-only process. Decision 9 asks for caches
-  bounded by bytes, so the decode cache now is: each entry carries an estimate of its decoded
-  bytes, the stored bytes its decode parsed (the source records them, so nothing is read
-  twice) times a factor measured per kind of document with tracemalloc (sets 5.15 to 5.49,
-  forms 3.89 to 6.83, paths 4.08 to 4.46 at 6 x 20, 300 x 60 and 5,000 x 60; factors used
-  5.5, 7.0, 4.5, and 7.0 for show-level documents). A whole show's estimate runs 8 to 10%
-  high: 66 MiB for 61 MiB at 300 x 60, 1,103 MiB for 1,004 MiB at 5,000 x 60.
-  `DECODE_CACHE_BYTES = 128 MiB` bounds the repository's cache beside its 4,096 entries, which
-  stay; the least recently used entries leave first, and an entry heavier than the whole
-  budget is not kept. 128 MiB keeps one 300 x 60 show and the revisions saved after it. A show
-  whose estimate passes the budget keeps only the documents its load read last, and its first
-  save decodes the others from their bytes: correct, and slower (numbers below). The
-  workspace's own cache keeps its entry bound only. The recorded entries add about 10 KB per
-  decoded revision at 300 x 60 beyond the show they belong to, at most `WORKSPACE_SHOWS`
-  revisions per workspace.
-- **Numbers** (min of rounds, files backend, Apple M4, 1-minute load 2.8 to 5.2). 300 x 60:
-  243.9 ms before (228 ms in the X2 run), 21.7 ms after; the same session save is 20.1 ms.
-  At the caps this change alone leaves the encode a one-spot save already pays within a
-  session (5.2 s at 300 x 1,000, 7.6 s at 5,000 x 60, measured at load 7 to 10); with the
-  digest-based encode cache of the same date and no byte budget, the reopened save takes
-  80.3 ms at 300 x 1,000 and 70.2 ms at 5,000 x 60. What remains beyond a session save is the
-  head record and show.json reads of a cold backend, about 10 ms. `load_show` at 300 x 60 is
-  unchanged (392.5 ms, 390.3 ms in the X2 run).
-- **Numbers with the byte budget** (with the digest-based encode cache). At 128 MiB the
-  300 x 60 reopened save takes 18.1 ms and a dropped 300 x 60 show keeps 62 MiB; a dropped
-  5,000 x 60 show keeps 106 MiB instead of 1,029 MiB. A show at the caps does not fit: its
-  estimate is 1,122 MiB at 300 x 1,000 and 1,113 MiB at 5,000 x 60. Its reopened save then
-  decodes the whole tree (3,003 and 183 documents) and takes 5.4 s and 6.3 s, and so does a
-  save within one session (6.4 s and 6.5 s, files), because the commit check reads the
-  documents in the order the load did and each miss evicts a document it reads next. With a
-  1,200 MiB budget the reopened save at the caps takes 101.2 ms and 77.8 ms (2 decodes).
-  Meeting the caps' 100 ms exits therefore needs a budget of about 1.2 GiB per repository
-  object, or a cache that keeps a loaded show's documents only while the show is alive.
+- **Memory: seeds live with their show.** Seeding into a cache bounded only by 4,096 entries
+  kept every loaded show's documents after the caller dropped the show: 62 MiB per dropped
+  300 x 60 show and 1,029 MiB for one 5,000 x 60 show (tracemalloc), up to about 1.3 GiB per
+  repository object in a load-only process. Seeded documents are therefore held by weak
+  references (a tuple of forms or paths by each element), whatever their size, and are never
+  evicted by the cache's bounds: they stay while the loaded show, a show derived from it with
+  `replace()`, or a workspace keeps their objects alive (62 MiB at 300 x 60 is the show's own
+  memory, not extra), and leave once those are freed. A dropped show leaves 0.3 MiB traced in
+  the process and nothing in the cache, at 300 x 60 and at 5,000 x 60. A seeded document that
+  cannot be weakly referenced (show.json's parsed object, an empty tuple) is held for as long
+  as any weakly held document of the same seed lives. A newer load's objects replace an older
+  seed of the same key. Weak reference callbacks only queue keys; entries are dropped under the
+  cache's lock at its next call, and lookups return strong references, so a garbage collection
+  during a save cannot free a document the save is reading. Every model a seeded document holds
+  (`Show`, `Set`, `Form`, `TransitionSpec`, `Sheet`, `Timeline`, `Cast`) takes weak references
+  on CPython 3.13 and 3.14, the versions `requires-python` allows.
+- **A byte budget for the cache's own entries.** The documents the cache decodes itself, mostly
+  the changed documents a commit check decodes, are bounded by `DECODE_CACHE_BYTES = 64 MiB`
+  beside the 4,096 entries, least recently used first; an entry heavier than the whole budget
+  is not kept. Each entry's weight estimates its decoded bytes: the stored bytes its decode
+  parsed (the source records them, so nothing is read twice) times a factor measured per kind
+  with tracemalloc (sets 5.15 to 5.49, forms 3.89 to 6.83, paths 4.08 to 4.46 at 6 x 20,
+  300 x 60 and 5,000 x 60; factors used 5.5, 7.0, 4.5, and 7.0 for show-level documents),
+  which runs 8 to 10% high for a whole show (66 MiB for 61 MiB at 300 x 60, 1,103 MiB for
+  1,004 MiB at 5,000 x 60). The changed set of a 5,000-spot show is estimated at about 6.5 MiB,
+  so a one-spot save's own decodes fit.
+- **A budget for seeds too: rejected.** Bounding the seeded documents by the same budget
+  (128 MiB, measured 2026-11-29) made every show past it decode its whole tree on each save,
+  reopened or within one session: 5.4 to 6.5 s at the caps, files, against 53 to 89 ms with
+  the whole show cached, because the commit check reads in load order and each miss evicted
+  the next document it needed. Meeting the exits that way needs about 1.2 GiB per repository object.
+- **Numbers** (final head, with the digest-based encode cache; min of rounds, Apple M4,
+  1-minute load 3.1 to 5.3; cap shows rebuilt untimed for the head's library digest). Reopened
+  save, files: 16.5 ms at 300 x 60 (243.9 ms before, 228 ms in the X2 run), 94.1 ms at
+  300 x 1,000, 78.1 ms at 5,000 x 60. Session save: 91.9 ms files and 67.9 ms memory at
+  300 x 1,000, 67.2 ms files and 52.3 ms memory at 5,000 x 60 (108.3 ms in a first
+  run at load 4.2 to 5.3). A show derived with
+  `replace()` after the loaded show is dropped, saved through the same workspace: 23.5 ms,
+  88.1 ms and 71.6 ms; its commit check decodes 2 documents at every size. Saved through a
+  new workspace, the commit check still decodes 2, but the new workspace checks the stored
+  documents are canonical and decodes them itself (444 ms at 300 x 60). `load_show` at
+  300 x 60 is unchanged (392 ms).
 - **Release notes.** A document blob damaged or deleted between `load_show` and the first save
   after it no longer stops that save; `fsck` and the next load report it.
 - **Alternatives.** Sharing the repository's cache with every workspace (decision 9's wording)
