@@ -21,6 +21,8 @@ Contains:
         garbage collections inside every cache lookup, decoding only what the save changed
     test_seeded_document_models_take_weak_references(): checks that every model a seeded
         document holds takes a weak reference
+    test_regression_a_seeded_tuple_with_one_element_freed_is_a_miss(): checks that a tuple
+        entry with any element freed decodes again instead of serving the rest
     test_regression_seeding_one_key_twice_in_one_call_keeps_the_first(): checks that a seed call
         naming one key with two documents keeps the first and does not fail
 """
@@ -245,6 +247,23 @@ def test_seeded_document_models_take_weak_references(model: type[object]) -> Non
 
 class _Document:
     """Stands for a decoded model: an object weak references can hold."""
+
+
+def _no_documents() -> tuple[_Document, ...]:
+    return ()
+
+
+def test_regression_a_seeded_tuple_with_one_element_freed_is_a_miss() -> None:
+    cache = DecodeCache()
+    forms = (_Document(), _Document(), _Document())
+    cache.seed([("/sets/1/forms.json", "d1", forms, 30)])
+    kept = forms[0], forms[2]
+    assert cache.get_or_decode("/sets/1/forms.json", "d1", _no_documents) == forms
+    del forms
+    gc.collect()
+    assert cache.get_or_decode("/sets/1/forms.json", "d1", lambda: "decoded") == "decoded"
+    assert cache.misses == 1
+    del kept
 
 
 def test_regression_seeding_one_key_twice_in_one_call_keeps_the_first() -> None:
