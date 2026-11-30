@@ -2,7 +2,8 @@
 
 """
 cases_geo.py --- parity cases for the geo area: curve evaluation, arc length and projection,
-and through geo_text.py SVG path data, stroke fonts and text layout
+through geo_text.py SVG path data, stroke fonts and text layout, and through geo_transforms.py
+affine maps, transforms and snapping
 
 Every curve kind is built on the side under test from the same fields, and seeded curves come
 from `e8s.seeded_rng(SEED)`, so the oracle and the working tree evaluate the same curves.
@@ -40,7 +41,8 @@ Contains:
     custom_curve_subclass(): records what a curve subclass outside the known kinds does
     non_finite_curves_raise_geometry_errors(): records the error of curves whose results overflow
     deep_curve_nesting(): records what deeply nested trims and joins do
-    CASES: the geo area's cases, with geo_text.py's TEXT_CASES
+    CASES: the geo area's cases, with geo_text.py's TEXT_CASES and geo_transforms.py's
+        TRANSFORM_CASES
 """
 
 import math
@@ -53,6 +55,7 @@ from pydantic import JsonValue
 
 from tests.parity.cases import Case, Output
 from tests.parity.geo_text import TEXT_CASES
+from tests.parity.geo_transforms import TRANSFORM_CASES
 
 SEED = 20261129
 SAMPLES = 1_001
@@ -642,4 +645,5 @@ CASES = (
     ),
     Case(area="geo", name="deep_curve_nesting", run=deep_curve_nesting),
     *TEXT_CASES,
+    *TRANSFORM_CASES,
 )

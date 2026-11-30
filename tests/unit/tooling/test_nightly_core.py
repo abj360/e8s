@@ -17,6 +17,9 @@ Contains:
         sources but not its licences
     test_regression_rustfuzz_runs_every_target_after_a_crash: one crashing target never stops
         the others; the session fails after all ran, naming each failed target
+    test_rustfuzz_feeds_each_target_its_tracked_seeds_and_dictionary: a target with tracked
+        seeds reads them after its own corpus, with its dictionary; one without keeps the
+        default corpus, and no seed folder or dictionary names an unknown target
     test_fuzz_plan_reads_a_target_and_the_seconds: every target for FUZZ_SECONDS by default
     test_fuzz_plan_refuses_unknown_arguments: an unknown target or a bad count is refused
     test_mutants_session_reports_without_gating: missed mutants still exit 0 with a summary
@@ -43,7 +46,7 @@ from pathlib import Path
 import pytest
 from nox.command import CommandFailed
 
-from noxfile import _fuzz_plan, _fuzz_targets
+from noxfile import _fuzz_inputs, _fuzz_plan, _fuzz_targets
 from scripts.run_mutants import CANNOT_RUN, NO_KEPT_MODULES, SCORED, SUMMARY, record_scores
 from tests.unit.tooling.test_noxfile import (
     CARGO_TOOLS_ROOT,
@@ -91,9 +94,11 @@ RUSTFUZZ_CALLS = [
     ),
 ]
 FUZZ_RUN = (
-    "run(_cargo_tool(CARGO_FUZZ), 'run', target, '--fuzz-dir', FUZZ_DIR, '--', "
-    "f'-max_total_time={seconds}', external=True, env=FUZZ_ENV)"
+    "run(_cargo_tool(CARGO_FUZZ), 'run', target, '--fuzz-dir', FUZZ_DIR, *corpus, '--', "
+    "f'-max_total_time={seconds}', *flags, external=True, env=FUZZ_ENV)"
 )
+FUZZ_INPUTS = "corpus, flags = _fuzz_inputs(target)"
+SEEDED_TARGET = "font"
 EVERY_TARGET = "failed = _fuzz_targets(session.run, targets, seconds)"
 CRASHING_TARGETS = ("refs", "font")
 DEFAULT_SESSIONS = "nox.options.sessions"
@@ -208,6 +213,7 @@ def test_rustfuzz_session_runs_each_target_on_the_pinned_nightly() -> None:
     assert session_calls(source, RUSTFUZZ_SESSION) == RUSTFUZZ_CALLS
     assert "FUZZ_ENV = {'RUSTUP_TOOLCHAIN': FUZZ_TOOLCHAIN}" in ast.unparse(ast.parse(source))
     assert FUZZ_RUN in function_source(source, "_fuzz_targets")
+    assert FUZZ_INPUTS in function_source(source, "_fuzz_targets")
     body = function_source(source, RUSTFUZZ_SESSION)
     assert EVERY_TARGET in body
     assert "session.error(" in body
@@ -218,6 +224,8 @@ def test_regression_rustfuzz_runs_every_target_after_a_crash() -> None:
 
     def run(*args: str, **kwargs: object) -> None:
         assert kwargs["env"] == {"RUSTUP_TOOLCHAIN": module_constant(source, "FUZZ_TOOLCHAIN")}
+        corpus, flags = _fuzz_inputs(args[2])
+        assert list(args[3:]) == ["--fuzz-dir", "fuzz", *corpus, "--", "-max_total_time=5", *flags]
         started.append(args[2])
         if args[2] in CRASHING_TARGETS:
             raise CommandFailed(f"{args[2]} crashed")
@@ -233,6 +241,23 @@ def test_regression_rust_session_refuses_a_stale_fuzz_lock() -> None:
     assert FUZZ_DENY_CHECK in runs
     assert runs.index(FUZZ_LOCK_CHECK) < runs.index(FUZZ_DENY_CHECK)
     assert not any("licenses" in run for run in runs)
+
+
+def test_rustfuzz_feeds_each_target_its_tracked_seeds_and_dictionary() -> None:
+    seeds = ROOT / "fuzz" / "seeds"
+    dicts = ROOT / "fuzz" / "dicts"
+    assert {folder.name for folder in seeds.iterdir()} <= set(FUZZ_TARGETS)
+    assert {path.stem for path in dicts.glob("*.dict")} <= set(FUZZ_TARGETS)
+    corpus, flags = _fuzz_inputs(SEEDED_TARGET)
+    assert corpus == [str(ROOT / "fuzz" / "corpus" / SEEDED_TARGET), str(seeds / SEEDED_TARGET)]
+    assert flags == ["-create_missing_dirs=1", f"-dict={dicts / f'{SEEDED_TARGET}.dict'}"]
+    assert any((seeds / SEEDED_TARGET).glob("*.seed"))
+    unseeded = [
+        t for t in FUZZ_TARGETS if not (seeds / t).is_dir() and not (dicts / f"{t}.dict").is_file()
+    ]
+    assert unseeded
+    for target in unseeded:
+        assert _fuzz_inputs(target) == ([], [])
 
 
 def test_fuzz_plan_reads_a_target_and_the_seconds() -> None:

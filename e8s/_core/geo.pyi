@@ -34,14 +34,29 @@ Contains:
     MAX_FONT_BYTES, MAX_GLYPH_PIECES, MAX_STROKE_PIECES: the font file caps
     SAMPLES_PER_PIECE: the points sampled on each drawn piece of a font stroke
     ARC_FIT_TOL: the relative margin within which arc radii count as reaching the endpoint
+    translation_matrix(), rotation_matrix(), scale_matrix(), mirror_matrix(), skew_matrix():
+        build 3x3 affine matrices
+    is_similarity(): reports whether a map preserves shape (angles and length ratios)
+    transform_points(): maps an (N, 2) array
+    transform_facing(): maps a facing so it points the same way relative to the mapped picture
+    linear_det(): returns the determinant of a matrix's linear part, as numpy computes it
+    similarity_parts(): returns a map's scale factor and whether it mirrors
+    map_ring(): maps a curve's defining points
+    compose_rows(): multiplies a matrix by a curve's own 3x3 transform
+    round_frame(): maps the center and start of an arc, circle or spiral through a similarity
+    push_radially(), respace_points(), blend_points(): the point maps of transforms
+    snap_to_grid(), align_points(), distribute_points(): the point maps of snapping
+    pick(): looks up a named option, raising UnknownRefError with suggestions
+    SIMILARITY_TOL, FALLBACK_TOL, MOVE_TOL, SNAP_EPS: the transform and snapping tolerances
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 import numpy as np
 import numpy.typing as npt
 
-from e8s.core.types import Point
+from e8s.core.types import Degrees, Meters, Point, Points
+from e8s.geo.affine import Matrix
 from e8s.geo.curve_base import CurveBase
 from e8s.geo.svg import Piece, PieceRecord, Subpath
 from e8s.geo.text import Glyph
@@ -52,6 +67,7 @@ __all__ = [
     "ARC_FIT_TOL",
     "BREAK_MERGE_TOL_M",
     "DERIVATIVE_STEP",
+    "FALLBACK_TOL",
     "FONTS",
     "GLYPH_HEIGHT",
     "GLYPH_WIDTH",
@@ -68,15 +84,21 @@ __all__ = [
     "MAX_LAYOUT_PIECES",
     "MAX_STROKE_PIECES",
     "MAX_SUBDIVISION_DEPTH",
+    "MOVE_TOL",
     "PROJECT_REFINE_STEPS",
     "PROJECT_SAMPLES",
     "SAMPLES_PER_PIECE",
+    "SIMILARITY_TOL",
     "SIMPLEX",
+    "SNAP_EPS",
     "SPIRAL_SAMPLES_PER_TURN",
     "SPLINE_SAMPLES_PER_SEGMENT",
     "SVG_SAMPLES_PER_PIECE",
     "TABLE_SAMPLES",
+    "align_points",
+    "blend_points",
     "check_font_strokes",
+    "compose_rows",
     "curve_breaks",
     "curve_chord_error",
     "curve_length",
@@ -85,13 +107,30 @@ __all__ = [
     "curve_project",
     "curve_tangent_at",
     "curve_to_polyline",
+    "distribute_points",
     "glyph_strokes",
+    "is_similarity",
     "lay_out_strokes",
+    "linear_det",
+    "map_ring",
+    "mirror_matrix",
+    "pick",
+    "push_radially",
+    "respace_points",
+    "rotation_matrix",
+    "round_frame",
     "sample_stroke",
     "sample_subpaths",
+    "scale_matrix",
+    "similarity_parts",
+    "skew_matrix",
+    "snap_to_grid",
     "stroke_length",
     "svg_piece_points",
     "svg_subpaths",
+    "transform_facing",
+    "transform_points",
+    "translation_matrix",
 ]
 
 TABLE_SAMPLES: int
@@ -117,6 +156,10 @@ MAX_GLYPH_PIECES: int
 MAX_STROKE_PIECES: int
 SAMPLES_PER_PIECE: int
 ARC_FIT_TOL: float
+SIMILARITY_TOL: float
+FALLBACK_TOL: float
+MOVE_TOL: float
+SNAP_EPS: float
 GLYPH_WIDTH: float
 GLYPH_HEIGHT: float
 ADVANCE: float
@@ -149,3 +192,31 @@ def lay_out_strokes(
     line_spacing: float,
 ) -> list[list[StrokeRecord]]: ...
 def glyph_strokes(char: str, font: str) -> Glyph: ...
+def translation_matrix(dx: float, dy: float) -> Matrix: ...
+def rotation_matrix(deg: Degrees, about: Point) -> Matrix: ...
+def scale_matrix(sx: float, sy: float, about: Point) -> Matrix: ...
+def mirror_matrix(a: Point, b: Point) -> Matrix: ...
+def skew_matrix(deg_x: Degrees, deg_y: Degrees, about: Point) -> Matrix: ...
+def is_similarity(matrix: Matrix) -> bool: ...
+def transform_points(points: Points, matrix: Matrix) -> Points: ...
+def transform_facing(theta: Degrees, matrix: Matrix) -> Degrees: ...
+def linear_det(matrix: npt.ArrayLike) -> float: ...
+def similarity_parts(matrix: npt.ArrayLike) -> tuple[float, bool]: ...
+def map_ring(points: Collection[Sequence[float]], matrix: npt.ArrayLike) -> tuple[Point, ...]: ...
+def compose_rows(
+    matrix: npt.ArrayLike, transform: npt.ArrayLike
+) -> tuple[tuple[float, float, float], ...]: ...
+def round_frame(
+    matrix: npt.ArrayLike, center: Point, start: Point
+) -> tuple[float, bool, Point, float]: ...
+def push_radially(points: Points, anchor: Point, d: Meters) -> Points: ...
+def respace_points(points: Points, interval: Meters, share: float) -> Points: ...
+def blend_points(a: Points, b: Points, u: float) -> Points: ...
+def snap_to_grid(
+    points: Points, precision: Meters, mode: str, axes: str
+) -> tuple[Points, int, float]: ...
+def align_points(points: Points, axis: int, value: float | str) -> Points: ...
+def distribute_points(
+    points: Points, axis: int, start: float | None, end: float | None
+) -> Points: ...
+def pick[V](kind: str, name: str, options: Mapping[str, V]) -> V: ...

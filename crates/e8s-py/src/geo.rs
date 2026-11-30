@@ -1,13 +1,18 @@
 //! geo --- bindings of the geo area: curve evaluation, arc-length tables, flattening,
-//! projection, SVG path data and text, which fill `e8s._core.geo`
+//! projection, SVG path data, text, affine maps, transforms and snapping, which fill
+//! `e8s._core.geo`
 //!
 //! Every function takes a curve model and evaluates the core curve converted from it, cached
 //! per model instance, so a curve's tables are built once while the model lives.
 //!
 //! Contains:
+//!     affine: binds affine matrices and mapping points, facings and curve frames
+//!     arrays: reads points, matrices and numbers, and allocates outputs through numpy
+//!     checks: binds the named-option lookup
 //!     convert: reads a curve model's fields into a core curve, cached per model instance
 //!     fonts: binds font stroke sampling and font stroke checks
 //!     layout: binds text layout
+//!     maps: binds the point maps of transforms and snapping
 //!     simplex: binds the built-in simplex font
 //!     svg: binds SVG path data parsing and piece evaluation
 //!     curve_length(): returns a curve's arc length
@@ -20,9 +25,13 @@
 //!     curve_to_polyline(): returns vertices within a chord tolerance, capped in count
 //!     add_all(): adds every public function and constant of the geo area to a module
 
+mod affine;
+mod arrays;
+mod checks;
 mod convert;
 mod fonts;
 mod layout;
+mod maps;
 mod simplex;
 mod svg;
 
@@ -215,6 +224,9 @@ pub fn add_all(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("KNOT_FLOOR", KNOT_FLOOR)?;
     module.add("BREAK_MERGE_TOL_M", BREAK_MERGE_TOL_M)?;
     svg::add_all(module)?;
+    affine::add_all(module)?;
+    maps::add_all(module)?;
+    checks::add_all(module)?;
     fonts::add_all(module)?;
     simplex::add_all(module)?;
     layout::add_all(module)

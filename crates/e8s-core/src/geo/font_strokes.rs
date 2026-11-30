@@ -5,6 +5,7 @@
 //!     sample_subpaths(): samples parsed subpaths into points, 9 per drawn piece
 //!     stroke_length(): measures the polyline length of sampled points
 //!     pairwise_sum(): sums values in numpy's pairwise order
+//!     pairwise_sum_by(): sums values read by index in the same order, with no buffer
 
 use super::numeric::{Point, linspace};
 use super::svg::Subpath;
@@ -35,28 +36,38 @@ pub fn sample_subpaths(subpaths: &[Subpath]) -> Vec<Vec<Point>> {
 /// Sums values in numpy's pairwise order, so the total is the one `ndarray.sum` gives.
 #[must_use]
 pub fn pairwise_sum(values: &[f64]) -> f64 {
-    let n = values.len();
+    pairwise_sum_by(values.len(), &|index| values[index])
+}
+
+/// Sums `value(0)` to `value(count - 1)` in numpy's pairwise order, reading each value where
+/// it lies (a strided column, a piece length), with no buffer.
+#[must_use]
+pub fn pairwise_sum_by(count: usize, value: &dyn Fn(usize) -> f64) -> f64 {
+    pairwise_range(0, count, value)
+}
+
+fn pairwise_range(first: usize, n: usize, value: &dyn Fn(usize) -> f64) -> f64 {
     if n < UNROLL {
-        return values.iter().fold(0.0, |total, value| total + value);
+        return (first..first + n).fold(0.0, |total, index| total + value(index));
     }
     if n <= PAIRWISE_BLOCK {
         let mut partial = [0.0; UNROLL];
-        partial.copy_from_slice(&values[..UNROLL]);
+        for (offset, sum) in partial.iter_mut().enumerate() {
+            *sum = value(first + offset);
+        }
         let whole = n - n % UNROLL;
-        for block in values[UNROLL..whole].as_chunks::<UNROLL>().0 {
-            for (sum, value) in partial.iter_mut().zip(block) {
-                *sum += value;
+        for block in (UNROLL..whole).step_by(UNROLL) {
+            for (offset, sum) in partial.iter_mut().enumerate() {
+                *sum += value(first + block + offset);
             }
         }
         let [a, b, c, d, e, f, g, h] = partial;
         let total = ((a + b) + (c + d)) + ((e + f) + (g + h));
-        return values[whole..]
-            .iter()
-            .fold(total, |total, value| total + value);
+        return (first + whole..first + n).fold(total, |total, index| total + value(index));
     }
     let half = n / 2;
     let half = half - half % UNROLL;
-    pairwise_sum(&values[..half]) + pairwise_sum(&values[half..])
+    pairwise_range(first, half, value) + pairwise_range(first + half, n - half, value)
 }
 
 /// Measures the polyline length of sampled points, as the sum of the gaps between neighbors.

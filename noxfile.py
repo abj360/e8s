@@ -132,6 +132,10 @@ FUZZ_TOOLCHAIN = "nightly-2026-11-20"
 FUZZ_ENV = {"RUSTUP_TOOLCHAIN": FUZZ_TOOLCHAIN}
 FUZZ_DIR = "fuzz"
 FUZZ_MANIFEST = "fuzz/Cargo.toml"
+# Tracked seeds and dictionaries, by target; new inputs go to the untracked corpus.
+FUZZ_SEEDS = Path(FUZZ_DIR, "seeds")
+FUZZ_DICTS = Path(FUZZ_DIR, "dicts")
+FUZZ_CORPUS = Path(FUZZ_DIR, "corpus")
 FUZZ_TARGETS = ("refs", "strict_json", "svg_path", "font", "selection", "timeline")
 FUZZ_SECONDS = "60"
 SECONDS_FLAG = "--seconds"
@@ -676,6 +680,30 @@ def _fuzz_plan(posargs: list[str]) -> tuple[tuple[str, ...], str]:
     return (tuple(rest) or FUZZ_TARGETS), seconds
 
 
+def _fuzz_inputs(target: str) -> tuple[list[str], list[str]]:
+    """Returns a fuzz target's corpus folders and its extra libFuzzer flags.
+
+    A target with tracked seeds reads its own corpus first, where libFuzzer writes new inputs,
+    then the seeds; a target with a tracked dictionary passes it. Paths are absolute, as
+    cargo-fuzz runs the fuzzer from another folder. A target with neither keeps cargo-fuzz's
+    default corpus.
+
+    Args:
+        target: The fuzz target.
+
+    Returns:
+        corpus: Folders to pass after the target, or none.
+        flags: libFuzzer flags to pass after `--`, or none.
+    """
+    seeds = FUZZ_SEEDS.resolve() / target
+    dictionary = FUZZ_DICTS.resolve() / f"{target}.dict"
+    corpus = [str(FUZZ_CORPUS.resolve() / target), str(seeds)] if seeds.is_dir() else []
+    flags = ["-create_missing_dirs=1"] if corpus else []
+    if dictionary.is_file():
+        flags.append(f"-dict={dictionary}")
+    return corpus, flags
+
+
 def _fuzz_targets(run: Callable[..., object], targets: Sequence[str], seconds: str) -> list[str]:
     """Runs each fuzz target in turn, going on to the next after one fails.
 
@@ -689,6 +717,7 @@ def _fuzz_targets(run: Callable[..., object], targets: Sequence[str], seconds: s
     """
     failed: list[str] = []
     for target in targets:
+        corpus, flags = _fuzz_inputs(target)
         try:
             run(
                 _cargo_tool(CARGO_FUZZ),
@@ -696,8 +725,10 @@ def _fuzz_targets(run: Callable[..., object], targets: Sequence[str], seconds: s
                 target,
                 "--fuzz-dir",
                 FUZZ_DIR,
+                *corpus,
                 "--",
                 f"-max_total_time={seconds}",
+                *flags,
                 external=True,
                 env=FUZZ_ENV,
             )

@@ -70,6 +70,11 @@ INTENDED_FILE = Path(__file__).resolve().parents[2] / "parity" / "intended.toml"
 INTENDED_ENTRY = '[[case]]\nname = "geo.scale_check"\nreason = "x"\nexpect = {}\n'
 TINY = 5e-324
 CASE = "geo.scale_check"
+# Lane G lists its is_similarity cases under the two ledger IDs flipped before any case existed.
+LANE_G_FLIPS = {
+    "geo.is_similarity_scaled_rotation": "UP-9.1-17",
+    "geo.is_similarity_small_anisotropy": "UP-9.1-18",
+}
 
 
 def _floats(*values: float) -> np.ndarray:
@@ -223,7 +228,8 @@ def test_repository_flipped_file_names_only_loaded_cases() -> None:
     text = FLIPPED_FILE.read_text(encoding="utf-8")
     assert "UP-9.1-17" in text
     assert "UP-9.1-18" in text
-    assert load_flipped(FLIPPED_FILE, load_all_cases()) == {}
+    flips = load_flipped(FLIPPED_FILE, load_all_cases())
+    assert {name: flip.ledger for name, flip in flips.items()} == LANE_G_FLIPS
 
 
 def test_intended_case_is_compared_against_its_expectation() -> None:

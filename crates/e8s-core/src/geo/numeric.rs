@@ -5,6 +5,7 @@
 //!     DEG_TO_RAD: the factor `np.radians` and `math.radians` multiply degrees by
 //!     power(): raises a base to an exponent, squaring exactly as numpy does for `** 2`
 //!     linspace(): returns evenly spaced values as `np.linspace` computes them
+//!     linspace_value(): returns one of those values, with no allocation
 //!     interp(): interpolates one value as `np.interp` does, edge rules included
 //!     index_at_or_below(): returns the last index whose value is at most a key
 //!     clip(): clamps a value as `np.clip` does
@@ -42,30 +43,34 @@ pub fn power(base: f64, exponent: f64) -> f64 {
     }
 }
 
-/// Returns `count` evenly spaced values from `start` to `stop`, as `np.linspace` computes them:
-/// `i * step + start`, with the last value set to `stop`.
+/// Returns value `index` of `count` evenly spaced values from `start` to `stop`, as
+/// `np.linspace` computes it: `index * step + start`, the last value `stop`.
 #[must_use]
-pub fn linspace(start: f64, stop: f64, count: usize) -> Vec<f64> {
+pub fn linspace_value(start: f64, stop: f64, count: usize, index: usize) -> f64 {
     if count <= 1 {
-        return vec![start; count];
+        return start;
+    }
+    if index + 1 == count {
+        return stop;
     }
     let div = (count - 1) as f64;
     let delta = stop - start;
     let step = delta / div;
-    let mut values: Vec<f64> = (0..count)
-        .map(|i| {
-            let index = i as f64;
-            if step == 0.0 {
-                index / div * delta + start
-            } else {
-                index * step + start
-            }
-        })
-        .collect();
-    if let Some(last) = values.last_mut() {
-        *last = stop;
+    let index = index as f64;
+    if step == 0.0 {
+        index / div * delta + start
+    } else {
+        index * step + start
     }
-    values
+}
+
+/// Returns `count` evenly spaced values from `start` to `stop`, as `np.linspace` computes them:
+/// `i * step + start`, with the last value set to `stop`.
+#[must_use]
+pub fn linspace(start: f64, stop: f64, count: usize) -> Vec<f64> {
+    (0..count)
+        .map(|index| linspace_value(start, stop, count, index))
+        .collect()
 }
 
 /// Returns the last index whose value is at most `key` in nondecreasing `values`, or None when
