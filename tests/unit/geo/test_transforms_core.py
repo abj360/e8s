@@ -64,7 +64,9 @@ NAN_LINEAR = np.array([[1.0, NAN, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 INF_MATRIX = np.array([[INF, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 IDENTITY = np.eye(3)
 TOO_SHORT = np.array([[i * 4e-13, 0.0] for i in range(5)])
-HUGE_ROWS = 2**44
+# 2**58 rows of two float64 need 4 EiB, past every 64-bit address space (48 to 57 bits), so the
+# allocation fails under any overcommit policy and never reaches the OOM killer.
+HUGE_ROWS = 2**58
 
 
 def loose(function: Callable[..., object]) -> Callable[..., object]:
@@ -206,7 +208,7 @@ def test_regression_respace_without_a_direction_raises_geometry_error() -> None:
 
 
 def test_huge_point_arrays_raise_memory_error() -> None:
-    """Refuses a 2**44-row array with MemoryError when its copy cannot be allocated."""
+    """Refuses a 2**58-row array with MemoryError: no address space holds its 4 EiB output."""
     rows = np.broadcast_to(np.zeros(2), (HUGE_ROWS, 2))
     with pytest.raises(MemoryError):
         affine.transform_points(rows, IDENTITY)
