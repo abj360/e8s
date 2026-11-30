@@ -11,7 +11,7 @@
 //!     empty_like_points(): allocates an output of the same shape as some points
 //!     matrix_of(): reads the rows a map uses from a 2-D matrix-like
 //!     matrix_array(): builds a 3x3 float64 array from a core matrix
-//!     real(): reads one real number, refusing text and other objects with SchemaError
+//!     real(): reads one real number, or an array of one, refusing text and other objects
 //!     pair(): reads a pair of real numbers, such as an anchor point
 //!     context_of(): returns the error-context value of a Python number
 //!     schema_error(): builds a SchemaError for a refused binding input
@@ -19,7 +19,7 @@
 use e8s_core::base::{ContextValue, CoreError, ErrorCode, ErrorKind};
 use e8s_core::geo::affine::{Matrix, matrix_shape_error};
 use e8s_core::geo::numeric::Point;
-use numpy::{PyArray1, PyArrayDyn, PyArrayMethods, PyUntypedArrayMethods};
+use numpy::{PyArray1, PyArrayDyn, PyArrayMethods, PyUntypedArray, PyUntypedArrayMethods};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -181,16 +181,50 @@ pub fn matrix_array<'py>(py: Python<'py>, m: &Matrix) -> PyResult<Bound<'py, PyA
     Ok(PyArray1::from_vec(py, flat).reshape([3, 3])?.into_any())
 }
 
+/// The numpy dtype kinds of real numbers: bool, signed and unsigned integers, floats.
+const REAL_KINDS: &str = "biuf";
+
+/// Reads a numpy array that holds exactly one real number as that number, as numpy's
+/// broadcasting let v0.4.0 use it; the mask of a masked array is dropped, as for points.
+fn one_number(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<f64> {
+    let py = obj.py();
+    let array = loaded(py, "numpy")?.call_method1(intern!(py, "asarray"), (obj,))?;
+    let size: usize = array.getattr(intern!(py, "size"))?.extract()?;
+    let kind: String = array
+        .getattr(intern!(py, "dtype"))?
+        .getattr("kind")?
+        .extract()?;
+    if size != 1 || !REAL_KINDS.contains(kind.as_str()) || kind.len() != 1 {
+        let shape = array.getattr(intern!(py, "shape"))?.repr()?.to_string();
+        return Err(schema_error(
+            py,
+            format!("{field} must be a real number or an array of one number, got shape {shape}"),
+            "pass an int, a float or an array holding one real number",
+            repr_of(obj),
+        ));
+    }
+    array
+        .call_method1(intern!(py, "reshape"), (-1,))?
+        .get_item(0)?
+        .call_method0(intern!(py, "item"))?
+        .extract::<f64>()
+}
+
 /// Reads one real number as `float(obj)` would for a number: ints, floats, bools, numpy
-/// scalars, Fractions and Decimals; text and other objects raise SchemaError naming `field`.
+/// scalars, Fractions and Decimals, and a numpy array holding one real number; text and other
+/// objects raise SchemaError naming `field`.
 ///
 /// # Errors
 ///
-/// Returns a SchemaError for text, an object that is not a real number, or an int too large
-/// for a float; other errors raised while converting come through as raised.
+/// Returns a SchemaError for text, an object that is not a real number, an array that does not
+/// hold exactly one real number, or an int too large for a float; other errors raised while
+/// converting come through as raised.
 pub fn real(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<f64> {
     if let Ok(float) = obj.cast::<PyFloat>() {
         return Ok(float.value());
+    }
+    if obj.cast::<PyUntypedArray>().is_ok() {
+        return one_number(obj, field);
     }
     let refused = |obj: &Bound<'_, PyAny>| {
         schema_error(

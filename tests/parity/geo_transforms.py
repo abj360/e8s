@@ -23,7 +23,8 @@ Contains:
     transforms_timed(): transforms large and small point arrays and curves, timed
     snapping_timed(): snaps, aligns and distributes large and small point arrays, timed
     set_transforms_timed(): transforms and snaps a set of 200 spots, timed
-    TRANSFORM_CASES: the cases above, with geo_transform_inputs.py's INPUT_CASES
+    TRANSFORM_CASES: the cases above, with geo_transform_inputs.py's INPUT_CASES and
+        geo_parameters.py's PARAMETER_CASES
 """
 
 import math
@@ -35,6 +36,7 @@ import numpy as np
 from pydantic import JsonValue
 
 from tests.parity.cases import Case, Output
+from tests.parity.geo_parameters import PARAMETER_CASES
 from tests.parity.geo_transform_inputs import INPUT_CASES
 
 SEED = 20261130
@@ -444,4 +446,5 @@ TRANSFORM_CASES = (
     Case(area="geo", name="snapping_timed", run=snapping_timed, timed=True),
     Case(area="geo", name="set_transforms_timed", run=set_transforms_timed, timed=True),
     *INPUT_CASES,
+    *PARAMETER_CASES,
 )
