@@ -108,6 +108,7 @@ OVERFLOWING_CALLS: list[Callable[[], object]] = [
     lambda: affine.scale_matrix(HUGE, HUGE, (2.0, 2.0)),
     lambda: set_transforms.shift(np.array([[HUGE, 1.0]]), HUGE, 0.0),
     lambda: set_snapping.snap(np.array([[HUGE, 1.0]]), 1e-10),
+    lambda: set_snapping.snap(np.array([[4e299, 0.0]]), 1e300),
     lambda: affine.transform_curve(
         Segment(a=(1e6, 0), b=(0, 1)), affine.scale_matrix(1e304, 1e304, (0, 0))
     ),

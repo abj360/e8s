@@ -26,6 +26,7 @@ use super::transform::MOVE_TOL;
 pub const SNAP_EPS: f64 = 1e-9;
 const POINTS: &str = "points";
 const SNAPPED: &str = "snapped points";
+const SHIFTS: &str = "snap shifts";
 
 /// Rounds a value in grid steps: half away from zero, down, or up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,8 +90,8 @@ fn require_points(coords: &[f64]) -> CoreResult<()> {
 ///
 /// # Errors
 ///
-/// Returns a SchemaError for a NaN or infinite input, and a GeometryError for a snapped value
-/// that overflows.
+/// Returns a SchemaError for a NaN or infinite input, and a GeometryError for a snapped value,
+/// or the distance a point moved, that overflows.
 pub fn snap_to_grid(
     coords: &[f64],
     precision: f64,
@@ -116,7 +117,7 @@ pub fn snap_to_grid(
             };
         }
         let (dx, dy) = (snapped[0] - pair[0], snapped[1] - pair[1]);
-        let moved = (dx * dx + dy * dy).sqrt();
+        let moved = require_finite_result(SHIFTS, (dx * dx + dy * dy).sqrt())?;
         shift.moved += u64::from(moved > MOVE_TOL);
         shift.max_shift = shift.max_shift.max(moved);
     }
@@ -220,6 +221,13 @@ mod tests {
         assert!(out[1].is_sign_positive());
         assert_eq!(shift.moved, 2);
         Ok(())
+    }
+
+    #[test]
+    fn a_shift_that_overflows_is_refused() {
+        let mut out = [0.0; 2];
+        let err = snap_to_grid(&[4e299, 0.0], 1e300, SnapMode::Round, [true; 2], &mut out).err();
+        assert!(err.is_some_and(|e| e.message().starts_with("snap shifts are not finite")));
     }
 
     #[test]

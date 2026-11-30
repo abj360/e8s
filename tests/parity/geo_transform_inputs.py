@@ -367,6 +367,7 @@ def snapping_inputs(e8s: ModuleType) -> Mapping[str, Output]:
         lambda: e8s.align(p, "x", None),
         lambda: e8s.distribute(p, "x", start=Fraction(1, 3), end=1),
         lambda: e8s.distribute(p, "x", start="1", end=1),
+        lambda: e8s.snap(np.array([[4e299, 0.0]]), 1e300),
     ]
     return _outcomes("snapping", runs)
 
