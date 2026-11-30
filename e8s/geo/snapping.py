@@ -2,7 +2,8 @@
 snapping.py --- snaps points to a grid, lines them up and evens them out
 
 Re-exported by `e8s.geo.transforms`; the same input kinds apply. A `Set` and snapping to
-sheet guide lines, which needs a `Sheet`, live in `e8s.choreo.set_snapping`.
+sheet guide lines, which needs a `Sheet`, live in `e8s.choreo.set_snapping`. The snapping,
+aligning and spacing of the points come from the compiled core.
 
 Contains:
     Axis: names a stage-plane axis
@@ -12,13 +13,18 @@ Contains:
     grid_snapper(): builds the point map that snaps to a grid, and a reader of what moved
     align_map(): builds the point map that sets one coordinate
     distribute_map(): builds the point map that evens points out along an axis
+    snap_to_grid(), align_points(), distribute_points(), SNAP_EPS, MOVE_TOL: the core's point
+        maps and tolerances, used above
 """
 
 from collections.abc import Callable
 from typing import Literal
 
-import numpy as np
-
+from e8s._core.geo import MOVE_TOL as MOVE_TOL
+from e8s._core.geo import SNAP_EPS as SNAP_EPS
+from e8s._core.geo import align_points as align_points
+from e8s._core.geo import distribute_points as distribute_points
+from e8s._core.geo import snap_to_grid as snap_to_grid
 from e8s.core.errors import GeometryError
 from e8s.core.types import Meters, Points
 from e8s.geo.checks import pick
@@ -30,22 +36,6 @@ type Axis = Literal["x", "y"]
 
 AXIS_INDEX = {"x": 0, "y": 1}
 SNAP_AXES = {"x": (0,), "y": (1,), "xy": (0, 1)}
-ALIGN_STATS: dict[str, Callable[[Points], float]] = {
-    "mean": lambda v: float(v.mean()),
-    "min": lambda v: float(v.min()),
-    "max": lambda v: float(v.max()),
-}
-SNAP_EPS = 1e-9
-MOVE_TOL = 1e-12
-
-
-def _grid_steps(values: Points, mode: str) -> Points:
-    rounding: dict[str, Callable[[Points], Points]] = {
-        "round": lambda v: np.sign(v) * np.floor(np.abs(v) + 0.5 + SNAP_EPS),
-        "floor": lambda v: np.floor(v + SNAP_EPS),
-        "ceil": lambda v: np.ceil(v - SNAP_EPS),
-    }
-    return pick("snap mode", mode, rounding)(values)
 
 
 def grid_snapper(
@@ -55,6 +45,7 @@ def grid_snapper(
 
     The reader summarizes every call of the map so far; call it after the map has run.
 
+    >>> import numpy as np
     >>> snapper, report = grid_snapper(0.5, "round", "xy")
     >>> snapper(np.array([[0.26, 1.0]])).tolist(), report().moved
     ([[0.5, 1.0]], 1)
@@ -63,20 +54,18 @@ def grid_snapper(
         raise GeometryError(
             f"snap precision must be above 0, got {precision}", hint="pass a positive grid step"
         )
-    columns = list(pick("snap axes", axes, SNAP_AXES))
-    shifts: list[Points] = []
+    pick("snap axes", axes, SNAP_AXES)
+    moved: list[int] = []
+    shifts: list[float] = []
 
     def to_grid(pts: Points) -> Points:
-        snapped = pts.copy()
-        snapped[:, columns] = _grid_steps(pts[:, columns] / precision, mode) * precision
-        shifts.append(np.linalg.norm(snapped - pts, axis=1))
+        snapped, count, largest = snap_to_grid(pts, precision, mode, axes)
+        moved.append(count)
+        shifts.append(largest)
         return snapped
 
     def read_report() -> SnapReport:
-        moved = np.concatenate([np.zeros(0), *shifts])
-        return SnapReport(
-            moved=int((moved > MOVE_TOL).sum()), max_shift=float(moved.max(initial=0.0))
-        )
+        return SnapReport(moved=sum(moved), max_shift=max(shifts, default=0.0))
 
     return to_grid, read_report
 
@@ -89,6 +78,7 @@ def snap[T: (Points, CurveModel)](
 ) -> tuple[T, SnapReport]:
     """Snaps points to multiples of `precision`; rounding is half away from zero.
 
+    >>> import numpy as np
     >>> pts, report = snap(np.array([[0.26, 1.0]]), 0.5)
     >>> pts.tolist(), report.moved
     ([[0.5, 1.0]], 1)
@@ -97,15 +87,10 @@ def snap[T: (Points, CurveModel)](
     return apply_pointwise(obj, to_grid), read_report()
 
 
-def _align_target(values: Points, value: float | str) -> float:
-    if isinstance(value, str):
-        return pick("align value", value, ALIGN_STATS)(values)
-    return float(value)
-
-
 def align_map(axis: Axis, value: float | Literal["mean", "min", "max"]) -> PointMap:
     """Builds the point map that sets one coordinate to a number or to the mean, min or max.
 
+    >>> import numpy as np
     >>> align_map("y", "min")(np.array([[0.0, 1.0], [2.0, 3.0]])).tolist()
     [[0.0, 1.0], [2.0, 1.0]]
     """
@@ -114,9 +99,7 @@ def align_map(axis: Axis, value: float | Literal["mean", "min", "max"]) -> Point
     def line_up(pts: Points) -> Points:
         if not len(pts):
             return pts
-        lined = pts.copy()
-        lined[:, column] = _align_target(pts[:, column], value)
-        return lined
+        return align_points(pts, column, value)
 
     return line_up
 
@@ -128,6 +111,7 @@ def align[T: (Points, CurveModel)](
 ) -> T:
     """Sets one coordinate of every point to a number or to the points' mean, min or max.
 
+    >>> import numpy as np
     >>> align(np.array([[0.0, 1.0], [2.0, 3.0]]), "y", "min").tolist()
     [[0.0, 1.0], [2.0, 1.0]]
     """
@@ -137,6 +121,7 @@ def align[T: (Points, CurveModel)](
 def distribute_map(axis: Axis, start: float | None, end: float | None) -> PointMap:
     """Builds the point map that evens points out along an axis, keeping their order on it.
 
+    >>> import numpy as np
     >>> distribute_map("x", None, None)(np.array([[4.0, 0.0], [0.0, 0.0], [1.0, 0.0]])).tolist()
     [[4.0, 0.0], [0.0, 0.0], [2.0, 0.0]]
     """
@@ -145,12 +130,7 @@ def distribute_map(axis: Axis, start: float | None, end: float | None) -> PointM
     def even_out(pts: Points) -> Points:
         if not len(pts):
             return pts
-        values = pts[:, column]
-        lo = float(values.min()) if start is None else start
-        hi = float(values.max()) if end is None else end
-        spread = pts.copy()
-        spread[np.argsort(values, kind="stable"), column] = np.linspace(lo, hi, len(pts))
-        return spread
+        return distribute_points(pts, column, start, end)
 
     return even_out
 
@@ -165,6 +145,7 @@ def distribute(
 
     `start` and `end` default to the current extremes; ties keep their input order.
 
+    >>> import numpy as np
     >>> distribute(np.array([[4.0, 0.0], [0.0, 0.0], [1.0, 0.0]]), "x").tolist()
     [[4.0, 0.0], [0.0, 0.0], [2.0, 0.0]]
     """

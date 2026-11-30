@@ -45,8 +45,9 @@ Contains:
     compose_rows(): multiplies a matrix by a curve's own 3x3 transform
     round_frame(): maps the center and start of an arc, circle or spiral through a similarity
     push_radially(), respace_points(), blend_points(): the point maps of transforms
+    snap_to_grid(), align_points(), distribute_points(): the point maps of snapping
     pick(): looks up a named option, raising UnknownRefError with suggestions
-    SIMILARITY_TOL, FALLBACK_TOL, MOVE_TOL: the similarity, fallback chord and point tolerances
+    SIMILARITY_TOL, FALLBACK_TOL, MOVE_TOL, SNAP_EPS: the transform and snapping tolerances
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -89,10 +90,12 @@ __all__ = [
     "SAMPLES_PER_PIECE",
     "SIMILARITY_TOL",
     "SIMPLEX",
+    "SNAP_EPS",
     "SPIRAL_SAMPLES_PER_TURN",
     "SPLINE_SAMPLES_PER_SEGMENT",
     "SVG_SAMPLES_PER_PIECE",
     "TABLE_SAMPLES",
+    "align_points",
     "blend_points",
     "check_font_strokes",
     "compose_rows",
@@ -104,6 +107,7 @@ __all__ = [
     "curve_project",
     "curve_tangent_at",
     "curve_to_polyline",
+    "distribute_points",
     "glyph_strokes",
     "is_similarity",
     "lay_out_strokes",
@@ -120,6 +124,7 @@ __all__ = [
     "scale_matrix",
     "similarity_parts",
     "skew_matrix",
+    "snap_to_grid",
     "stroke_length",
     "svg_piece_points",
     "svg_subpaths",
@@ -154,6 +159,7 @@ ARC_FIT_TOL: float
 SIMILARITY_TOL: float
 FALLBACK_TOL: float
 MOVE_TOL: float
+SNAP_EPS: float
 GLYPH_WIDTH: float
 GLYPH_HEIGHT: float
 ADVANCE: float
@@ -206,4 +212,11 @@ def round_frame(
 def push_radially(points: Points, anchor: Point, d: Meters) -> Points: ...
 def respace_points(points: Points, interval: Meters, share: float) -> Points: ...
 def blend_points(a: Points, b: Points, u: float) -> Points: ...
+def snap_to_grid(
+    points: Points, precision: Meters, mode: str, axes: str
+) -> tuple[Points, int, float]: ...
+def align_points(points: Points, axis: int, value: float | str) -> Points: ...
+def distribute_points(
+    points: Points, axis: int, start: float | None, end: float | None
+) -> Points: ...
 def pick[V](kind: str, name: str, options: Mapping[str, V]) -> V: ...

@@ -20,6 +20,7 @@ Contains:
     affine_input_types(): records what each type of matrix, points and builder number gives
     point_map_inputs(): records what NaN, infinite and other numbers do to the point maps
     respace_without_a_direction(): records respacing spots whose pieces are all too short
+    snapping_inputs(): records what NaN, infinite and other numbers do to snapping
     INPUT_CASES: the cases above
 """
 
@@ -338,6 +339,35 @@ def point_map_inputs(e8s: ModuleType) -> Mapping[str, Output]:
     return _outcomes("point_maps", runs)
 
 
+def snapping_inputs(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records what NaN, infinite and other numbers do to snap, align and distribute.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: One outcome per call, warnings counted as errors.
+    """
+    p = POINTS
+    runs: list[Callable[[], object]] = [
+        lambda: e8s.snap(NAN_POINTS, 0.5),
+        lambda: e8s.snap(p, NAN),
+        lambda: e8s.snap(np.array([[INF, 1.0]]), 0.5),
+        lambda: e8s.snap(np.array([[HUGE, 1.0]]), 1e-10),
+        lambda: e8s.align(p, "x", NAN),
+        lambda: e8s.align(p, "y", INF),
+        lambda: e8s.align(NAN_POINTS, "x", "mean"),
+        lambda: e8s.distribute(p, "x", start=NAN),
+        lambda: e8s.distribute(p, "x", start=-INF),
+        lambda: e8s.distribute(np.array([[-HUGE, 0.0], [HUGE, 1.0]]), "x"),
+        lambda: e8s.align(p, "x", Fraction(1, 3)),
+        lambda: e8s.align(p, "x", None),
+        lambda: e8s.distribute(p, "x", start=Fraction(1, 3), end=1),
+        lambda: e8s.distribute(p, "x", start="1", end=1),
+    ]
+    return _outcomes("snapping", runs)
+
+
 def respace_without_a_direction(e8s: ModuleType) -> Mapping[str, Output]:
     """Records respacing spots whose line is longer than the tolerance but no piece is.
 
@@ -359,4 +389,5 @@ INPUT_CASES = (
     Case(area="geo", name="affine_input_types", run=affine_input_types),
     Case(area="geo", name="point_map_inputs", run=point_map_inputs),
     Case(area="geo", name="respace_without_a_direction", run=respace_without_a_direction),
+    Case(area="geo", name="snapping_inputs", run=snapping_inputs),
 )

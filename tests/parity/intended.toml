@@ -800,3 +800,28 @@ code = "GEOMETRY"
 message = "no piece of the line through the spots is long enough to give a direction"
 hint = "spread the spots out first, e.g. with distribute()"
 context = { points = 5 }
+
+[[case]]
+name = "geo.snapping_inputs"
+reason = """\
+  a NaN or infinite point, precision, align value or distribute bound raises SchemaError, and a \
+  snapped or spread value that overflows raises GeometryError; v0.4.0 returned NaN or infinite \
+  points (a RuntimeWarning under warnings as errors). An align value or bound that is not a \
+  real number, such as None or text, raises SchemaError where v0.4.0 raised TypeError or \
+  DTypePromotionError"""
+expect = { snapping = [
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "GEOMETRY", error = "GeometryError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "GEOMETRY", error = "GeometryError" },
+  { dtype = "float64", ok = "ndarray", shape = [3, 2] },
+  { code = "SCHEMA", error = "SchemaError" },
+  { dtype = "float64", ok = "ndarray", shape = [3, 2] },
+  { code = "SCHEMA", error = "SchemaError" },
+] }

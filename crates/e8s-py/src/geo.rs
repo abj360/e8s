@@ -1,5 +1,6 @@
 //! geo --- bindings of the geo area: curve evaluation, arc-length tables, flattening,
-//! projection, SVG path data, text, affine maps and transforms, which fill `e8s._core.geo`
+//! projection, SVG path data, text, affine maps, transforms and snapping, which fill
+//! `e8s._core.geo`
 //!
 //! Every function takes a curve model and evaluates the core curve converted from it, cached
 //! per model instance, so a curve's tables are built once while the model lives.
@@ -11,7 +12,7 @@
 //!     convert: reads a curve model's fields into a core curve, cached per model instance
 //!     fonts: binds font stroke sampling and font stroke checks
 //!     layout: binds text layout
-//!     maps: binds the point maps of transforms
+//!     maps: binds the point maps of transforms and snapping
 //!     simplex: binds the built-in simplex font
 //!     svg: binds SVG path data parsing and piece evaluation
 //!     curve_length(): returns a curve's arc length
