@@ -378,7 +378,8 @@ def _show_changes(
     show: Show, base: Mapping[str, bytes], cache: EncodeCache
 ) -> dict[str, bytes | None]:
     """Lists the writes storing `show` over the base documents, reading base sets from them."""
-    return show_changes(show, base, base=TreeParts(base), cache=cache)
+    digests = base.digests if isinstance(base, LazyBlobs) else None
+    return show_changes(show, base, base=TreeParts(base), cache=cache, digests=digests)
 
 
 def encode_cache_of(repo: object) -> EncodeCache | None:

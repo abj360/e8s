@@ -178,8 +178,9 @@ class Set(FrozenModel):
     def _valid(self, info: ValidationInfo) -> "Set":
         if self.counts < 0:
             raise SchemaError(f"set {self.id} has negative counts", hint="use counts >= 0")
-        entities = [p.entity for p in self.placements]
-        if len(set(entities)) != len(entities):
+        # The cached spot index collapses a repeated spot, and a set validated again, as every
+        # commit check does, reads it without walking the placements.
+        if len(self._index) != len(self.placements):
             raise SchemaError(f"set {self.id} places a spot twice", hint="one placement per spot")
         key = self.id if self.key is None else self.key
         if not (_is_legacy(info) and key == self.id):
