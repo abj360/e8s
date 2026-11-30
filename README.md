@@ -52,12 +52,13 @@ To run locally:
 uv sync && uv run pytest
 ```
 
-To use e8s in a project, install it from a GitHub release; it is not published on PyPI:
+To use e8s in a project, install it from a GitHub release; it is not published on PyPI. Each release attaches one compiled wheel per platform for CPython 3.13 and later, named `e8s-0.5.0-cp313-abi3-<platform>.whl`, where `<platform>` is `manylinux_2_28_x86_64`, `manylinux_2_28_aarch64`, `musllinux_1_2_x86_64`, `musllinux_1_2_aarch64`, `macosx_11_0_arm64`, `macosx_10_12_x86_64`, `win_amd64` or `win_arm64`:
 
 ```bash
-uv add "e8s @ git+https://github.com/abj360/e8s@v0.4.0"
-# or the wheel attached to the release
-pip install e8s-0.4.0-py3-none-any.whl
+# the wheel attached to the release, for your platform
+pip install e8s-0.5.0-cp313-abi3-macosx_11_0_arm64.whl
+# or build from the tag: compiles the Rust core and needs Rust 1.100.0 (rustup)
+uv add "e8s @ git+https://github.com/abj360/e8s@v0.5.0"
 ```
 
 ## Usage
@@ -128,7 +129,7 @@ e8s/
   cast/     models, spots, select, rewrite
   sheet/    models, templates, surfaces, bounds, replace
   choreo/   models, forms*, match*, paths, routes, motion, engine*, facing, avoid, motion_stats
-  show/     models, manage, sections, storage, repositories, history, collab, validate, migrate
+  show/     models, manage, sections, workspace, show_io, file_backend, history, proposals, validate
   examples/ sheets, shows (deterministic example shows)
 e8s/schemas/ showpy.show.v1.json
 tests/      unit/ property/ golden/ fixtures/
