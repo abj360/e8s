@@ -922,17 +922,19 @@ commit check decoded the whole new tree: the new repository's decode cache was c
   reopened or within one session: 5.4 to 6.5 s at the caps, files, against 53 to 89 ms with
   the whole show cached, because the commit check reads in load order and each miss evicted
   the next document it needed. Meeting the exits that way needs about 1.2 GiB per repository object.
-- **Numbers** (final head, with the digest-based encode cache; min of rounds, Apple M4,
-  1-minute load 3.1 to 5.3; cap shows rebuilt untimed for the head's library digest). Reopened
-  save, files: 16.5 ms at 300 x 60 (243.9 ms before, 228 ms in the X2 run), 94.1 ms at
-  300 x 1,000, 78.1 ms at 5,000 x 60. Session save: 91.9 ms files and 67.9 ms memory at
-  300 x 1,000, 67.2 ms files and 52.3 ms memory at 5,000 x 60 (108.3 ms in a first
-  run at load 4.2 to 5.3). A show derived with
-  `replace()` after the loaded show is dropped, saved through the same workspace: 23.5 ms,
-  88.1 ms and 71.6 ms; its commit check decodes 2 documents at every size. Saved through a
-  new workspace, the commit check still decodes 2, but the new workspace checks the stored
-  documents are canonical and decodes them itself (444 ms at 300 x 60). `load_show` at
-  300 x 60 is unchanged (392 ms).
+- **Numbers** (final head, with the digest-based encode cache; min of rounds, Apple M4, 1-minute
+  load 3.1 to 5.3; cap shows rebuilt untimed for the head's library digest). Reopened save, files:
+  16.5 ms at 300 x 60 (243.9 ms before, 228 ms in the X2 run), 94.1 ms at 300 x 1,000, 78.1 ms at
+  5,000 x 60. Session save: 91.9 ms files and 67.9 ms memory at 300 x 1,000, 67.2 ms files and
+  52.3 ms memory at 5,000 x 60 (108.3 ms in a first run at load 4.2 to 5.3). A show derived with
+  `replace()` after the loaded show is dropped, saved through the same workspace: 23.5 ms, 88.1 ms
+  and 71.6 ms; its commit check decodes 2 documents at every size. Saved through a new workspace,
+  the commit check still decodes 2, but the new workspace checks the stored documents are canonical
+  and decodes them itself (444 ms at 300 x 60). `load_show` at 300 x 60 is unchanged (392 ms).
+- **A pin per loaded show: rejected.** Releasing the seed when a finalizer on the loaded `Show`
+  fires fails the usual editing pattern: the caller keeps only shows derived with `replace()`,
+  which share the decoded sets, forms and paths, and drops the loaded one, so its next save
+  would decode cold. Weak references to the documents themselves follow every holder.
 - **Release notes.** A document blob damaged or deleted between `load_show` and the first save
   after it no longer stops that save; `fsck` and the next load report it.
 - **Alternatives.** Sharing the repository's cache with every workspace (decision 9's wording)
