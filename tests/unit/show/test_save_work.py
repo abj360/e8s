@@ -31,7 +31,7 @@ from e8s.choreo.form_models import Form
 from e8s.choreo.models import PlacementPatch
 from e8s.choreo.path_models import PathRow
 from e8s.core.readonly import ReadOnlyMap
-from e8s.show import encode_cache
+from e8s.show import document_grouping, encode_cache
 from e8s.show.document_paths import role_docs, set_doc
 from e8s.show.file_repository import FileRepository
 from e8s.show.memory_backend import InMemoryRepository
@@ -85,7 +85,8 @@ def counter(monkeypatch: pytest.MonkeyPatch) -> Counter:
     """Counts every document the encoder writes, whatever path asks for it."""
     counts = Counter()
     for name in ("dump_dumped_json", "dump_show_doc"):
-        monkeypatch.setattr(encode_cache, name, counts.wrap("encodes", getattr(encode_cache, name)))
+        encoder = getattr(document_grouping, name)
+        monkeypatch.setattr(document_grouping, name, counts.wrap("encodes", encoder))
     return counts
 
 
@@ -219,6 +220,6 @@ def test_regression_canonical_check_builds_only_the_groups_of_replaced_documents
 
     monkeypatch.setattr(encode_cache.EncodeCache, "changed", counted_changed)
     for name in ("_group", "_show_group"):
-        monkeypatch.setattr(encode_cache, name, counting(getattr(encode_cache, name)))
+        monkeypatch.setattr(document_grouping, name, counting(getattr(document_grouping, name)))
     save_show(ws, edited, AT + STEP)
     assert 0 < counter.calls.get("groups", 0) <= MAX_CANONICAL_GROUPS

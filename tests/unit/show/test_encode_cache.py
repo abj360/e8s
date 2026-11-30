@@ -56,17 +56,12 @@ import pytest
 from e8s.choreo.form_ops import edit
 from e8s.choreo.models import PlacementPatch
 from e8s.core.caps import MAX_SETS
-from e8s.show import encode_cache
+from e8s.show import document_grouping
+from e8s.show.document_grouping import MAX_SHOW_GROUPS, document_groups
 from e8s.show.document_paths import SHEET_DOC, forms_doc, paths_doc, role_docs, set_doc
 from e8s.show.document_repository import encode_cache_of
 from e8s.show.documents import decode_show, dump_json, encode_documents, encode_show
-from e8s.show.encode_cache import (
-    ENCODE_CACHE_GROUPS,
-    MAX_SHOW_GROUPS,
-    SHOW_DOC_ENTRIES,
-    EncodeCache,
-    document_groups,
-)
+from e8s.show.encode_cache import ENCODE_CACHE_GROUPS, SHOW_DOC_ENTRIES, EncodeCache
 from e8s.show.integrity import LazyBlobs, blob_digest
 from e8s.show.memory_backend import InMemoryRepository
 from e8s.show.models import Show
@@ -153,7 +148,7 @@ def test_cache_never_returns_bytes_for_a_reused_identity(cap: int | None) -> Non
 
 
 def test_cache_tells_colliding_identities_apart(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(encode_cache, "id", lambda _: 0, raising=False)
+    monkeypatch.setattr(document_grouping, "id", lambda _: 0, raising=False)
     cache = EncodeCache()
     base = seeded_show(SEED, SPOTS, SETS)
     stored = encode_show(base)

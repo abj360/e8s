@@ -20,14 +20,10 @@ from hypothesis import strategies as st
 
 from e8s.choreo.form_ops import edit
 from e8s.choreo.models import PlacementPatch
-from e8s.show import encode_cache
+from e8s.show import document_grouping
+from e8s.show.document_grouping import document_groups
 from e8s.show.documents import encode_documents, encode_show
-from e8s.show.encode_cache import (
-    ENCODE_CACHE_GROUPS,
-    SHOW_DOC_ENTRIES,
-    EncodeCache,
-    document_groups,
-)
+from e8s.show.encode_cache import ENCODE_CACHE_GROUPS, SHOW_DOC_ENTRIES, EncodeCache
 from e8s.show.integrity import blob_digest
 from e8s.show.manage import add_set, remove_set, replace_sets
 from e8s.show.models import Show
@@ -208,7 +204,7 @@ def test_cached_documents_equal_a_fresh_encode_after_random_edits(
 ) -> None:
     with pytest.MonkeyPatch.context() as patch:
         if is_colliding:
-            patch.setattr(encode_cache, "id", _same_identity, raising=False)
+            patch.setattr(document_grouping, "id", _same_identity, raising=False)
         _check_edit_chain(EncodeCache(cap), seed, steps, base)
 
 

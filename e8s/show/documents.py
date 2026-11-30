@@ -38,6 +38,7 @@ from e8s.show.document_dump import dump_dumped_json as dump_dumped_json
 from e8s.show.document_dump import dump_headed_json as dump_headed_json
 from e8s.show.document_dump import dump_json as dump_json
 from e8s.show.document_dump import dump_show_doc as dump_show_doc
+from e8s.show.document_grouping import document_groups, encode_groups
 from e8s.show.document_paths import CAST_DOC, docs_for_order, is_set_document
 from e8s.show.document_paths import FORMS_NAME as FORMS_NAME
 from e8s.show.document_paths import LEGACY_NOTES_DOC as LEGACY_NOTES_DOC
@@ -58,7 +59,6 @@ from e8s.show.document_paths import set_doc as set_doc
 from e8s.show.document_paths import split_path as split_path
 from e8s.show.document_reading import read_migrated, read_show
 from e8s.show.document_sources import load_object, raw_source
-from e8s.show.encode_cache import document_groups, encode_groups
 from e8s.show.migrate import (
     CURRENT_VERSION,
     MigrationReport,
