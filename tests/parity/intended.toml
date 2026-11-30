@@ -830,14 +830,17 @@ expect = { snapping = [
 [[case]]
 name = "geo.parameter_types"
 reason = """\
-  every transform, snap and matrix-builder number is read as a float: an int, float, bool, \
-  Fraction, Decimal or numpy scalar, or a numpy array holding one real number (its mask \
-  dropped); a list, an array of two or more, None, complex numbers and text raise \
-  SchemaError, and results are float64. v0.4.0 broadcast one-number arrays through snap, \
-  expand, contract, set_interval and interpolate_forms only, raised TypeError, ValueError, \
-  IndexError, UFuncTypeError or ComplexWarning for the rest, built object, complex or masked \
-  arrays from Fractions, None, complex numbers and masked arrays, and computed part of \
-  set_interval in float32 for a float32 interval (up to 5e-8 m from the float64 result)"""
+  every number the core reads for a transform, snap or matrix builder is read as a float: an \
+  int, float, bool, Fraction, Decimal or numpy scalar, or a numpy array holding one real \
+  number (its mask dropped); a list, an array of two or more, None, complex numbers and text \
+  raise SchemaError there, and results are float64. Where Python checks the number first, as \
+  in v0.4.0 (snap's precision, expand's and contract's distance, set_interval's interval, \
+  interpolate_forms' u, scale's factors), a list, None or a complex number raises that \
+  check's TypeError first. v0.4.0 broadcast one-number arrays through snap, expand, contract, \
+  set_interval and interpolate_forms only, raised TypeError, ValueError, IndexError, \
+  UFuncTypeError or ComplexWarning for the rest, built object, complex or masked arrays from \
+  Fractions, None, complex numbers and masked arrays, and computed part of set_interval in \
+  float32 for a float32 interval (up to 5e-8 m from the float64 result)"""
 [case.expect]
 "pos:set_interval_float32" = [
   2.5800000071525573,
