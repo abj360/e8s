@@ -232,9 +232,12 @@ pub fn matrix_array<'py>(py: Python<'py>, m: &Matrix) -> PyResult<Bound<'py, PyA
 
 /// The numpy dtype kinds of real numbers: bool, signed and unsigned integers, floats.
 const REAL_KINDS: &str = "biuf";
+/// The numpy dtype kind of Python objects; a one-item object array is read as its item.
+const OBJECT_KIND: &str = "O";
 
 /// Reads a numpy array that holds exactly one real number as that number, as numpy's
-/// broadcasting let v0.4.0 use it; a masked element is refused.
+/// broadcasting let v0.4.0 use it; a one-item object array is read as that item, if it is a
+/// real number and not another array. A masked element is refused.
 fn one_number(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<f64> {
     let py = obj.py();
     require_unmasked(obj, field)?;
@@ -244,7 +247,9 @@ fn one_number(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<f64> {
         .getattr(intern!(py, "dtype"))?
         .getattr("kind")?
         .extract()?;
-    if size != 1 || !REAL_KINDS.contains(kind.as_str()) || kind.len() != 1 {
+    let readable =
+        size == 1 && kind.len() == 1 && (REAL_KINDS.contains(kind.as_str()) || kind == OBJECT_KIND);
+    if !readable {
         let shape = array.getattr(intern!(py, "shape"))?.repr()?.to_string();
         return Err(schema_error(
             py,
@@ -253,11 +258,19 @@ fn one_number(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<f64> {
             repr_of(obj),
         ));
     }
-    array
+    let item = array
         .call_method1(intern!(py, "reshape"), (-1,))?
-        .get_item(0)?
-        .call_method0(intern!(py, "item"))?
-        .extract::<f64>()
+        .call_method0(intern!(py, "tolist"))?
+        .get_item(0)?;
+    if item.cast::<PyUntypedArray>().is_ok() {
+        return Err(schema_error(
+            py,
+            format!("{field} must be a real number, got an array inside an array"),
+            "pass an int, a float or an array holding one real number",
+            repr_of(obj),
+        ));
+    }
+    real(&item, field)
 }
 
 /// Reads one real number as `float(obj)` would for a number: ints, floats, bools, numpy

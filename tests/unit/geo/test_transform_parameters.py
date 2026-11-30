@@ -12,12 +12,16 @@ Contains:
         matrix
     test_regression_masked_values_raise_schema_error: a masked number, point or matrix entry is
         refused with SchemaError, as NaN is, instead of being read as the data under the mask
+    test_regression_object_arrays_of_one_number_are_read_as_numbers: an object array holding one
+        real number (a Fraction, Decimal, int, float or bool) is read as it, as v0.4.0 read it
+        for snap and set_interval; text, None and nested arrays raise SchemaError
     test_regression_fraction_and_float32_parameters_give_float64_results: a Fraction gives
         float64 points where v0.4.0 gave an object array, and a float32 interval respaces as the
         same float64 interval does
 """
 
 from collections.abc import Callable
+from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
@@ -114,3 +118,30 @@ def test_regression_masked_values_raise_schema_error(call: Callable[[], object])
     """Refuses masked data as invalid; the core read the value under the mask."""
     with pytest.raises(SchemaError, match="masked"):
         call()
+
+
+def _objects(*items: object) -> np.ndarray:
+    held = np.empty(len(items), dtype=object)
+    for index, item in enumerate(items):
+        held[index] = item
+    return held
+
+
+def test_regression_object_arrays_of_one_number_are_read_as_numbers() -> None:
+    """Reads a one-item object array of a number; the core refused every object array."""
+    for half in (_objects(Fraction(1, 2)), _objects(Decimal("0.5")), _objects(0.5)):
+        result = loose(set_snapping.snap)(POINTS, half)
+        assert isinstance(result, tuple)
+        assert _same(result[0], set_snapping.snap(POINTS, 0.5)[0])
+        respaced = loose(set_transforms.set_interval)(POINTS, half)
+        assert _same(respaced, set_transforms.set_interval(POINTS, 0.5))
+    assert _same(
+        loose(set_transforms.expand)(POINTS, _objects(1)), set_transforms.expand(POINTS, 1.0)
+    )
+    assert _same(
+        loose(affine.rotation_matrix)(_objects(np.True_), (0.0, 0.0)),
+        affine.rotation_matrix(1.0, (0.0, 0.0)),
+    )
+    for refused in (_objects("30"), _objects(None), _objects(np.array([30.0])), _objects(1.0, 2.0)):
+        with pytest.raises(SchemaError):
+            loose(affine.rotation_matrix)(refused, (0.0, 0.0))

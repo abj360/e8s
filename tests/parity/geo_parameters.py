@@ -4,8 +4,9 @@
 geo_parameters.py --- the parity case for how transforms, snapping and matrix builders read
 the numbers they are given
 
-Every parameter is given an array of one number, a masked one (masked or not), a list of one,
-an array of two, None, a complex number, a Fraction and a float32; points and a matrix are
+Every parameter is given an array of one number, a masked one (masked or not), an object array
+of one Fraction, Decimal or text, a list of one, an array of two, None, a complex number, a
+Fraction and a float32; points and a matrix are
 also given with masked values. The core reads one real number, or an array holding
 one, as a float and refuses the rest with SchemaError; the case records that as intended.
 
@@ -15,6 +16,7 @@ Contains:
 """
 
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 from fractions import Fraction
 from functools import partial
 from types import ModuleType
@@ -66,6 +68,9 @@ def parameter_types(e8s: ModuleType) -> Mapping[str, Output]:
         "shape_1x1": np.array([[0.5]]),
         "masked_1": np.ma.array([0.5]),
         "masked_true": np.ma.array([0.5], mask=[True]),
+        "object_fraction": np.array([Fraction(1, 2)], dtype=object),
+        "object_decimal": np.array([Decimal("0.5")], dtype=object),
+        "object_text": np.array(["0.5"], dtype=object),
         "list_1": [0.5],
         "shape_2": np.array([0.5, 0.5]),
         "none": None,

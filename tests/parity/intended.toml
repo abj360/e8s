@@ -832,17 +832,18 @@ name = "geo.parameter_types"
 reason = """\
   every number the core reads for a transform, snap or matrix builder is read as a float: an \
   int, float, bool, Fraction, Decimal or numpy scalar, or a numpy array holding one real \
-  number; a list, an array of two or more, None, complex numbers and text raise SchemaError \
-  there, and results are float64. A masked value, in a number, in points or in a matrix, \
-  raises SchemaError, as NaN does; v0.4.0 read the data under the mask, warned and used NaN, \
-  or raised ValueError. Where Python checks the number first, as in v0.4.0 (snap's \
-  precision, expand's and contract's distance, set_interval's interval, interpolate_forms' u, \
-  scale's factors), a list, None or a complex number raises that check's TypeError first. \
-  v0.4.0 broadcast one-number arrays through snap, expand, contract, set_interval and \
-  interpolate_forms only, raised TypeError, ValueError, IndexError, UFuncTypeError or \
-  ComplexWarning for the rest, built object, complex or masked arrays from Fractions, None, \
-  complex numbers and masked arrays, and computed part of set_interval in float32 for a \
-  float32 interval (up to 5e-8 m from the float64 result)"""
+  number, an object array of one such number included (v0.4.0 read that for snap and \
+  set_interval only); a list, an array of two or more, None, complex numbers, text and an \
+  object array of text raise SchemaError there, and results are float64. A masked value, in a \
+  number, in points or in a matrix, raises SchemaError, as NaN does; v0.4.0 read the data \
+  under the mask, warned and used NaN, or raised ValueError. Where Python checks the number \
+  first, as in v0.4.0 (snap's precision, expand's and contract's distance, set_interval's \
+  interval, interpolate_forms' u, scale's factors), a list, None, a complex number or text \
+  raises that check's TypeError first. v0.4.0 broadcast one-number arrays through snap, \
+  expand, contract, set_interval and interpolate_forms only, raised TypeError, ValueError, \
+  IndexError, UFuncTypeError or ComplexWarning for the rest, built object, complex or masked \
+  arrays from Fractions, None, complex numbers and masked arrays, and computed part of \
+  set_interval in float32 for a float32 interval (up to 5e-8 m from the float64 result)"""
 [case.expect]
 "pos:set_interval_float32" = [
   2.5800000071525573,
@@ -857,6 +858,9 @@ parameters = [
   ["snap", "shape_1x1", { ok = "tuple" }],
   ["snap", "masked_1", { ok = "tuple" }],
   ["snap", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["snap", "object_fraction", { ok = "tuple" }],
+  ["snap", "object_decimal", { ok = "tuple" }],
+  ["snap", "object_text", { error = "TypeError" }],
   ["snap", "list_1", { error = "TypeError" }],
   ["snap", "shape_2", { error = "ValueError" }],
   ["snap", "none", { error = "TypeError" }],
@@ -867,6 +871,9 @@ parameters = [
   ["align", "shape_1x1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["align", "masked_1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["align", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["align", "object_fraction", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["align", "object_decimal", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["align", "object_text", { code = "SCHEMA", error = "SchemaError" }],
   ["align", "list_1", { code = "SCHEMA", error = "SchemaError" }],
   ["align", "shape_2", { code = "SCHEMA", error = "SchemaError" }],
   ["align", "none", { code = "SCHEMA", error = "SchemaError" }],
@@ -877,6 +884,9 @@ parameters = [
   ["distribute", "shape_1x1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["distribute", "masked_1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["distribute", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["distribute", "object_fraction", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["distribute", "object_decimal", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["distribute", "object_text", { code = "SCHEMA", error = "SchemaError" }],
   ["distribute", "list_1", { code = "SCHEMA", error = "SchemaError" }],
   ["distribute", "shape_2", { code = "SCHEMA", error = "SchemaError" }],
   ["distribute", "none", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
@@ -887,6 +897,9 @@ parameters = [
   ["expand", "shape_1x1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["expand", "masked_1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["expand", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["expand", "object_fraction", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["expand", "object_decimal", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["expand", "object_text", { error = "TypeError" }],
   ["expand", "list_1", { error = "TypeError" }],
   ["expand", "shape_2", { error = "ValueError" }],
   ["expand", "none", { error = "TypeError" }],
@@ -897,6 +910,9 @@ parameters = [
   ["contract", "shape_1x1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["contract", "masked_1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["contract", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["contract", "object_fraction", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["contract", "object_decimal", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["contract", "object_text", { error = "TypeError" }],
   ["contract", "list_1", { error = "TypeError" }],
   ["contract", "shape_2", { error = "ValueError" }],
   ["contract", "none", { error = "TypeError" }],
@@ -907,6 +923,9 @@ parameters = [
   ["set_interval", "shape_1x1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["set_interval", "masked_1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["set_interval", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["set_interval", "object_fraction", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["set_interval", "object_decimal", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["set_interval", "object_text", { error = "TypeError" }],
   ["set_interval", "list_1", { error = "TypeError" }],
   ["set_interval", "shape_2", { error = "ValueError" }],
   ["set_interval", "none", { error = "TypeError" }],
@@ -917,6 +936,9 @@ parameters = [
   ["interpolate_forms", "shape_1x1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["interpolate_forms", "masked_1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["interpolate_forms", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["interpolate_forms", "object_fraction", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["interpolate_forms", "object_decimal", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["interpolate_forms", "object_text", { error = "TypeError" }],
   ["interpolate_forms", "list_1", { error = "TypeError" }],
   ["interpolate_forms", "shape_2", { error = "ValueError" }],
   ["interpolate_forms", "none", { error = "TypeError" }],
@@ -927,6 +949,9 @@ parameters = [
   ["rotate", "shape_1x1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["rotate", "masked_1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["rotate", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["rotate", "object_fraction", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["rotate", "object_decimal", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["rotate", "object_text", { code = "SCHEMA", error = "SchemaError" }],
   ["rotate", "list_1", { code = "SCHEMA", error = "SchemaError" }],
   ["rotate", "shape_2", { code = "SCHEMA", error = "SchemaError" }],
   ["rotate", "none", { code = "SCHEMA", error = "SchemaError" }],
@@ -937,6 +962,9 @@ parameters = [
   ["skew", "shape_1x1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["skew", "masked_1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["skew", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["skew", "object_fraction", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["skew", "object_decimal", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["skew", "object_text", { code = "SCHEMA", error = "SchemaError" }],
   ["skew", "list_1", { code = "SCHEMA", error = "SchemaError" }],
   ["skew", "shape_2", { code = "SCHEMA", error = "SchemaError" }],
   ["skew", "none", { code = "SCHEMA", error = "SchemaError" }],
@@ -947,6 +975,9 @@ parameters = [
   ["shift", "shape_1x1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["shift", "masked_1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["shift", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["shift", "object_fraction", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["shift", "object_decimal", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["shift", "object_text", { code = "SCHEMA", error = "SchemaError" }],
   ["shift", "list_1", { code = "SCHEMA", error = "SchemaError" }],
   ["shift", "shape_2", { code = "SCHEMA", error = "SchemaError" }],
   ["shift", "none", { code = "SCHEMA", error = "SchemaError" }],
@@ -957,6 +988,9 @@ parameters = [
   ["scale", "shape_1x1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["scale", "masked_1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["scale", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["scale", "object_fraction", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["scale", "object_decimal", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
+  ["scale", "object_text", { error = "TypeError" }],
   ["scale", "list_1", { error = "TypeError" }],
   ["scale", "shape_2", { error = "ValueError" }],
   ["scale", "none", { error = "TypeError" }],
@@ -967,6 +1001,9 @@ parameters = [
   ["rotation_matrix", "shape_1x1", { dtype = "float64", ok = "ndarray", shape = [3, 3] }],
   ["rotation_matrix", "masked_1", { dtype = "float64", ok = "ndarray", shape = [3, 3] }],
   ["rotation_matrix", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["rotation_matrix", "object_fraction", { dtype = "float64", ok = "ndarray", shape = [3, 3] }],
+  ["rotation_matrix", "object_decimal", { dtype = "float64", ok = "ndarray", shape = [3, 3] }],
+  ["rotation_matrix", "object_text", { code = "SCHEMA", error = "SchemaError" }],
   ["rotation_matrix", "list_1", { code = "SCHEMA", error = "SchemaError" }],
   ["rotation_matrix", "shape_2", { code = "SCHEMA", error = "SchemaError" }],
   ["rotation_matrix", "none", { code = "SCHEMA", error = "SchemaError" }],
@@ -977,6 +1014,9 @@ parameters = [
   ["translation_matrix", "shape_1x1", { dtype = "float64", ok = "ndarray", shape = [3, 3] }],
   ["translation_matrix", "masked_1", { dtype = "float64", ok = "ndarray", shape = [3, 3] }],
   ["translation_matrix", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["translation_matrix", "object_fraction", { dtype = "float64", ok = "ndarray", shape = [3, 3] }],
+  ["translation_matrix", "object_decimal", { dtype = "float64", ok = "ndarray", shape = [3, 3] }],
+  ["translation_matrix", "object_text", { code = "SCHEMA", error = "SchemaError" }],
   ["translation_matrix", "list_1", { code = "SCHEMA", error = "SchemaError" }],
   ["translation_matrix", "shape_2", { code = "SCHEMA", error = "SchemaError" }],
   ["translation_matrix", "none", { code = "SCHEMA", error = "SchemaError" }],
@@ -987,6 +1027,9 @@ parameters = [
   ["transform_facing", "shape_1x1", { ok = "float" }],
   ["transform_facing", "masked_1", { ok = "float" }],
   ["transform_facing", "masked_true", { code = "SCHEMA", error = "SchemaError" }],
+  ["transform_facing", "object_fraction", { ok = "float" }],
+  ["transform_facing", "object_decimal", { ok = "float" }],
+  ["transform_facing", "object_text", { code = "SCHEMA", error = "SchemaError" }],
   ["transform_facing", "list_1", { code = "SCHEMA", error = "SchemaError" }],
   ["transform_facing", "shape_2", { code = "SCHEMA", error = "SchemaError" }],
   ["transform_facing", "none", { code = "SCHEMA", error = "SchemaError" }],
@@ -997,6 +1040,9 @@ parameters = [
   ["about", "shape_1x1", { error = "TypeError" }],
   ["about", "masked_1", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["about", "masked_true", { error = "UserWarning" }],
+  ["about", "object_fraction", { error = "TypeError" }],
+  ["about", "object_decimal", { error = "TypeError" }],
+  ["about", "object_text", { error = "TypeError" }],
   ["about", "list_1", { error = "TypeError" }],
   ["about", "shape_2", { error = "TypeError" }],
   ["about", "none", { error = "TypeError" }],
