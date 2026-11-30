@@ -237,7 +237,8 @@ class DecodeCache:
         """Keeps documents another cache decoded for as long as their objects are alive.
 
         Only documents decoded in this cache's validation context, under the keys get_or_decode
-        was given, may be seeded: an entry is then exactly what a miss would decode. A seeded
+        was given, may be seeded: an entry is then exactly what a miss would decode; a key
+        named twice keeps its first document. A seeded
         entry holds its document weakly and is never evicted by the bounds; it leaves once an
         object it holds is freed. A document no weak reference can hold stays while any weakly
         held document of the same call lives; with none, it is stored as the cache's own,
@@ -260,10 +261,12 @@ class DecodeCache:
             self._drop_freed()
             batch_id, batch = self._next_batch, _Batch()
             self._next_batch += 1
+            seen: set[_Key] = set()
             for path, digest, document, weight in entries:
                 key = (path, digest)
-                if not self._holds(key, document):
+                if key not in seen and not self._holds(key, document):
                     self._seed_one(key, _Entry(document, weight), batch_id, batch)
+                seen.add(key)
             if batch.live:
                 self._batches[batch_id] = batch
                 return
