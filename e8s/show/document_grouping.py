@@ -8,6 +8,8 @@ order. A group names those sources, the stored paths they encode to and how to e
 Contains:
     MAX_SHOW_GROUPS: most document groups one show at MAX_SETS has
     DocumentGroup: names the documents a group of sources encodes to, and how to encode them
+    GroupProbe: names a document group by its cache key and sources, and builds it when asked
+    group_probes(): lists a probe per document group of a show, after checking it can be stored
     document_groups(): lists the document groups of a show, after checking it can be stored
     encode_groups(): encodes every document of some groups, without a cache
 """
@@ -20,6 +22,7 @@ from e8s.choreo.form_models import Form
 from e8s.choreo.models import Set
 from e8s.choreo.path_models import TransitionSpec
 from e8s.core.caps import MAX_SETS
+from e8s.core.ids import SetId
 from e8s.core.types import FrozenModel
 from e8s.show.document_dump import dump_dumped_json, dump_show_doc
 from e8s.show.document_paths import (
@@ -48,6 +51,9 @@ MAX_SHOW_GROUPS = 4 + 3 * MAX_SETS
 SET_PARTS = (SET_DOC_NAME, *ROLE_NAMES)
 SETS_PREFIX = "/sets/"
 TRANSITIONS_PREFIX = "/transitions/"
+SET_GROUP = "set"
+FORMS_GROUP = "forms"
+PATHS_GROUP = "paths"
 SHOW_FIELDS = tuple(n for n in Show._field_names() if n not in SPLIT_FIELDS and n != CAST_FIELD)
 
 
@@ -55,7 +61,8 @@ class DocumentGroup(NamedTuple):
     """Names the documents a group of sources encodes to, and how to encode them.
 
     Attributes:
-        key: The paths, the identities of the sources and any inputs compared by value.
+        key: What the documents are and where they are stored, such as a set's kind and folder,
+            with the identities of the sources; show.json's also holds the set order.
         sources: Objects the documents are encoded from.
         paths: Stored paths of the documents, in the order `encode` returns them.
         encode: Encodes the documents, one bytes value per path.
@@ -76,10 +83,20 @@ class DocumentGroup(NamedTuple):
     is_weakly_held: bool = True
 
 
-def _group(
-    paths: tuple[str, ...], sources: Sequence[object], encode: Callable[[], tuple[bytes, ...]]
-) -> DocumentGroup:
-    return DocumentGroup((paths, tuple(map(id, sources))), tuple(sources), paths, encode)
+class GroupProbe(NamedTuple):
+    """Names a document group by its cache key and sources, and builds the group when asked.
+
+    Attributes:
+        key: The cache key of the group `build` returns.
+        sources: Objects the group's documents are encoded from.
+        build: Builds the group: its paths and its encoder.
+        is_weakly_held: Whether a cache entry references the sources weakly, as for the group.
+    """
+
+    key: Hashable
+    sources: tuple[object, ...]
+    build: Callable[[], DocumentGroup]
+    is_weakly_held: bool = True
 
 
 def _dump_models(models: Sequence[FrozenModel]) -> tuple[bytes, ...]:
@@ -91,7 +108,7 @@ def _dump_model(model: FrozenModel) -> tuple[bytes, ...]:
 
 
 def _model_group(path: str, model: FrozenModel) -> DocumentGroup:
-    return _group((path,), (model,), partial(_dump_model, model))
+    return DocumentGroup((path, id(model)), (model,), (path,), partial(_dump_model, model))
 
 
 def _dump_set(current: Set) -> tuple[bytes, ...]:
@@ -156,6 +173,92 @@ def _model_groups(
     return groups
 
 
+def _set_group(current: Set, folder: str) -> DocumentGroup:
+    paths = (set_doc(folder), *role_docs(folder))
+    encode = partial(_dump_set, current)
+    key = (SET_GROUP, folder, id(current))
+    return DocumentGroup(key, (current,), paths, encode, reads=(forms_doc(folder),))
+
+
+def _forms_group(found: tuple[Form, ...], folder: str) -> DocumentGroup:
+    key = (FORMS_GROUP, folder, tuple(map(id, found)))
+    return DocumentGroup(key, found, (forms_doc(folder),), partial(_dump_models, found))
+
+
+def _transition_group(spec: TransitionSpec, folders: tuple[str, str]) -> DocumentGroup:
+    """Groups a transition's paths; decoding gives them the destination set's counts."""
+    encode = partial(_dump_model, spec)
+    key = (PATHS_GROUP, folders, id(spec))
+    return DocumentGroup(key, (spec,), (paths_doc(folders),), encode, (repr(spec.counts),))
+
+
+def _built(group: DocumentGroup) -> DocumentGroup:
+    return group
+
+
+def _set_probes(
+    show: Show, keys: Mapping[SetId, str], folders: frozenset[str] | None
+) -> list[GroupProbe]:
+    """Probes each set's set and role documents, then its forms; named folders only."""
+    owners = show.sets if folders is None else [s for s in show.sets if keys[s.id] in folders]
+    forms = _forms_by_set(show, None if folders is None else {s.id for s in owners})
+    probes: list[GroupProbe] = []
+    for current in owners:
+        folder = keys[current.id]
+        key = (SET_GROUP, folder, id(current))
+        probes.append(GroupProbe(key, (current,), partial(_set_group, current, folder)))
+        found = tuple(forms.get(current.id, ()))
+        if found:
+            forms_key = (FORMS_GROUP, folder, tuple(map(id, found)))
+            probes.append(GroupProbe(forms_key, found, partial(_forms_group, found, folder)))
+    return probes
+
+
+def _transition_probes(
+    show: Show, keys: Mapping[SetId, str], only: frozenset[str] | None
+) -> list[GroupProbe]:
+    """Probes the paths of each stored transition; named paths only."""
+    if only is not None and not any(p.startswith(TRANSITIONS_PREFIX) for p in only):
+        return []
+    probes: list[GroupProbe] = []
+    for spec in show.transitions:
+        folders = (keys[spec.id[0]], keys[spec.id[1]])
+        if only is None or paths_doc(folders) in only:
+            key = (PATHS_GROUP, folders, id(spec))
+            probes.append(GroupProbe(key, (spec,), partial(_transition_group, spec, folders)))
+    return probes
+
+
+def group_probes(show: Show, *, only: Collection[str] | None = None) -> list[GroupProbe]:
+    """Lists a probe per document group of a show, in document_groups() order, unbuilt.
+
+    A probe holds the group's cache key and sources, which cost little to find, and builds the
+    group itself, its paths and encoder, only when asked. A show that cannot be stored raises.
+    With `only`, a probe is listed for every group that names one of the paths, and for few
+    others: each set named by folder may list a group the paths do not name.
+
+    Args:
+        show: Show to split into groups.
+        only: Stored paths to list groups for, or None for every group.
+
+    Returns:
+        probes: One probe per group listed.
+
+    >>> from e8s.examples import two_set_show
+    >>> [probe.key[0] for probe in group_probes(two_set_show())][3:]
+    ['/cast/cast.json', 'set', 'set']
+    """
+    require_storable(show)
+    wanted = None if only is None else frozenset(only)
+    keys = {s.id: set_key(s) for s in show.sets}
+    probes = [
+        GroupProbe(g.key, g.sources, partial(_built, g), is_weakly_held=g.is_weakly_held)
+        for g in _model_groups(show, tuple(keys.values()), wanted)
+    ]
+    probes += _set_probes(show, keys, None if wanted is None else _set_folders_in(wanted))
+    return probes + _transition_probes(show, keys, wanted)
+
+
 def document_groups(show: Show, *, only: Collection[str] | None = None) -> list[DocumentGroup]:
     """Lists the document groups of a show under set keys; empty forms and paths are left out.
 
@@ -171,33 +274,9 @@ def document_groups(show: Show, *, only: Collection[str] | None = None) -> list[
     >>> [group.paths[0] for group in document_groups(two_set_show(), only=["/sets/2/drill.json"])]
     ['/sets/2/set.json']
     """
-    require_storable(show)
     wanted = None if only is None else frozenset(only)
-    keys = {s.id: set_key(s) for s in show.sets}
-    groups = _model_groups(show, tuple(keys.values()), wanted)
-    folders = None if wanted is None else _set_folders_in(wanted)
-    owners = None if folders is None else [s for s in show.sets if keys[s.id] in folders]
-    forms = _forms_by_set(show, None if owners is None else {s.id for s in owners})
-    for current in show.sets if owners is None else owners:
-        folder = keys[current.id]
-        paths = (set_doc(folder), *role_docs(folder))
-        group = _group(paths, (current,), partial(_dump_set, current))
-        groups.append(group._replace(reads=(forms_doc(folder),)))
-        if current.id in forms:
-            found = forms[current.id]
-            groups.append(_group((forms_doc(folder),), found, partial(_dump_models, found)))
-    is_any_paths = wanted is None or any(p.startswith(TRANSITIONS_PREFIX) for p in wanted)
-    for spec in show.transitions if is_any_paths else ():
-        path = paths_doc((keys[spec.id[0]], keys[spec.id[1]]))
-        if wanted is None or path in wanted:
-            groups.append(_transition_group(spec, path))
+    groups = [probe.build() for probe in group_probes(show, only=wanted)]
     return [g for g in groups if wanted is None or not wanted.isdisjoint(g.paths)]
-
-
-def _transition_group(spec: TransitionSpec, path: str) -> DocumentGroup:
-    """Groups the paths stored at `path`; decoding gives them the destination set's counts."""
-    group = _model_group(path, spec)
-    return group._replace(inputs=(repr(spec.counts),))
 
 
 def encode_groups(groups: Iterable[DocumentGroup]) -> dict[str, bytes]:

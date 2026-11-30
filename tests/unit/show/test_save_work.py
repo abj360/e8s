@@ -18,6 +18,8 @@ Contains:
         check reads a form's spots only where the save changes its set
     test_regression_canonical_check_builds_only_the_groups_of_replaced_documents: the check that
         the base documents a save replaces are canonical builds only their document groups
+    test_regression_one_spot_save_builds_only_the_groups_it_encodes: a cached group is looked up
+        by its key and sources, so a save builds the edited set's group and show-level ones only
 """
 
 import inspect
@@ -54,6 +56,8 @@ BACKENDS = ("memory", "files")
 MAX_SET_ID_LISTS = 6
 MAX_ROW_WALKS = 2
 MAX_CANONICAL_GROUPS = 2
+GROUP_BUILDERS = ("_set_group", "_forms_group", "_transition_group", "_model_group", "_show_group")
+SHOW_LEVEL_GROUPS = 4
 
 
 class Counter:
@@ -205,6 +209,8 @@ def test_regression_canonical_check_builds_only_the_groups_of_replaced_documents
         only: Collection[str] | None = None,
     ) -> encode_cache.ShowEncoding:
         named.append(only is not None)
+        if only is not None:
+            counter.calls["canonical checks"] = counter.calls.get("canonical checks", 0) + 1
         try:
             return changed(cache, show, stored, only=only)
         finally:
@@ -219,7 +225,24 @@ def test_regression_canonical_check_builds_only_the_groups_of_replaced_documents
         return counted
 
     monkeypatch.setattr(encode_cache.EncodeCache, "changed", counted_changed)
-    for name in ("_group", "_show_group"):
+    for name in GROUP_BUILDERS:
         monkeypatch.setattr(document_grouping, name, counting(getattr(document_grouping, name)))
     save_show(ws, edited, AT + STEP)
-    assert 0 < counter.calls.get("groups", 0) <= MAX_CANONICAL_GROUPS
+    assert counter.calls.get("canonical checks", 0) == 1
+    assert counter.calls.get("groups", 0) <= MAX_CANONICAL_GROUPS
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_regression_one_spot_save_builds_only_the_groups_it_encodes(
+    backend: str,
+    sized_show: Show,
+    counter: Counter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws, edited = _saved_and_edited(backend, sized_show, tmp_path)
+    for name in GROUP_BUILDERS:
+        builder = getattr(document_grouping, name)
+        monkeypatch.setattr(document_grouping, name, counter.wrap("groups", builder))
+    save_show(ws, edited, AT + STEP)
+    assert counter.calls["groups"] <= SHOW_LEVEL_GROUPS + 1

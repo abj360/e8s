@@ -35,6 +35,7 @@ Contains:
     EncodeCache.seed(): records the digests of a decoded show, where its documents encode back
 """
 
+import operator
 import threading
 import weakref
 from collections import OrderedDict, deque
@@ -43,7 +44,13 @@ from functools import partial
 from typing import NamedTuple
 
 from e8s.show.blob_digests import blob_digest
-from e8s.show.document_grouping import MAX_SHOW_GROUPS, DocumentGroup, document_groups
+from e8s.show.document_grouping import (
+    MAX_SHOW_GROUPS,
+    DocumentGroup,
+    GroupProbe,
+    document_groups,
+    group_probes,
+)
 from e8s.show.models import Show
 
 ENCODE_CACHE_GROUPS = 4 * MAX_SHOW_GROUPS
@@ -67,16 +74,17 @@ def _note_freed(freed: deque[Hashable], key: Hashable, _ref: "weakref.ref[object
 
 
 class _Entry(NamedTuple):
-    """Holds a group's document digests and its sources: weak references, or the sources."""
+    """Holds a group's paths and document digests, and its sources: weak references, or held."""
 
     refs: tuple["weakref.ref[object]", ...]
     held: tuple[object, ...]
+    paths: tuple[str, ...]
     digests: tuple[str, ...]
 
     def holds(self, sources: tuple[object, ...]) -> bool:
         """Tells whether the entry was made from exactly these source objects, all still live."""
-        live = tuple(ref() for ref in self.refs) if self.refs else self.held
-        return all(a is b for a, b in zip(live, sources, strict=True))
+        live = [ref() for ref in self.refs] if self.refs else self.held
+        return len(live) == len(sources) and all(map(operator.is_, live, sources))
 
     def is_alive(self) -> bool:
         """Tells whether every source the entry references weakly is still live."""
@@ -92,7 +100,7 @@ def _content(group: DocumentGroup, digests: Mapping[str, str]) -> Hashable:
 
 
 def _is_stored(paths: tuple[str, ...], digests: tuple[str, ...], stored: Mapping[str, str]) -> bool:
-    return all(stored.get(path) == digest for path, digest in zip(paths, digests, strict=True))
+    return tuple(map(stored.get, paths)) == digests
 
 
 class EncodeCache:
@@ -126,8 +134,9 @@ class EncodeCache:
     ) -> ShowEncoding:
         """Encodes only the documents of a show whose digests differ from the stored ones.
 
-        A group whose sources are cached is compared by digest without encoding; any other
-        group is encoded, and its digests are cached under its sources.
+        A group whose sources are cached is compared by digest, found by its key and sources
+        without building the group or encoding; any other group is built and encoded, and its
+        digests are cached under its sources.
 
         Args:
             show: Show to encode; one that cannot be stored raises, cached or not.
@@ -151,11 +160,17 @@ class EncodeCache:
         paths: list[str] = []
         changed: dict[str, bytes] = {}
         wanted = None if only is None else frozenset(only)
-        for group in document_groups(show, only=wanted):
-            paths.extend(group.paths)
-            cached = self._cached(group)
-            if cached is not None and _is_stored(group.paths, cached, stored):
+        probes = group_probes(show, only=wanted)
+        with self._lock:
+            hits = [self._stored_hit(probe, stored) for probe in probes]
+        for probe, hit in zip(probes, hits, strict=True):
+            if hit is not None:
+                paths.extend(hit if wanted is None or not wanted.isdisjoint(hit) else ())
                 continue
+            group = probe.build()
+            if wanted is not None and wanted.isdisjoint(group.paths):
+                continue
+            paths.extend(group.paths)
             documents = group.encode()
             digests = tuple(blob_digest(raw) for raw in documents)
             with self._lock:
@@ -194,8 +209,11 @@ class EncodeCache:
             self._purge()
         for group in document_groups(show):
             content = _content(group, digests)
-            if content is None or self._cached(group) is not None:
+            if content is None:
                 continue
+            with self._lock:
+                if self._cached(group) is not None:
+                    continue
             recorded = tuple(digests[path] for path in group.paths)
             with self._lock:
                 is_checked = content in self._checked
@@ -210,15 +228,21 @@ class EncodeCache:
                 if matches:
                     self._store(group, recorded, content)
 
-    def _cached(self, group: DocumentGroup) -> tuple[str, ...] | None:
-        """Returns the digests cached for a group's very sources, or None."""
-        with self._lock:
-            table = self._entries if group.is_weakly_held else self._held
-            entry = table.get(group.key)
-            if entry is None or not entry.holds(group.sources):
-                return None
-            table.move_to_end(group.key)
-            return entry.digests
+    def _cached(self, group: DocumentGroup | GroupProbe) -> _Entry | None:
+        """Returns the entry cached for a group's very sources, or None; holds the lock."""
+        table = self._entries if group.is_weakly_held else self._held
+        entry = table.get(group.key)
+        if entry is None or not entry.holds(group.sources):
+            return None
+        table.move_to_end(group.key)
+        return entry
+
+    def _stored_hit(self, probe: GroupProbe, stored: Mapping[str, str]) -> tuple[str, ...] | None:
+        """Returns the paths of a group cached for its sources with the stored digests; locked."""
+        entry = self._cached(probe)
+        if entry is None or not _is_stored(entry.paths, entry.digests, stored):
+            return None
+        return entry.paths
 
     def _store(
         self, group: DocumentGroup, digests: tuple[str, ...], content: Hashable = None
@@ -227,9 +251,11 @@ class EncodeCache:
         if group.is_weakly_held:
             freed = partial(_note_freed, self._freed, group.key)
             refs = tuple(weakref.ref(source, freed) for source in group.sources)
-            table, bound, entry = self._entries, self.max_groups, _Entry(refs, (), digests)
+            entry = _Entry(refs, (), group.paths, digests)
+            table, bound = self._entries, self.max_groups
         else:
-            table, bound, entry = self._held, SHOW_DOC_ENTRIES, _Entry((), group.sources, digests)
+            entry = _Entry((), group.sources, group.paths, digests)
+            table, bound = self._held, SHOW_DOC_ENTRIES
         table[group.key] = entry
         table.move_to_end(group.key)
         while len(table) > bound:
