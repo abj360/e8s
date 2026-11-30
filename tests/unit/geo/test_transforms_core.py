@@ -25,8 +25,15 @@ Contains:
         MemoryError, before reading a point
     test_pick_reports_options_in_python_order: names unknown options with Python's repr, sort
         order and close matches, from the core
+    test_regression_transforms_of_nested_curves_run_on_a_small_stack: maps, pushes and snaps
+        trims and joins MAX_CURVE_DEPTH levels deep on 128 KiB and 64 KiB thread stacks, where
+        v0.4.0's recursion overflowed on CPython 3.13
 """
 
+import inspect
+import json
+import subprocess
+import sys
 from collections.abc import Callable
 from decimal import Decimal
 from fractions import Fraction
@@ -41,6 +48,7 @@ from e8s.core.util import approx_equal
 from e8s.geo import affine, transforms
 from e8s.geo.checks import pick
 from e8s.geo.curves import Segment
+from tests.unit.geo.test_curve_nesting import CAP_STACKS_BYTES, KIB, MAX_STACK_BYTES, set_stack_size
 
 NAN = float("nan")
 INF = float("inf")
@@ -193,3 +201,63 @@ def test_pick_reports_options_in_python_order() -> None:
     assert caught.value.hint == "use one of ['e', 'è', 'ê']; did you mean []?"
     assert caught.value.context == {"font": "é"}
     assert pick("axis", "y", {"x": 0, "y": 1}) == 1
+
+
+NESTED_PROBE = f"""
+from collections.abc import Callable
+{inspect.getsource(set_stack_size)}
+import json, sys, threading
+from e8s.core.errors import E8sError
+from e8s.geo import affine, snapping, transforms
+from e8s.geo.curves import MAX_CURVE_DEPTH, CompositeCurve, Segment
+
+kind, stack = sys.argv[1], int(sys.argv[2])
+calls = {{
+    "transform_curve": lambda c: affine.transform_curve(c, affine.rotation_matrix(10, (0, 0))),
+    "rotate": lambda c: transforms.rotate(c, 30.0),
+    "scale": lambda c: transforms.scale(c, 2.0, 1.0),
+    "expand": lambda c: transforms.expand(c, 0.5),
+    "snap": lambda c: snapping.snap(c, 0.1),
+}}
+outcome = {{}}
+
+def run():
+    curve = Segment(a=(0.0, 0.0), b=(1.0, 0.0))
+    for _ in range(MAX_CURVE_DEPTH):
+        curve = curve.substring(0.0, 1.0) if kind == "trimmed" else CompositeCurve(parts=(curve,))
+    for name, call in calls.items():
+        try:
+            call(curve)
+            outcome[name] = "ok"
+        except E8sError as error:
+            outcome[name] = type(error).__name__
+
+outcome["stack_used"] = set_stack_size(stack, threading.stack_size, {MAX_STACK_BYTES})
+thread = threading.Thread(target=run)
+thread.start()
+thread.join()
+print(json.dumps(outcome))
+"""
+NESTED_CALLS = ("transform_curve", "rotate", "scale", "expand", "snap")
+PROBE_TIMEOUT_S = 120
+
+
+@pytest.mark.parametrize("stack", CAP_STACKS_BYTES, ids=lambda stack: f"{stack // KIB}KiB")
+@pytest.mark.parametrize("kind", ["trimmed", "composite"])
+def test_regression_transforms_of_nested_curves_run_on_a_small_stack(kind: str, stack: int) -> None:
+    """Maps nested curves on a small thread stack in a subprocess, so an overflow fails the test.
+
+    v0.4.0's transform_curve and map_curve recursed once per join or trim; on CPython 3.13 a
+    128-level join overflowed a 128 KiB thread stack (192 KiB for rotate and expand).
+    """
+    done = subprocess.run(
+        [sys.executable, "-c", NESTED_PROBE, kind, str(stack)],
+        capture_output=True,
+        text=True,
+        timeout=PROBE_TIMEOUT_S,
+        check=False,
+    )
+    assert done.returncode == 0, f"probe died with {done.returncode}: {done.stderr[-500:]}"
+    outcome = json.loads(done.stdout)
+    assert outcome.pop("stack_used") >= stack
+    assert outcome == dict.fromkeys(NESTED_CALLS, "ok")

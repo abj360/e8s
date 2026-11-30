@@ -23,7 +23,7 @@ import numpy as np
 from e8s.core.errors import SchemaError
 from e8s.core.types import Point, Points
 from e8s.core.util import as_points
-from e8s.geo.affine import Matrix, transform_curve, transform_points
+from e8s.geo.affine import Matrix, map_nested, transform_curve, transform_points
 from e8s.geo.checks import pick
 from e8s.geo.curves import (
     AnyCurve,
@@ -117,6 +117,17 @@ def map_curve(curve: CurveModel, fn: PointMap) -> AnyCurve:
     >>> map_curve(Segment(a=(0, 0), b=(1, 0)), lambda p: p + 1).b
     (2.0, 1.0)
     """
+
+    def parts_of(node: CurveModel) -> tuple[CurveModel, ...]:
+        return node.parts if isinstance(node, CompositeCurve) else ()
+
+    def build(node: CurveModel, parts: tuple[AnyCurve, ...]) -> AnyCurve:
+        return CompositeCurve(parts=parts) if parts else _map_points(node, fn)
+
+    return map_nested(curve, parts_of, build)
+
+
+def _map_points(curve: CurveModel, fn: PointMap) -> AnyCurve:
     if isinstance(curve, Segment):
         a, b = fn(np.array([curve.a, curve.b], dtype=float))
         return Segment(a=(float(a[0]), float(a[1])), b=(float(b[0]), float(b[1])))
@@ -124,8 +135,6 @@ def map_curve(curve: CurveModel, fn: PointMap) -> AnyCurve:
         return curve.replace(points=_ring(fn(np.asarray(curve.points, float))))
     if isinstance(curve, BezierCurve):
         return BezierCurve(control=_ring(fn(np.asarray(curve.control, dtype=float))))
-    if isinstance(curve, CompositeCurve):
-        return CompositeCurve(parts=tuple(map_curve(part, fn) for part in curve.parts))
     pts = curve.to_polyline(FALLBACK_TOL)
     if curve.closed:
         pts = pts[:-1]

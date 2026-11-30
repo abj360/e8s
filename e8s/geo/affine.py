@@ -19,7 +19,11 @@ Contains:
     transform_points(): maps an (N, 2) array
     transform_facing(): maps a facing so it points the same way relative to the mapped picture
     transform_curve(): maps a curve, keeping its family when exact
+    map_nested(): rebuilds a curve from its mapped parts, innermost first, without recursion
 """
+
+from collections.abc import Callable
+from typing import cast
 
 import numpy as np
 import numpy.typing as npt
@@ -41,6 +45,7 @@ from e8s.geo.curves import (
     BezierCurve,
     CircleCurve,
     CompositeCurve,
+    CurveModel,
     Polyline,
     Segment,
     SpiralCurve,
@@ -81,13 +86,48 @@ def _fallback(curve: AnyCurve, matrix: Matrix) -> Polyline:
     return Polyline(points=tuple((x, y) for x, y in mapped), closed=curve.closed)
 
 
-def transform_curve(curve: AnyCurve, matrix: Matrix) -> AnyCurve:
-    """Maps a curve; the result keeps its family whenever the map allows it exactly.
+def map_nested(
+    curve: CurveModel,
+    parts_of: Callable[[CurveModel], tuple[CurveModel, ...]],
+    build: Callable[[CurveModel, tuple[AnyCurve, ...]], AnyCurve],
+) -> AnyCurve:
+    """Rebuilds a curve from the bottom up, each nested curve once, with no recursion.
 
-    >>> transform_curve(Segment(a=(0, 0), b=(1, 0)), translation_matrix(0, 2)).a
-    (0.0, 2.0)
+    Joins and trims nest up to MAX_CURVE_DEPTH levels, and recursing through them overflows a
+    small thread stack on CPython 3.13, so the walk keeps its own stack. Parts are built in the
+    order a depth-first recursion would build them.
+
+    Args:
+        curve: The curve to rebuild.
+        parts_of: Returns the curves a curve is rebuilt from, or () for one built on its own.
+        build: Builds one curve from its rebuilt parts, in the order parts_of gave them.
+
+    Returns:
+        rebuilt: The rebuilt curve.
+
+    >>> from e8s.geo.curves import CompositeCurve
+    >>> join = CompositeCurve(parts=(Segment(a=(0, 0), b=(1, 0)),))
+    >>> parts = lambda c: c.parts if isinstance(c, CompositeCurve) else ()
+    >>> build = lambda c, done: CompositeCurve(parts=done) if done else c.replace(b=(2.0, 0.0))
+    >>> map_nested(join, parts, build).parts[0].b
+    (2.0, 0.0)
     """
-    similar = is_similarity(matrix)
+    rebuilt: dict[int, AnyCurve] = {}
+    pending: list[tuple[CurveModel, bool]] = [(curve, False)]
+    while pending:
+        node, ready = pending.pop()
+        if id(node) in rebuilt:
+            continue
+        parts = parts_of(node)
+        if ready or not parts:
+            rebuilt[id(node)] = build(node, tuple(rebuilt[id(part)] for part in parts))
+            continue
+        pending.append((node, True))
+        pending.extend((part, False) for part in reversed(parts))
+    return rebuilt[id(curve)]
+
+
+def _map_leaf(curve: AnyCurve, matrix: Matrix, *, similar: bool) -> AnyCurve:
     if isinstance(curve, Segment):
         a, b = map_ring((curve.a, curve.b), matrix)
         return Segment(a=a, b=b)
@@ -97,12 +137,32 @@ def transform_curve(curve: AnyCurve, matrix: Matrix) -> AnyCurve:
         return BezierCurve(control=map_ring(curve.control, matrix))
     if isinstance(curve, SvgCurve):
         return curve.replace(transform=compose_rows(matrix, curve.transform))
-    if isinstance(curve, CompositeCurve):
-        return CompositeCurve(parts=tuple(transform_curve(p, matrix) for p in curve.parts))
-    if isinstance(curve, TrimmedCurve) and similar:
-        scale, _ = similarity_parts(matrix)
-        base = transform_curve(curve.base, matrix)
-        return TrimmedCurve(base=base, s0=curve.s0 * scale, s1=curve.s1 * scale)
     if isinstance(curve, ArcCurve | CircleCurve | SpiralCurve) and similar:
         return _map_round(curve, matrix)
     return _fallback(curve, matrix)
+
+
+def transform_curve(curve: AnyCurve, matrix: Matrix) -> AnyCurve:
+    """Maps a curve; the result keeps its family whenever the map allows it exactly.
+
+    >>> transform_curve(Segment(a=(0, 0), b=(1, 0)), translation_matrix(0, 2)).a
+    (0.0, 2.0)
+    """
+    similar = is_similarity(matrix)
+
+    def parts_of(node: CurveModel) -> tuple[CurveModel, ...]:
+        if isinstance(node, CompositeCurve):
+            return node.parts
+        if isinstance(node, TrimmedCurve) and similar:
+            return (node.base,)
+        return ()
+
+    def build(node: CurveModel, parts: tuple[AnyCurve, ...]) -> AnyCurve:
+        if isinstance(node, CompositeCurve):
+            return CompositeCurve(parts=parts)
+        if isinstance(node, TrimmedCurve) and similar:
+            scale, _ = similarity_parts(matrix)
+            return TrimmedCurve(base=parts[0], s0=node.s0 * scale, s1=node.s1 * scale)
+        return _map_leaf(cast(AnyCurve, node), matrix, similar=similar)
+
+    return map_nested(curve, parts_of, build)
