@@ -40,7 +40,7 @@ from e8s.show.backend_checks import (
     require_readable_sizes,
     require_sent_blob_digests,
 )
-from e8s.show.blob_checks import require_unsent_blobs, stored_blob
+from e8s.show.blob_checks import RememberedTrees, require_unsent_blobs, stored_blob
 from e8s.show.commit_writes import (
     FilePlacer,
     flush_directories,
@@ -113,6 +113,7 @@ class FileBackend:
         require_usable_path(root)
         self.root = root
         self._seen: dict[str, tuple[int, str]] = {}
+        self._trees = RememberedTrees()
         self._manifests: dict[str, Manifest] = {}
         self._legacy_checked: set[str] = set()
         self._has_layout = False
@@ -388,6 +389,7 @@ class FileBackend:
                 ):
                     if stored.seq < self._legacy_before(show_id):
                         self._require_legacy_prefix(show_id)
+                    self._trees.remember(show_id, revision_id, stored.tree)
                     return stored.tree
             raise unknown_revision_error(show_id, revision_id, [])
 
@@ -433,13 +435,15 @@ class FileBackend:
                 remove_lost_record(self._record_path(show_id, revision.id), winner, revision.id)
                 raise
             self._remember(show_id, seq, revision.id)
+            self._trees.remember(show_id, revision.id, tree)
 
     def _require_unsent_blobs(
         self, show_id: str, parent: str, tree: Mapping[str, str], blobs: Mapping[str, bytes]
     ) -> None:
         """Requires every unsent tree blob to be stored for this show before anything is written."""
         objects, read_record = self._folder(show_id) / OBJECT_DIR, partial(self._record, show_id)
-        require_unsent_blobs(show_id, objects, parent, tree, blobs, read_record)
+        parent_digests = partial(self._trees.digests, show_id, read=read_record)
+        require_unsent_blobs(show_id, objects, parent, tree, blobs, parent_digests)
 
     def _parent_seq(self, show_id: str, parent: str) -> int:
         """Returns the slot number of the commit's parent; an unlanded parent is a conflict."""
