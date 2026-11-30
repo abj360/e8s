@@ -3,33 +3,33 @@ text_layout.py --- lays text out as stroke glyphs in stage meters, with a font f
 
 Each character takes the first font in the chain that has it. Every glyph is scaled so its
 font's cap height equals `height`; spacing is measured in ems of the first font. No shaping:
-characters are laid out one by one in logical order.
+characters are laid out one by one in logical order. The core parses each glyph, checks the
+piece caps and the layout extent, and maps every stroke; this module places the characters and
+builds the models.
 
 Contains:
     MAX_LAYOUT_CHARS: bounds the characters of one laid-out text
     MAX_LAYOUT_EXTENT_M: bounds how far from the origin a laid stroke may reach
     MAX_LAYOUT_PIECES: bounds the path pieces of all laid glyphs together
     MAX_LAYOUT_CURVE_PIECES: bounds the path pieces of all laid curved strokes together
+    StrokeRecord: one mapped stroke as the core returns it
     layout_text(): lays multi-line text out as glyph strokes on the stage plane
 """
 
 import unicodedata
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import assert_never
 
-import numpy as np
-
+from e8s._core.geo import MAX_LAYOUT_CHARS as MAX_LAYOUT_CHARS
+from e8s._core.geo import MAX_LAYOUT_CURVE_PIECES as MAX_LAYOUT_CURVE_PIECES
+from e8s._core.geo import MAX_LAYOUT_EXTENT_M as MAX_LAYOUT_EXTENT_M
+from e8s._core.geo import MAX_LAYOUT_PIECES as MAX_LAYOUT_PIECES
+from e8s._core.geo import lay_out_strokes
 from e8s.core.caps import MIN_LAYOUT_HEIGHT_M, require_size
 from e8s.core.errors import FontError, GeometryError, GlyphError, SchemaError
 from e8s.core.types import Degrees, Meters, Point
-from e8s.geo.affine import (
-    Matrix,
-    rotation_matrix,
-    scale_matrix,
-    transform_points,
-    translation_matrix,
-)
 from e8s.geo.checks import pick, require_finite_as
 from e8s.geo.curves import Polyline, SvgCurve
 from e8s.geo.fonts import FontRegistry, bundled_fonts
@@ -41,21 +41,13 @@ from e8s.geo.models import (
     TextAlign,
     TextAnchor,
 )
-from e8s.geo.svg import ArcPiece, CubicPiece, LinePiece, Piece, QuadPiece, Subpath, parse_path
 
-MAX_LAYOUT_CHARS = 1_000
-# A stage is ~100 m; squared coordinates stay far below the float range the curve tables square.
-MAX_LAYOUT_EXTENT_M = 1e6
-# MAX_LAYOUT_CHARS copies of the most complex bundled glyph (hershey-script "8", 51 pieces)
-# lay 51,000 pieces (measured 2026-11-16); the cap is about 10 times that.
-MAX_LAYOUT_PIECES = 512_000
-# A curved stroke becomes an SvgCurve; measuring and placing spots costs about 60 µs per piece
-# against about 1 µs for a straight one (measured 2026-11-17), so this cap keeps the worst
-# legal text to about 4 s. Bundled Relief needs at most 15 per glyph, 15,000 for 1,000 glyphs.
-MAX_LAYOUT_CURVE_PIECES = 60_000
 LINE_BREAKS = (("\r\n", "\n"), ("\r", "\n"))
 ALIGN_SHARE: Mapping[str, float] = MappingProxyType({"left": 0.0, "center": 0.5, "right": 1.0})
-ORIGIN = (0.0, 0.0)
+type StrokeRecord = (
+    tuple[int, tuple[Point, ...], bool]
+    | tuple[int, int, tuple[tuple[float, float, float], ...], bool]
+)
 
 type GlyphKey = tuple[str, str]
 
@@ -161,105 +153,37 @@ def _place_line(
     return placed, width
 
 
-def _stroke(subpath: Subpath, matrix: Matrix, d: str) -> Polyline | SvgCurve:
-    """Maps one stroke to stage meters as a Polyline when straight, else as an SvgCurve.
-
-    A closed straight stroke drops its last vertex, which `Z` always puts back on the start.
-    """
-    if not _is_straight(subpath):
-        transform = tuple((float(a), float(b), float(c)) for a, b, c in matrix.tolist())
-        return SvgCurve(d=d, transform=transform, closed=subpath.closed)
-    ends = [subpath.start, *(piece.end for piece in subpath.pieces)]
-    vertices = ends[:-1] if subpath.closed else ends
-    mapped = transform_points(np.asarray(vertices, dtype=float), matrix)
-    points = tuple((float(x), float(y)) for x, y in mapped.tolist())
-    return Polyline(points=points, closed=subpath.closed)
+def _stroke(record: StrokeRecord, strokes: Sequence[str]) -> Polyline | SvgCurve:
+    """Builds one mapped stroke: a Polyline when straight, else an SvgCurve of its path data."""
+    match record:
+        case (_, points, closed):
+            return Polyline(points=points, closed=closed)
+        case (_, index, transform, closed):
+            return SvgCurve(d=strokes[index], transform=transform, closed=closed)
+        case _:
+            assert_never(record)
 
 
-def _piece_hull(piece: Piece) -> list[Point]:
-    """Returns points whose convex hull holds the piece: Bézier control points, an arc's box."""
-    if isinstance(piece, QuadPiece):
-        return [piece.control, piece.end]
-    if isinstance(piece, CubicPiece):
-        return [piece.c1, piece.c2, piece.end]
-    if isinstance(piece, ArcPiece):
-        radius = max(piece.rx, piece.ry)
-        cx, cy = piece.center
-        return [(cx + dx, cy + dy) for dx in (-radius, radius) for dy in (-radius, radius)]
-    return [piece.end]
-
-
-def _require_within_extent(subpath: Subpath, matrix: Matrix, placed: _Placed) -> None:
-    """Rejects a stroke whose mapped hull reaches past `MAX_LAYOUT_EXTENT_M` from the origin."""
-    hull = [subpath.start, *(p for piece in subpath.pieces for p in _piece_hull(piece))]
-    reach = float(np.abs(transform_points(np.asarray(hull, dtype=float), matrix)).max())
-    if reach <= MAX_LAYOUT_EXTENT_M:
-        return
-    raise GeometryError(
-        f"glyph {placed.char!r} reaches {reach:.3g} m from the origin, over the "
-        f"{MAX_LAYOUT_EXTENT_M:g} m layout extent",
-        hint="use a smaller height or spacing, or fewer lines",
-        context={"char": placed.char, "reach": reach, "max_extent": MAX_LAYOUT_EXTENT_M},
-    )
-
-
-def _parse_strokes(placed: _Placed) -> tuple[tuple[Subpath, str], ...]:
-    """Parses each stroke of a placed glyph, rejecting one that is not one subpath."""
-    strokes = []
-    for d in placed.glyph.strokes:
-        subpaths = parse_path(d)
-        if len(subpaths) != 1:
-            raise FontError(
-                f"glyph {placed.char!r} has a stroke with {len(subpaths)} subpaths",
-                hint="write each stroke as one subpath starting with M",
-                context={"font": placed.source.uri, "glyph": placed.char, "stroke": d},
-            )
-        strokes.append((subpaths[0], d))
-    return tuple(strokes)
-
-
-def _parse_glyphs(placed: Iterable[_Placed]) -> dict[GlyphKey, tuple[tuple[Subpath, str], ...]]:
-    """Parses each distinct glyph once, then rejects text over either piece cap.
+def _glyph_table(
+    rows: Sequence[tuple[list[_Placed], Meters]],
+) -> tuple[list[tuple[str, str, float, Sequence[str]]], list[tuple[int, int, float]]]:
+    """Lists each distinct glyph once, in order of first use, and each placed character.
 
     Returns:
-        parsed: Each glyph's subpaths with their path data, keyed by font URI and character.
+        table: Each distinct glyph's character, font URI, scale and strokes, then each placed
+            character's glyph index, line and cursor x.
     """
-    parsed: dict[GlyphKey, tuple[tuple[Subpath, str], ...]] = {}
-    pieces = curved = 0
-    for item in placed:
-        key = (item.source.uri, item.char)
-        if key not in parsed:
-            parsed[key] = _parse_strokes(item)
-        for subpath, _ in parsed[key]:
-            pieces += len(subpath.pieces)
-            curved += 0 if _is_straight(subpath) else len(subpath.pieces)
-    _require_pieces(pieces, MAX_LAYOUT_PIECES, "path pieces")
-    _require_pieces(curved, MAX_LAYOUT_CURVE_PIECES, "curved path pieces")
-    return parsed
-
-
-def _require_pieces(pieces: int, cap: int, what: str) -> None:
-    try:
-        require_size(pieces, cap, what=f"laid {what}")
-    except SchemaError as exc:
-        raise SchemaError(
-            f"the text's glyphs hold over {cap} {what}",
-            hint=f"shorten the text, or use a font with simpler glyphs ({what})",
-            context=exc.context,
-        ) from exc
-
-
-def _is_straight(subpath: Subpath) -> bool:
-    return all(isinstance(piece, LinePiece) for piece in subpath.pieces)
-
-
-def _glyph_strokes(
-    placed: _Placed, matrix: Matrix, strokes: Sequence[tuple[Subpath, str]]
-) -> tuple[Polyline | SvgCurve, ...]:
-    """Maps every parsed stroke of a placed glyph, rejecting one that reaches too far."""
-    for subpath, _ in strokes:
-        _require_within_extent(subpath, matrix, placed)
-    return tuple(_stroke(subpath, matrix, d) for subpath, d in strokes)
+    index_of: dict[GlyphKey, int] = {}
+    glyphs: list[tuple[str, str, float, Sequence[str]]] = []
+    placed: list[tuple[int, int, float]] = []
+    for line, (items, _) in enumerate(rows):
+        for item in items:
+            key = (item.source.uri, item.char)
+            if key not in index_of:
+                index_of[key] = len(glyphs)
+                glyphs.append((item.char, item.source.uri, item.source.scale, item.glyph.strokes))
+            placed.append((index_of[key], line, item.x))
+    return glyphs, placed
 
 
 def _split_lines(text: str) -> list[str]:
@@ -270,25 +194,6 @@ def _split_lines(text: str) -> list[str]:
     while len(lines) > 1 and not lines[-1]:
         lines.pop()
     return lines
-
-
-def _lay_line(
-    placed: Sequence[_Placed],
-    index: int,
-    origin: Point,
-    turn: Matrix,
-    parsed: Mapping[GlyphKey, Sequence[tuple[Subpath, str]]],
-) -> list[LaidGlyph]:
-    laid = []
-    for item in placed:
-        scale = item.source.scale
-        shift = translation_matrix(origin[0] + item.x, origin[1])
-        matrix = turn @ shift @ scale_matrix(scale, scale, ORIGIN)
-        if not np.isfinite(matrix).all():
-            raise FloatingPointError("glyph matrix is not finite")
-        strokes = _glyph_strokes(item, matrix, parsed[(item.source.uri, item.char)])
-        laid.append(LaidGlyph(char=item.char, font=item.source.uri, line=index, strokes=strokes))
-    return laid
 
 
 def _anchor_shift(anchor: TextAnchor, height: Meters, last_baseline: Meters) -> Meters:
@@ -352,24 +257,27 @@ def layout_text(
     pitch = line_spacing * em
     align_share = pick("text align", align, ALIGN_SHARE)
     lift = _anchor_shift(anchor, height, -(len(lines) - 1) * pitch)
-    turn = translation_matrix(*at) @ rotation_matrix(rotation, ORIGIN)
-    laid: list[LaidGlyph] = []
-    try:
-        with np.errstate(over="raise", invalid="raise", divide="raise"):
-            rows = [_place_line(line, chain, fonts, letter_spacing * em) for line in lines]
-            parsed = _parse_glyphs(item for placed, _ in rows for item in placed)
-            for index, (placed, width) in enumerate(rows):
-                origin = (-align_share * width, lift - index * pitch)
-                laid.extend(_lay_line(placed, index, origin, turn, parsed))
-    except FloatingPointError as exc:
-        raise GeometryError(
-            "laid-out text overflows the float range",
-            hint="use a smaller height, spacing or position",
-            context={
-                "height": height,
-                "at": at,
-                "letter_spacing": letter_spacing,
-                "line_spacing": line_spacing,
-            },
-        ) from exc
-    return tuple(laid)
+    rows = [_place_line(line, chain, fonts, letter_spacing * em) for line in lines]
+    origins = [
+        (-align_share * width, lift - index * pitch) for index, (_, width) in enumerate(rows)
+    ]
+    glyphs, placed = _glyph_table(rows)
+    laid = lay_out_strokes(
+        glyphs,
+        placed,
+        origins,
+        (float(at[0]), float(at[1])),
+        float(rotation),
+        height=float(height),
+        letter_spacing=float(letter_spacing),
+        line_spacing=float(line_spacing),
+    )
+    return tuple(
+        LaidGlyph(
+            char=glyphs[index][0],
+            font=glyphs[index][1],
+            line=line,
+            strokes=tuple(_stroke(record, glyphs[index][3]) for record in records),
+        )
+        for (index, line, _), records in zip(placed, laid, strict=True)
+    )

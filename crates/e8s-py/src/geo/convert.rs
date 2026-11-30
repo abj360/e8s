@@ -243,7 +243,7 @@ fn convert_svg(curve: &Bound<'_, PyAny>) -> PyResult<Curve> {
     guard("curve_of", move || Curve::svg(pieces, transform, closed))
 }
 
-fn svg_piece(piece: &Bound<'_, PyAny>) -> PyResult<SvgPiece> {
+pub(super) fn svg_piece(piece: &Bound<'_, PyAny>) -> PyResult<SvgPiece> {
     let name = piece.get_type().name()?;
     Ok(match name.to_str()? {
         "LinePiece" => SvgPiece::Line {
@@ -262,6 +262,8 @@ fn svg_piece(piece: &Bound<'_, PyAny>) -> PyResult<SvgPiece> {
             end: point(piece, "end")?,
         },
         "ArcPiece" => SvgPiece::Arc {
+            start: point(piece, "start")?,
+            end: point(piece, "end")?,
             center: point(piece, "center")?,
             rx: number(piece, "rx")?,
             ry: number(piece, "ry")?,

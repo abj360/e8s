@@ -12,15 +12,50 @@ Contains:
     test_projection_matches_v040_with_its_scan_and_golden_section: projects targets on every
         curve and behind the ends of open ones to the same arc lengths, and targets off every
         curve to points at the same distance
+    test_svg_pieces_match_v040_on_the_fuzz_corpus: parses the seeded SVG corpus into the same
+        pieces, points and errors, and bundled font strokes as fast or faster
+    test_text_outline_matches_v040_for_every_bundled_font: lays out every glyph of every
+        bundled font into the same strokes, and text as fast or faster
+    test_fonts_load_as_v040: loads bundled and broken fonts to the same fonts and errors, as
+        fast or faster
+    test_simplex_glyphs_come_from_the_core: serves the simplex table and lookups from the core,
+        a lone surrogate shown as U+FFFD
+    test_regression_off_curve_arc_lengths_stay_within_their_v040_bound: projects each target
+        off a curve to an arc length within WINDOW_MARGIN of its flat window of v0.4.0's,
+        recorded as intended
 """
 
 from collections.abc import Callable
 
+import numpy as np
+
+import e8s
 from e8s._core import geo
-from e8s.geo import curve_base
+from e8s.geo import curve_base, font_strokes, fonts, svg, text, text_layout
+from tests.parity.cases_geo import (
+    SMALL_BATCH,
+    SMALL_BATCHES,
+    TIMED_BATCH,
+    WINDOW_FLOOR_ULPS,
+    off_curve_windows,
+)
 from tests.parity.run import AreaRun
 
 PREFIX = "geo."
+KINDS = 23
+COORDINATES = 2
+TIMED_POINTS_PER_CURVE = {
+    "point_at_batches_timed": TIMED_BATCH,
+    "point_at_small_batches_timed": SMALL_BATCHES * SMALL_BATCH,
+}
+# Off the curve the distance is flat at its minimum. Golden-section search stops anywhere f(s)
+# is within its rounding of the minimum, so any last-bit difference (libm, numpy's SIMD loops,
+# BLAS, np.interp's arm64 FMA, or one ulp of an SVG arc's sweep from libm's atan2) moves the
+# projected arc length within that flat window. The window is off_curve_windows(); on macOS
+# arm64 every difference from v0.4.0 is at most 2.84 windows (measured 2026-11-29).
+WINDOW_MARGIN = 8.0
+OFF_CURVE_CASE = "geo.curve_projection_off_curve_arc_length"
+OFF_CURVE_KEY = "pos:arc_length"
 SERVED = (
     "curve_length",
     "curve_point_at",
@@ -51,6 +86,8 @@ def test_curve_points_match_v040_for_every_kind(parity_area: Callable[[str], Are
         "point_at_small_batches_timed",
     ):
         _passed(run, case)
+    for case, per_curve in TIMED_POINTS_PER_CURVE.items():
+        assert run.reports[f"{PREFIX}{case}"].values == KINDS * per_curve * COORDINATES
 
 
 def test_curve_inverse_keeps_np_interp_edge_rules(parity_area: Callable[[str], AreaRun]) -> None:
@@ -64,3 +101,47 @@ def test_projection_matches_v040_with_its_scan_and_golden_section(
     run = parity_area("geo")
     _passed(run, "curve_projection_scan_and_golden_section")
     _passed(run, "curve_projection_off_curve")
+
+
+def test_regression_off_curve_arc_lengths_stay_within_their_v040_bound(
+    parity_area: Callable[[str], AreaRun],
+) -> None:
+    run = parity_area("geo")
+    assert run.reports[OFF_CURVE_CASE].past_gate == ()
+    core = np.asarray(run.core[OFF_CURVE_CASE][OFF_CURVE_KEY])
+    oracle = np.asarray(run.oracle[OFF_CURVE_CASE][OFF_CURVE_KEY])
+    windows = off_curve_windows(e8s)
+    assert core.shape == oracle.shape == windows.shape
+    assert bool((windows >= WINDOW_FLOOR_ULPS * np.spacing(np.abs(core))).all())
+    assert bool((np.abs(core - oracle) <= WINDOW_MARGIN * windows).all())
+
+
+def test_svg_pieces_match_v040_on_the_fuzz_corpus(parity_area: Callable[[str], AreaRun]) -> None:
+    assert vars(svg)["svg_subpaths"] is geo.svg_subpaths
+    run = parity_area("geo")
+    for case in ("svg_pieces_on_the_fuzz_corpus", "svg_parse_timed"):
+        _passed(run, case)
+
+
+def test_fonts_load_as_v040(parity_area: Callable[[str], AreaRun]) -> None:
+    assert vars(font_strokes)["sample_subpaths"] is geo.sample_subpaths
+    assert vars(fonts)["check_font_strokes"] is geo.check_font_strokes
+    run = parity_area("geo")
+    for case in ("font_errors", "font_loads_timed"):
+        _passed(run, case)
+
+
+def test_simplex_glyphs_come_from_the_core(parity_area: Callable[[str], AreaRun]) -> None:
+    assert vars(text)["glyph_strokes"] is geo.glyph_strokes
+    assert vars(text)["SIMPLEX"] is geo.SIMPLEX
+    run = parity_area("geo")
+    assert run.reports[f"{PREFIX}text_with_lone_surrogates"].discrete_mismatches == ()
+
+
+def test_text_outline_matches_v040_for_every_bundled_font(
+    parity_area: Callable[[str], AreaRun],
+) -> None:
+    assert vars(text_layout)["lay_out_strokes"] is geo.lay_out_strokes
+    run = parity_area("geo")
+    for case in ("text_outline_for_every_bundled_font", "text_layout_timed"):
+        _passed(run, case)

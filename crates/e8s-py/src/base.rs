@@ -16,7 +16,7 @@
 
 mod canonical;
 mod cells;
-mod host;
+pub(crate) mod host;
 mod identifiers;
 mod numeric;
 mod ranges;

@@ -19,7 +19,7 @@ use e8s_core::base::{ContextValue, CoreError, CoreResult, ErrorCode, ErrorKind, 
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyDict, PyInt, PyString};
+use pyo3::types::{PyDict, PyInt, PyString, PyTuple};
 
 /// The hint of every CORE_PANIC error.
 pub const PANIC_HINT: &str = "This is a bug in e8s; report it with the function name.";
@@ -120,6 +120,9 @@ fn build_exception(py: Python<'_>, err: &CoreError) -> PyResult<PyErr> {
             ContextValue::Integer(digits) => context.set_item(key, py_int(context.py(), digits)?),
             ContextValue::Float(number) => context.set_item(key, *number),
             ContextValue::Text(text) => context.set_item(key, text),
+            ContextValue::Floats(numbers) => {
+                context.set_item(key, PyTuple::new(context.py(), numbers)?)
+            }
         }?;
     }
     let kwargs = PyDict::new(py);
