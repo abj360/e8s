@@ -22,6 +22,8 @@ Contains:
         by its key and sources, so a save builds the edited set's group and show-level ones only
     test_regression_commit_check_walks_members_only_of_forms_it_decodes: the commit check finds
         each unchanged form's repeated-member answer cached on the form
+    test_regression_commit_check_walks_placements_only_of_sets_it_decodes: each unchanged set
+        remembers the cast it passed against, so the cast check walks only the decoded set
 """
 
 import inspect
@@ -35,6 +37,7 @@ import pytest
 from e8s.choreo.form_models import Form
 from e8s.choreo.models import PlacementPatch
 from e8s.choreo.path_models import PathRow
+from e8s.core.identity_memo import IdentityMemo
 from e8s.core.readonly import ReadOnlyMap
 from e8s.show import document_grouping, encode_cache
 from e8s.show.document_paths import role_docs, set_doc
@@ -61,6 +64,7 @@ MAX_ROW_WALKS = 2
 MAX_CANONICAL_GROUPS = 2
 GROUP_BUILDERS = ("_set_group", "_forms_group", "_transition_group", "_model_group", "_show_group")
 SHOW_LEVEL_GROUPS = 4
+MAX_CAST_WALKS = 2
 
 
 class Counter:
@@ -278,3 +282,30 @@ def test_regression_commit_check_walks_members_only_of_forms_it_decodes(
     counter.reset()
     save_show(ws, edited, AT + STEP)
     assert counter.calls.get("member walks", 0) <= len(edited.sets[EDITED_SET].forms)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_regression_commit_check_walks_placements_only_of_sets_it_decodes(
+    backend: str,
+    sized_show: Show,
+    counter: Counter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _repository(backend, tmp_path)
+    save_show(open_workspace(repo, SHOW_ID), sized_show, AT)
+    holds = IdentityMemo.holds
+
+    def counted_holds(memo: IdentityMemo, other: object) -> bool:
+        is_held = holds(memo, other)
+        if not is_held:
+            counter.calls["cast walks"] = counter.calls.get("cast walks", 0) + 1
+        return is_held
+
+    monkeypatch.setattr(IdentityMemo, "holds", counted_holds)
+    ws = open_workspace(repo, SHOW_ID)
+    edited = _one_spot_edit(load_show(ws))
+    assert counter.calls["cast walks"] >= len(sized_show.sets)
+    counter.reset()
+    save_show(ws, edited, AT + STEP)
+    assert counter.calls.get("cast walks", 0) <= MAX_CAST_WALKS

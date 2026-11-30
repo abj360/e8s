@@ -4,7 +4,8 @@
 test_validation_memo.py --- checks that checks cached per frozen model refuse exactly as before
 
 A set's repeated-spot check reads its cached spot index, a transition's key check is cached on
-the spec, and a form's repeated-member check is cached on the form. Each property compares the
+the spec, a form's repeated-member check is cached on the form, and a set remembers the cast it
+last passed the show's cast check against. Each property compares the
 outcome with the rule computed from scratch, for valid and invalid inputs, built validated or
 unvalidated, then checked again inside a show.
 The stale-form check asks the base revision before reading a form's spots; its property
@@ -18,6 +19,8 @@ Contains:
         built directly or checked by a show, and an accepted set stays accepted
     test_repeated_member_check_refuses_exactly_the_repeats: a form listing a spot twice is
         refused, built directly or checked by a show, and an accepted form stays accepted
+    test_cast_check_refuses_exactly_the_stray_spots: a show whose sets place spots its cast
+        lacks is refused naming the first such set, whatever cast its sets passed before
     test_stale_form_check_asks_the_base_first_with_the_same_answer: reading the base set
         before the form's spots gives the stale-form answer of the original order
 """
@@ -32,6 +35,7 @@ from e8s.choreo.form_models import Form
 from e8s.choreo.models import Placement, Set
 from e8s.choreo.path_models import PathRow, TransitionSpec
 from e8s.choreo.set_forms import is_carried
+from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import SchemaError
 from e8s.core.ids import FormId
 from e8s.show.models import Show
@@ -44,6 +48,7 @@ SETS = 4
 SPEC_INDEX = 0
 SET_INDEX = 1
 FORM_ID = "guard_2"
+MAX_NAMED_STRAY = 5
 
 BASE = seeded_show(SEED, SPOTS, SETS)
 ENTITIES = [str(entity) for entity in BASE.cast.ids()]
@@ -54,6 +59,7 @@ row_keys = st.lists(
     unique_by=lambda pair: pair[0],
 )
 swaps = st.lists(st.sampled_from(ENTITIES), max_size=3)
+dropped_spots = st.lists(st.sampled_from(ENTITIES), max_size=3, unique=True)
 members = st.lists(st.one_of(st.none(), st.sampled_from(ENTITIES)), max_size=4)
 
 
@@ -133,6 +139,38 @@ def test_repeated_member_check_refuses_exactly_the_repeats(listed: list[str | No
     show = _revalidated(BASE.replace(forms=accepted))
     assert _revalidated(show).forms[FormId(FORM_ID)] is current
     assert _revalidated(BASE.replace(forms=forms)).forms[FormId(FORM_ID)] is unvalidated
+
+
+def _expected_stray(show: Show, kept: frozenset[str]) -> tuple[str, list[str]] | None:
+    """Returns the first set placing a spot outside `kept`, with those spots, from scratch."""
+    for owner in show.sets:
+        stray = [str(p.entity) for p in owner.placements if p.entity not in kept]
+        if stray:
+            return str(owner.id), stray[:MAX_NAMED_STRAY]
+    return None
+
+
+@given(dropped_spots, st.sampled_from(ENTITIES), st.integers(min_value=0, max_value=SETS - 1))
+def test_cast_check_refuses_exactly_the_stray_spots(
+    dropped: list[str], extra: str, index: int
+) -> None:
+    cast = BASE.cast.replace(spots=tuple(s for s in BASE.cast.spots if s.id not in dropped))
+    kept = frozenset(cast.ids())
+    owner = BASE.sets[index]
+    placed = {p.entity for p in owner.placements}
+    extras = () if extra in placed else (owner.placements[0].replace(entity=extra),)
+    unvalidated = Set.model_construct(**{**dict(owner), "placements": owner.placements + extras})
+    for sets in (BASE.sets, (*BASE.sets[:index], unvalidated, *BASE.sets[index + 1 :])):
+        candidate = BASE.model_construct(**{**dict(BASE), "sets": sets, "cast": cast})
+        expected = _expected_stray(candidate, kept)
+        if expected is None:
+            show = _revalidated(candidate)
+            assert _revalidated(show).sets == sets
+            continue
+        with pytest.raises(SchemaError) as refused:
+            _revalidated(candidate)
+        assert refused.value.code == ErrorCode.UNKNOWN_SPOT
+        assert (refused.value.context["set"], refused.value.context["spots"]) == expected
 
 
 def _left_in_original_order(form_id: FormId, form: Form, owner: Set, base: BaseRevision) -> bool:
