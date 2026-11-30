@@ -30,7 +30,8 @@ from e8s.choreo.path_models import TransitionSpec
 from e8s.core.errors import SchemaError
 from e8s.core.ids import SetId, TransitionId, check_id
 from e8s.core.types import FrozenModel
-from e8s.show.decode_cache import DecodeCache
+from e8s.show.decode_cache import DocumentCache
+from e8s.show.decoded_sizes import decoded_size
 from e8s.show.document_paths import (
     forms_doc,
     is_storable_folder,
@@ -62,7 +63,7 @@ class PartReading(NamedTuple):
 
     source: Source
     context: Mapping[str, bool] | None = None
-    cache: DecodeCache | None = None
+    cache: DocumentCache | None = None
     digests: Mapping[str, str] = {}
 
     def cached[T](
@@ -83,7 +84,8 @@ class PartReading(NamedTuple):
             *(f"{p}={self.digests[p]}" for p in present),
             *([variant] if variant else []),
         ]
-        return self.cache.get_or_decode(path, " ".join(parts), decode)
+        weight = partial(decoded_size, self.source, path, present)
+        return self.cache.get_or_decode(path, " ".join(parts), decode, weight)
 
 
 class OlderTreeError(Exception):
