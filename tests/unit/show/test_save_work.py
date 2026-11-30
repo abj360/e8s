@@ -20,11 +20,14 @@ Contains:
         the base documents a save replaces are canonical builds only their document groups
     test_regression_one_spot_save_builds_only_the_groups_it_encodes: a cached group is looked up
         by its key and sources, so a save builds the edited set's group and show-level ones only
+    test_regression_commit_check_walks_members_only_of_forms_it_decodes: the commit check finds
+        each unchanged form's repeated-member answer cached on the form
 """
 
 import inspect
 from collections.abc import Callable, Collection, ItemsView, Mapping
 from datetime import UTC, datetime, timedelta
+from functools import cached_property
 from pathlib import Path
 
 import pytest
@@ -246,3 +249,32 @@ def test_regression_one_spot_save_builds_only_the_groups_it_encodes(
         monkeypatch.setattr(document_grouping, name, counter.wrap("groups", builder))
     save_show(ws, edited, AT + STEP)
     assert counter.calls["groups"] <= SHOW_LEVEL_GROUPS + 1
+
+
+def _counted_memo(owner: type, name: str, counter: Counter, label: str) -> cached_property[bool]:
+    """Returns a class's cached_property `name` counting each computation under `label`."""
+    memo = inspect.getattr_static(owner, name)
+    assert isinstance(memo, cached_property)
+    counted: cached_property[bool] = cached_property(counter.wrap(label, memo.func))
+    counted.__set_name__(owner, name)
+    return counted
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_regression_commit_check_walks_members_only_of_forms_it_decodes(
+    backend: str,
+    sized_show: Show,
+    counter: Counter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _repository(backend, tmp_path)
+    save_show(open_workspace(repo, SHOW_ID), sized_show, AT)
+    counted = _counted_memo(Form, "_has_unique_members", counter, "member walks")
+    monkeypatch.setattr(Form, "_has_unique_members", counted)
+    ws = open_workspace(repo, SHOW_ID)
+    edited = _one_spot_edit(load_show(ws))
+    assert counter.calls["member walks"] >= len(sized_show.forms)
+    counter.reset()
+    save_show(ws, edited, AT + STEP)
+    assert counter.calls.get("member walks", 0) <= len(edited.sets[EDITED_SET].forms)

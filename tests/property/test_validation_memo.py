@@ -3,9 +3,10 @@
 """
 test_validation_memo.py --- checks that checks cached per frozen model refuse exactly as before
 
-A set's repeated-spot check reads its cached spot index, and a transition's key check is
-cached on the spec. Each property compares the outcome with the rule computed from scratch,
-for valid and invalid inputs, built validated or unvalidated, then checked again inside a show.
+A set's repeated-spot check reads its cached spot index, a transition's key check is cached on
+the spec, and a form's repeated-member check is cached on the form. Each property compares the
+outcome with the rule computed from scratch, for valid and invalid inputs, built validated or
+unvalidated, then checked again inside a show.
 The stale-form check asks the base revision before reading a form's spots; its property
 compares every listed form against the original order.
 
@@ -15,6 +16,8 @@ Contains:
         a show, and an accepted spec stays accepted when its show is validated again
     test_repeated_spot_check_refuses_exactly_the_repeats: a set placing a spot twice is refused,
         built directly or checked by a show, and an accepted set stays accepted
+    test_repeated_member_check_refuses_exactly_the_repeats: a form listing a spot twice is
+        refused, built directly or checked by a show, and an accepted form stays accepted
     test_stale_form_check_asks_the_base_first_with_the_same_answer: reading the base set
         before the form's spots gives the stale-form answer of the original order
 """
@@ -40,6 +43,7 @@ SPOTS = 8
 SETS = 4
 SPEC_INDEX = 0
 SET_INDEX = 1
+FORM_ID = "guard_2"
 
 BASE = seeded_show(SEED, SPOTS, SETS)
 ENTITIES = [str(entity) for entity in BASE.cast.ids()]
@@ -50,6 +54,7 @@ row_keys = st.lists(
     unique_by=lambda pair: pair[0],
 )
 swaps = st.lists(st.sampled_from(ENTITIES), max_size=3)
+members = st.lists(st.one_of(st.none(), st.sampled_from(ENTITIES)), max_size=4)
 
 
 def _expected_mismatch(rows: Mapping[str, PathRow], spec: TransitionSpec) -> str | None:
@@ -108,6 +113,26 @@ def test_repeated_spot_check_refuses_exactly_the_repeats(repeated: list[str]) ->
     show = _revalidated(BASE.replace(sets=others))
     assert _revalidated(show).sets[SET_INDEX] is current
     assert _revalidated(BASE.replace(sets=sets)).sets[SET_INDEX] is unvalidated
+
+
+@given(members)
+def test_repeated_member_check_refuses_exactly_the_repeats(listed: list[str | None]) -> None:
+    base = BASE.forms[FormId(FORM_ID)]
+    spots = [member for member in listed if member is not None]
+    is_repeated = len(set(spots)) != len(spots)
+    unvalidated = Form.model_construct(**{**dict(base), "members": tuple(listed)})
+    forms: dict[FormId, Form] = {**BASE.forms, FormId(FORM_ID): unvalidated}
+    if is_repeated:
+        with pytest.raises(SchemaError, match="lists a member twice"):
+            Form._validated({**base._dumped(), "members": listed})
+        with pytest.raises(SchemaError, match="lists a member twice"):
+            _revalidated(BASE.replace(forms=forms))
+        return
+    current = Form._validated({**base._dumped(), "members": listed})
+    accepted: dict[FormId, Form] = {**BASE.forms, FormId(FORM_ID): current}
+    show = _revalidated(BASE.replace(forms=accepted))
+    assert _revalidated(show).forms[FormId(FORM_ID)] is current
+    assert _revalidated(BASE.replace(forms=forms)).forms[FormId(FORM_ID)] is unvalidated
 
 
 def _left_in_original_order(form_id: FormId, form: Form, owner: Set, base: BaseRevision) -> bool:
