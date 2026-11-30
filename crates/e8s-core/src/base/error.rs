@@ -24,6 +24,8 @@ pub enum ContextValue {
     Float(f64),
     /// A JSON string.
     Text(String),
+    /// A pair or list of numbers, such as a point; the binding shows it as a tuple.
+    Floats(Vec<f64>),
 }
 
 impl From<bool> for ContextValue {
@@ -41,6 +43,12 @@ impl From<i64> for ContextValue {
 impl From<f64> for ContextValue {
     fn from(value: f64) -> Self {
         Self::Float(value)
+    }
+}
+
+impl From<Vec<f64>> for ContextValue {
+    fn from(value: Vec<f64>) -> Self {
+        Self::Floats(value)
     }
 }
 

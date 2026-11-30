@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 
 """
-cases_geo.py --- parity cases for the geo area: curve evaluation, arc length and projection
+cases_geo.py --- parity cases for the geo area: curve evaluation, arc length and projection,
+and through geo_text.py SVG path data, stroke fonts and text layout
 
 Every curve kind is built on the side under test from the same fields, and seeded curves come
 from `e8s.seeded_rng(SEED)`, so the oracle and the working tree evaluate the same curves.
@@ -28,16 +29,21 @@ Contains:
     curve_projection_scan_and_golden_section(): projects targets on every curve and behind the
         ends of open ones
     curve_projection_off_curve(): projects targets off every curve, gating the distance found
+    curve_projection_off_curve_arc_length(): records the arc lengths those projections land on
+    off_curve_windows(): returns the flat window, the conditioning, of each of those projections
     curve_polylines_for_every_kind(): flattens every curve within two tolerances
-    point_at_batches_timed(): samples large batches of arc lengths on fresh curves
-    point_at_small_batches_timed(): samples many small batches, where per-call cost dominates
+    point_at_batches_timed(): samples large batches of arc lengths on fresh curves, every
+        point gated
+    point_at_small_batches_timed(): samples many small batches, where per-call cost dominates,
+        every point gated
     curve_nan_inputs(): records the error class of NaN arc lengths and targets
     custom_curve_subclass(): records what a curve subclass outside the known kinds does
     non_finite_curves_raise_geometry_errors(): records the error of curves whose results overflow
     deep_curve_nesting(): records what deeply nested trims and joins do
-    CASES: the geo area's cases
+    CASES: the geo area's cases, with geo_text.py's TEXT_CASES
 """
 
+import math
 from collections.abc import Callable, Mapping
 from types import ModuleType
 from typing import Any, Literal
@@ -46,6 +52,7 @@ import numpy as np
 from pydantic import JsonValue
 
 from tests.parity.cases import Case, Output
+from tests.parity.geo_text import TEXT_CASES
 
 SEED = 20261129
 SAMPLES = 1_001
@@ -56,6 +63,10 @@ SEEDED_SPAN_M = 20.0
 PROJECTION_TARGETS = 13
 PROJECTION_OFFSET_M = 0.05
 OFF_CURVE_OFFSETS_M = (0.05, 0.3, -0.3)
+CURVATURE_STEP_M = 1e-4
+STIFFNESS_FLOOR = 1e-12
+WINDOW_FLOOR_ULPS = 4
+EPSILON = float(np.finfo(np.float64).eps)
 POLYLINE_TOLS = (0.05, 0.002)
 TIMED_BATCH = 20_000
 TIMED_REPEATS = 3
@@ -333,6 +344,72 @@ def curve_projection_off_curve(e8s: ModuleType) -> Mapping[str, Output]:
     return {"pos:distance": np.array(distances, dtype=np.float64)}
 
 
+def curve_projection_off_curve_arc_length(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records the arc length each off-curve target projects to, the ill-conditioned output.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: `pos:` arc length of each projection, targets as in curve_projection_off_curve.
+    """
+    arc_lengths: list[float] = []
+    for curve in every_kind(e8s).values():
+        s = np.linspace(0.0, curve.length(), PROJECTION_TARGETS)
+        points, normals = curve.point_at(s), curve.normal_at(s)
+        for offset in OFF_CURVE_OFFSETS_M:
+            arc_lengths.extend(
+                curve.project((float(x), float(y))) for x, y in points + offset * normals
+            )
+    return {"pos:arc_length": np.array(arc_lengths, dtype=np.float64)}
+
+
+def _off_curve_window(curve: Any, target: np.ndarray, s: float) -> float:
+    """Returns the flat window of one projection, from the curvature at its foot."""
+    lo, hi = max(s - CURVATURE_STEP_M, 0.0), min(s + CURVATURE_STEP_M, curve.length())
+    before, after = curve.tangent_at(lo), curve.tangent_at(hi)
+    turn = float(before[0] * after[1] - before[1] * after[0])
+    curvature = turn / (hi - lo) if hi > lo else 0.0
+    offset = target - curve.point_at(s)
+    distance = float(np.hypot(*offset))
+    along_normal = float(np.dot(offset, curve.normal_at(s)))
+    stiffness = max(abs(1.0 - curvature * along_normal), STIFFNESS_FLOOR)
+    rounding = 2.0 * EPSILON * float(np.hypot(*target)) * distance
+    return max(math.sqrt(rounding / stiffness), WINDOW_FLOOR_ULPS * float(np.spacing(abs(s))))
+
+
+def off_curve_windows(e8s: ModuleType) -> np.ndarray:
+    """Returns the flat window of each off-curve projection, in curve_projection_off_curve order.
+
+    The squared distance f(s) from a target at distance h to the curve is computed from absolute
+    coordinates, so it carries a rounding of about 2 eps |target| h. Near its minimum f rises as
+    (1 - kappa h) (s - s*)^2, kappa the curvature and h measured along the normal, so
+    golden-section search can stop anywhere within sqrt(2 eps |target| h / |1 - kappa h|) of
+    the minimum: the arc length's conditioning, which last-bit differences move it within.
+    Where the distance is not flat, such as a target that clamps near the curve's length,
+    that window falls below one ulp of the arc length, yet the arc length itself (a sum along
+    the curve's table) can differ by its last bits between platforms; so each window is at
+    least WINDOW_FLOOR_ULPS ulps of its arc length.
+
+    Args:
+        e8s: The e8s module to evaluate the curves with.
+
+    Returns:
+        windows: One window in meters per target.
+    """
+    windows: list[float] = []
+    for curve in every_kind(e8s).values():
+        s = np.linspace(0.0, curve.length(), PROJECTION_TARGETS)
+        points, normals = curve.point_at(s), curve.normal_at(s)
+        for offset in OFF_CURVE_OFFSETS_M:
+            windows.extend(
+                _off_curve_window(curve, target, curve.project((float(x), float(y))))
+                for target in points + offset * normals
+                for x, y in (target,)
+            )
+    return np.asarray(windows, dtype=np.float64)
+
+
 def curve_polylines_for_every_kind(e8s: ModuleType) -> Mapping[str, Output]:
     """Flattens every curve within two chord tolerances.
 
@@ -361,13 +438,14 @@ def point_at_batches_timed(e8s: ModuleType) -> Mapping[str, Output]:
         e8s: The e8s module under test.
 
     Returns:
-        outputs: `pos:` sums of the sampled coordinates per curve.
+        outputs: `pos:` every sampled point of the last batch per curve, each point gated.
     """
-    sums: list[float] = []
+    points: list[np.ndarray] = []
     for curve in every_kind(e8s).values():
         s = np.linspace(0.0, curve.length(), TIMED_BATCH)
-        sums.extend(float(curve.point_at(s).sum()) for _ in range(TIMED_REPEATS))
-    return {"pos:sums": np.array(sums, dtype=np.float64)}
+        batches = [curve.point_at(s) for _ in range(TIMED_REPEATS)]
+        points.append(batches[-1])
+    return {"pos:points": np.concatenate(points).ravel()}
 
 
 def point_at_small_batches_timed(e8s: ModuleType) -> Mapping[str, Output]:
@@ -377,17 +455,15 @@ def point_at_small_batches_timed(e8s: ModuleType) -> Mapping[str, Output]:
         e8s: The e8s module under test.
 
     Returns:
-        outputs: `pos:` sums of the sampled coordinates per curve.
+        outputs: `pos:` every sampled point of every batch, each point gated.
     """
-    sums: list[float] = []
+    points: list[np.ndarray] = []
     for curve in every_kind(e8s).values():
         length = curve.length()
-        total = 0.0
         for batch in range(SMALL_BATCHES):
             start = length * batch / SMALL_BATCHES
-            total += float(curve.point_at(np.linspace(start, length, SMALL_BATCH)).sum())
-        sums.append(total)
-    return {"pos:sums": np.array(sums, dtype=np.float64)}
+            points.append(curve.point_at(np.linspace(start, length, SMALL_BATCH)))
+    return {"pos:points": np.concatenate(points).ravel()}
 
 
 def curve_nan_inputs(e8s: ModuleType) -> Mapping[str, Output]:
@@ -544,6 +620,11 @@ CASES = (
         run=curve_projection_scan_and_golden_section,
     ),
     Case(area="geo", name="curve_projection_off_curve", run=curve_projection_off_curve),
+    Case(
+        area="geo",
+        name="curve_projection_off_curve_arc_length",
+        run=curve_projection_off_curve_arc_length,
+    ),
     Case(area="geo", name="curve_polylines_for_every_kind", run=curve_polylines_for_every_kind),
     Case(area="geo", name="point_at_batches_timed", run=point_at_batches_timed, timed=True),
     Case(
@@ -560,4 +641,5 @@ CASES = (
         run=non_finite_curves_raise_geometry_errors,
     ),
     Case(area="geo", name="deep_curve_nesting", run=deep_curve_nesting),
+    *TEXT_CASES,
 )

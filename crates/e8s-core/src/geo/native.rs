@@ -7,6 +7,8 @@
 //!     KNOT_FLOOR: the smallest knot gap of a Catmull-Rom segment
 //!     MAX_BEZIER_DEGREE: bounds the degree of one Bézier curve
 //!     SvgPiece: one drawn piece of an SVG subpath
+//!     SvgPiece.start(): returns the piece's first point
+//!     SvgPiece.end(): returns the piece's last point
 //!     SvgPiece.evaluate(): returns the piece's point at a parameter 0..1
 //!     SplineSegment: one Catmull-Rom segment with its four controls and knots
 //!     Native: the native parameterization of an ellipse, spline, Bézier, SVG or spiral curve
@@ -48,8 +50,10 @@ pub enum SvgPiece {
         c2: Point,
         end: Point,
     },
-    /// An elliptical arc in center parameterization.
+    /// An elliptical arc in center parameterization, from `start` to `end`.
     Arc {
+        start: Point,
+        end: Point,
         center: Point,
         rx: f64,
         ry: f64,
@@ -60,6 +64,28 @@ pub enum SvgPiece {
 }
 
 impl SvgPiece {
+    /// Returns the piece's first point.
+    #[must_use]
+    pub const fn start(&self) -> Point {
+        match *self {
+            Self::Line { start, .. }
+            | Self::Quad { start, .. }
+            | Self::Cubic { start, .. }
+            | Self::Arc { start, .. } => start,
+        }
+    }
+
+    /// Returns the piece's last point.
+    #[must_use]
+    pub const fn end(&self) -> Point {
+        match *self {
+            Self::Line { end, .. }
+            | Self::Quad { end, .. }
+            | Self::Cubic { end, .. }
+            | Self::Arc { end, .. } => end,
+        }
+    }
+
     /// Returns the piece's point at parameter `u` in 0..1.
     #[must_use]
     pub fn evaluate(&self, u: f64) -> Point {
@@ -91,6 +117,7 @@ impl SvgPiece {
                 phi_deg,
                 theta1_deg,
                 dtheta_deg,
+                ..
             } => {
                 let theta = (theta1_deg + dtheta_deg * u) * DEG_TO_RAD;
                 let phi = phi_deg * DEG_TO_RAD;
