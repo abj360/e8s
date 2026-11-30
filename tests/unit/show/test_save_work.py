@@ -16,10 +16,12 @@ Contains:
         the whole show without walking the rows of transitions it already checked
     test_regression_one_spot_save_reads_spots_only_of_forms_in_changed_sets: the stale-form
         check reads a form's spots only where the save changes its set
+    test_regression_canonical_check_builds_only_the_groups_of_replaced_documents: the check that
+        the base documents a save replaces are canonical builds only their document groups
 """
 
 import inspect
-from collections.abc import Callable, ItemsView
+from collections.abc import Callable, Collection, ItemsView, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -51,6 +53,7 @@ EDIT_X = -3.0
 BACKENDS = ("memory", "files")
 MAX_SET_ID_LISTS = 6
 MAX_ROW_WALKS = 2
+MAX_CANONICAL_GROUPS = 2
 
 
 class Counter:
@@ -179,3 +182,43 @@ def test_regression_one_spot_save_reads_spots_only_of_forms_in_changed_sets(
     monkeypatch.setattr(Form, "spots", property(counter.wrap("spots", spots.fget)))
     save_show(ws, edited, AT + STEP)
     assert counter.calls.get("spots", 0) <= len(edited.sets[EDITED_SET].forms)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_regression_canonical_check_builds_only_the_groups_of_replaced_documents(
+    backend: str,
+    sized_show: Show,
+    counter: Counter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws, edited = _saved_and_edited(backend, sized_show, tmp_path)
+    changed = encode_cache.EncodeCache.changed
+    named: list[bool] = []
+
+    def counted_changed(
+        cache: encode_cache.EncodeCache,
+        show: Show,
+        stored: Mapping[str, str],
+        *,
+        only: Collection[str] | None = None,
+    ) -> encode_cache.ShowEncoding:
+        named.append(only is not None)
+        try:
+            return changed(cache, show, stored, only=only)
+        finally:
+            named.pop()
+
+    def counting[**P, R](function: Callable[P, R]) -> Callable[P, R]:
+        def counted(*args: P.args, **kwargs: P.kwargs) -> R:
+            if named and named[-1]:
+                counter.calls["groups"] = counter.calls.get("groups", 0) + 1
+            return function(*args, **kwargs)
+
+        return counted
+
+    monkeypatch.setattr(encode_cache.EncodeCache, "changed", counted_changed)
+    for name in ("_group", "_show_group"):
+        monkeypatch.setattr(encode_cache, name, counting(getattr(encode_cache, name)))
+    save_show(ws, edited, AT + STEP)
+    assert 0 < counter.calls.get("groups", 0) <= MAX_CANONICAL_GROUPS

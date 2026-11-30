@@ -116,7 +116,7 @@ def encode_documents(show: Show, paths: Collection[str]) -> dict[str, bytes]:
     ['/show/sheet.json']
     """
     wanted = set(paths)
-    groups = [g for g in document_groups(show) if not wanted.isdisjoint(g.paths)]
+    groups = document_groups(show, only=wanted)
     return {path: raw for path, raw in encode_groups(groups).items() if path in wanted}
 
 

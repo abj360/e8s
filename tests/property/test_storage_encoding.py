@@ -8,6 +8,8 @@ Contains:
         unbounded one, serves a chain of random edits to every document's sources, rebuilds and
         reverts, compared with the documents of any earlier show: unchanged documents plus the
         changed bytes always equal a fresh encode, also with every identity forced equal
+    test_named_documents_equal_the_whole_encode_filtered: after random edits, comparing or
+        encoding only some named paths gives what the whole show's groups give for those paths
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -19,8 +21,13 @@ from hypothesis import strategies as st
 from e8s.choreo.form_ops import edit
 from e8s.choreo.models import PlacementPatch
 from e8s.show import encode_cache
-from e8s.show.documents import encode_show
-from e8s.show.encode_cache import ENCODE_CACHE_GROUPS, SHOW_DOC_ENTRIES, EncodeCache
+from e8s.show.documents import encode_documents, encode_show
+from e8s.show.encode_cache import (
+    ENCODE_CACHE_GROUPS,
+    SHOW_DOC_ENTRIES,
+    EncodeCache,
+    document_groups,
+)
 from e8s.show.integrity import blob_digest
 from e8s.show.manage import add_set, remove_set, replace_sets
 from e8s.show.models import Show
@@ -30,9 +37,18 @@ SPOTS = 6
 SETS = 4
 SMALL_CAP_GROUPS = 6
 MAX_EDITS = 8
+MAX_NAMED = 12
 EXTENSION_KEY = "x-note"
 ADDED_SET_COUNTS = 8.0
 NAMES = ("Alpha", "Beta", "Gamma")
+STRAY_PATHS = (
+    "/sets/zz/set.json",
+    "/sets/1/set.py",
+    "/sets/1/placements.csv",
+    "/transitions/1-zz/paths.json",
+    "/notes/notes.json",
+    "/sets//set.json",
+)
 
 seeds = st.integers(min_value=0, max_value=2**16)
 indexes = st.integers(min_value=0, max_value=31)
@@ -213,3 +229,34 @@ def _check_edit_chain(
         stored = encode_show(history[base % len(history)])
         assert _rebuilt(cache, show, stored) == encode_show(show)
         assert len(cache) <= cap + SHOW_DOC_ENTRIES
+
+
+@given(seed=seeds, steps=edits, base=indexes, picks=st.lists(seeds, max_size=MAX_NAMED))
+def test_named_documents_equal_the_whole_encode_filtered(
+    seed: int, steps: list[tuple[object, ...]], base: int, picks: list[int]
+) -> None:
+    show = seeded_show(seed, SPOTS, SETS)
+    history = [show]
+    cache = EncodeCache()
+    for step in steps:
+        show = _edited(show, step, history)
+        history.append(show)
+    whole = encode_show(show)
+    stored = encode_show(history[base % len(history)])
+    digests = {path: blob_digest(raw) for path, raw in stored.items()}
+    candidates = sorted({*whole, *stored, *STRAY_PATHS})
+    named = frozenset(_at(candidates, pick) for pick in picks)
+    expected_paths = frozenset(
+        path
+        for group in document_groups(show)
+        if not named.isdisjoint(group.paths)
+        for path in group.paths
+    )
+    expected = {
+        p: whole[p] for p in named if p in whole and digests.get(p) != blob_digest(whole[p])
+    }
+    for _ in range(2):
+        encoding = cache.changed(show, digests, only=named)
+        assert encoding.paths == expected_paths
+        assert encoding.changed == expected
+    assert encode_documents(show, named) == {p: whole[p] for p in named if p in whole}
