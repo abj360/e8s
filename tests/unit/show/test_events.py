@@ -171,7 +171,7 @@ def test_events_since_decodes_no_whole_show(monkeypatch: pytest.MonkeyPatch) -> 
     assert [(e.kind, e.revision) for e in events] == [("move", r) for r in edited]
     assert changed == [f"/sets/{set_id}/drill.json" for set_id in "2593"]
     assert agent._decode_cache.misses - before == len(changed)
-    assert set(requested) <= {base}
+    assert requested == []
     assert assembled == []
 
 
@@ -191,7 +191,7 @@ def test_events_since_assembles_no_show_for_set_form_and_path_edits(
     requested, assembled = _whole_reads(monkeypatch, agent)
     events = events_since(agent, base)
     assert [e.kind for e in events] == ["edit_form", "edit_paths", "set_counts", "move"]
-    assert set(requested) <= {base}
+    assert requested == []
     assert assembled == []
     monkeypatch.undo()
     replayed = base_show
