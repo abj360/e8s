@@ -11,7 +11,6 @@ from collections.abc import Iterable
 
 from e8s.choreo.form_models import Form
 from e8s.choreo.models import Set
-from e8s.core.errors import UnknownRefError
 from e8s.core.ids import FormId, SpotId
 
 
@@ -39,12 +38,8 @@ def listed_forms(named: tuple[FormId, ...], stamped: Iterable[FormId]) -> tuple[
 
 def _form_under(owner: Set, member: SpotId | None) -> FormId | None:
     """Returns the form a member's placement in `owner` stands on; None for no spot or form."""
-    if member is None:
-        return None
-    try:
-        return owner.get(member).form
-    except UnknownRefError:
-        return None
+    position = None if member is None else owner._index.get(member)
+    return None if position is None else owner.placements[position].form
 
 
 def is_replaced(form_id: FormId, form: Form, owner: Set) -> bool:

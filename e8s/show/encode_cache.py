@@ -28,9 +28,6 @@ names, so a later decode of the same bytes with the same inputs encodes to them 
 Contains:
     ENCODE_CACHE_GROUPS: default bound on the groups a cache keeps entries for
     SHOW_DOC_ENTRIES: bound on the show.json entries a cache keeps
-    DocumentGroup: names the documents a group of sources encodes to, and how to encode them
-    document_groups(): lists the document groups of a show, after checking it can be stored
-    encode_groups(): encodes every document of some groups, without a cache
     ShowEncoding: holds every stored path of a show and the documents that differ from a tree
     EncodeCache: bounded, thread-safe cache of document digests keyed by source identity
     EncodeCache.changed(): encodes only the documents of a show that differ from stored digests,
@@ -38,181 +35,26 @@ Contains:
     EncodeCache.seed(): records the digests of a decoded show, where its documents encode back
 """
 
+import operator
 import threading
 import weakref
 from collections import OrderedDict, deque
-from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Collection, Hashable, Mapping
 from functools import partial
 from typing import NamedTuple
 
-from e8s.choreo.form_models import Form
-from e8s.choreo.models import Set
-from e8s.choreo.path_models import TransitionSpec
-from e8s.core.caps import MAX_SETS
-from e8s.core.ids import SetId
-from e8s.core.types import FrozenModel
 from e8s.show.blob_digests import blob_digest
-from e8s.show.document_dump import dump_dumped_json, dump_show_doc
-from e8s.show.document_paths import (
-    CAST_DOC,
-    CAST_FIELD,
-    ROLE_NAMES,
-    SET_DOC_NAME,
-    SET_ORDER_FIELD,
-    SHEET_DOC,
-    SPLIT_FIELDS,
-    TIMELINE_DOC,
-    forms_doc,
-    paths_doc,
-    role_docs,
-    set_doc,
+from e8s.show.document_grouping import (
+    MAX_SHOW_GROUPS,
+    DocumentGroup,
+    GroupProbe,
+    document_groups,
+    group_probes,
 )
-from e8s.show.migrate import SHOW_DOC, format_header
 from e8s.show.models import Show
-from e8s.show.role_documents import set_documents
-from e8s.show.set_keys import set_key
-from e8s.show.storable import require_storable
 
-# Groups of one show at MAX_SETS: show.json, sheet, timeline and cast, then a set group and a
-# forms group per set and a paths group per consecutive pair.
-MAX_SHOW_GROUPS = 4 + 3 * MAX_SETS
 ENCODE_CACHE_GROUPS = 4 * MAX_SHOW_GROUPS
 SHOW_DOC_ENTRIES = 4
-SET_PARTS = (SET_DOC_NAME, *ROLE_NAMES)
-SHOW_FIELDS = tuple(n for n in Show._field_names() if n not in SPLIT_FIELDS and n != CAST_FIELD)
-
-
-class DocumentGroup(NamedTuple):
-    """Names the documents a group of sources encodes to, and how to encode them.
-
-    Attributes:
-        key: The paths, the identities of the sources and any inputs compared by value.
-        sources: Objects the documents are encoded from.
-        paths: Stored paths of the documents, in the order `encode` returns them.
-        encode: Encodes the documents, one bytes value per path.
-        inputs: Values decoding takes from outside the documents, such as the counts a
-            transition is given from its destination set; part of the content a seed matches.
-        reads: Other stored paths whose bytes shape the decoded sources, such as the forms
-            document a set's form list is relisted from; their digests join that content.
-        is_weakly_held: Whether a cache entry references the sources weakly; show.json's field
-            values cannot be, so its entries hold them.
-    """
-
-    key: Hashable
-    sources: tuple[object, ...]
-    paths: tuple[str, ...]
-    encode: Callable[[], tuple[bytes, ...]]
-    inputs: tuple[str, ...] = ()
-    reads: tuple[str, ...] = ()
-    is_weakly_held: bool = True
-
-
-def _group(
-    paths: tuple[str, ...], sources: Sequence[object], encode: Callable[[], tuple[bytes, ...]]
-) -> DocumentGroup:
-    return DocumentGroup((paths, tuple(map(id, sources))), tuple(sources), paths, encode)
-
-
-def _dump_models(models: Sequence[FrozenModel]) -> tuple[bytes, ...]:
-    return (dump_dumped_json([m.to_json() for m in models]),)
-
-
-def _dump_model(model: FrozenModel) -> tuple[bytes, ...]:
-    return (dump_dumped_json(model.to_json()),)
-
-
-def _model_group(path: str, model: FrozenModel) -> DocumentGroup:
-    return _group((path,), (model,), partial(_dump_model, model))
-
-
-def _dump_set(current: Set) -> tuple[bytes, ...]:
-    split = set_documents(current)
-    return tuple(dump_dumped_json(split[name]) for name in SET_PARTS)
-
-
-def _dump_show_doc(show: Show, order: tuple[str, ...]) -> tuple[bytes, ...]:
-    fields = show._json_dumped(include=set(SHOW_FIELDS))
-    return (dump_show_doc({**format_header(), **fields, SET_ORDER_FIELD: list(order)}),)
-
-
-def _show_group(show: Show, order: tuple[str, ...]) -> DocumentGroup:
-    """Keys show.json on the identity of each of its fields, item by item for a mapping.
-
-    Copying a show rebuilds its mapping fields around the same items, so a mapping is keyed
-    by its keys and the identity of each value.
-    """
-    sources: list[object] = []
-    shape: list[Hashable] = []
-    for name in SHOW_FIELDS:
-        value = getattr(show, name)
-        if isinstance(value, Mapping):
-            items = tuple(value.items())
-            sources.extend(item for _, item in items)
-            shape.append(tuple((key, id(item)) for key, item in items))
-        else:
-            sources.append(value)
-            shape.append(id(value))
-    encode = partial(_dump_show_doc, show, order)
-    key = (SHOW_DOC, order, tuple(shape))
-    return DocumentGroup(key, tuple(sources), (SHOW_DOC,), encode, is_weakly_held=False)
-
-
-def _forms_by_set(show: Show) -> dict[str, list[Form]]:
-    """Groups the forms of a show by set, each set's forms in form ID order."""
-    by_set: dict[str, list[Form]] = {}
-    for _, form in sorted(show.forms.items()):
-        by_set.setdefault(form.set, []).append(form)
-    return by_set
-
-
-def document_groups(show: Show) -> list[DocumentGroup]:
-    """Lists the document groups of a show under set keys; empty forms and paths are left out.
-
-    show.json is first, then the sheet, timeline and cast, each set's set and role documents
-    followed by its forms, and the paths of each stored transition. A show that cannot be
-    stored raises, so every encode checks the whole show.
-
-    >>> from e8s.examples import two_set_show
-    >>> [group.paths[0] for group in document_groups(two_set_show())][:3]
-    ['/show/show.json', '/show/sheet.json', '/time/timeline.json']
-    """
-    require_storable(show)
-    keys = {s.id: set_key(s) for s in show.sets}
-    groups = [
-        _show_group(show, tuple(keys.values())),
-        _model_group(SHEET_DOC, show.sheet),
-        _model_group(TIMELINE_DOC, show.timeline),
-        _model_group(CAST_DOC, show.cast),
-    ]
-    forms = _forms_by_set(show)
-    for current in show.sets:
-        folder = keys[current.id]
-        paths = (set_doc(folder), *role_docs(folder))
-        group = _group(paths, (current,), partial(_dump_set, current))
-        groups.append(group._replace(reads=(forms_doc(folder),)))
-        if current.id in forms:
-            found = forms[current.id]
-            groups.append(_group((forms_doc(folder),), found, partial(_dump_models, found)))
-    groups.extend(_transition_group(spec, keys) for spec in show.transitions)
-    return groups
-
-
-def _transition_group(spec: TransitionSpec, keys: Mapping[SetId, str]) -> DocumentGroup:
-    """Groups a transition's paths; decoding gives them the destination set's counts."""
-    group = _model_group(paths_doc((keys[spec.id[0]], keys[spec.id[1]])), spec)
-    return group._replace(inputs=(repr(spec.counts),))
-
-
-def encode_groups(groups: Iterable[DocumentGroup]) -> dict[str, bytes]:
-    """Encodes every document of some groups, without a cache.
-
-    >>> from e8s.examples import two_set_show
-    >>> sorted(encode_groups(document_groups(two_set_show())))[0]
-    '/cast/cast.json'
-    """
-    return {
-        path: raw for group in groups for path, raw in zip(group.paths, group.encode(), strict=True)
-    }
 
 
 class ShowEncoding(NamedTuple):
@@ -232,16 +74,17 @@ def _note_freed(freed: deque[Hashable], key: Hashable, _ref: "weakref.ref[object
 
 
 class _Entry(NamedTuple):
-    """Holds a group's document digests and its sources: weak references, or the sources."""
+    """Holds a group's paths and document digests, and its sources: weak references, or held."""
 
     refs: tuple["weakref.ref[object]", ...]
     held: tuple[object, ...]
+    paths: tuple[str, ...]
     digests: tuple[str, ...]
 
     def holds(self, sources: tuple[object, ...]) -> bool:
         """Tells whether the entry was made from exactly these source objects, all still live."""
-        live = tuple(ref() for ref in self.refs) if self.refs else self.held
-        return all(a is b for a, b in zip(live, sources, strict=True))
+        live = [ref() for ref in self.refs] if self.refs else self.held
+        return len(live) == len(sources) and all(map(operator.is_, live, sources))
 
     def is_alive(self) -> bool:
         """Tells whether every source the entry references weakly is still live."""
@@ -257,7 +100,7 @@ def _content(group: DocumentGroup, digests: Mapping[str, str]) -> Hashable:
 
 
 def _is_stored(paths: tuple[str, ...], digests: tuple[str, ...], stored: Mapping[str, str]) -> bool:
-    return all(stored.get(path) == digest for path, digest in zip(paths, digests, strict=True))
+    return tuple(map(stored.get, paths)) == digests
 
 
 class EncodeCache:
@@ -291,8 +134,9 @@ class EncodeCache:
     ) -> ShowEncoding:
         """Encodes only the documents of a show whose digests differ from the stored ones.
 
-        A group whose sources are cached is compared by digest without encoding; any other
-        group is encoded, and its digests are cached under its sources.
+        A group whose sources are cached is compared by digest, found by its key and sources
+        without building the group or encoding; any other group is built and encoded, and its
+        digests are cached under its sources.
 
         Args:
             show: Show to encode; one that cannot be stored raises, cached or not.
@@ -315,14 +159,18 @@ class EncodeCache:
             self._purge()
         paths: list[str] = []
         changed: dict[str, bytes] = {}
-        wanted = None if only is None else set(only)
-        for group in document_groups(show):
+        wanted = None if only is None else frozenset(only)
+        probes = group_probes(show, only=wanted)
+        with self._lock:
+            hits = [self._stored_hit(probe, stored) for probe in probes]
+        for probe, hit in zip(probes, hits, strict=True):
+            if hit is not None:
+                paths.extend(hit if wanted is None or not wanted.isdisjoint(hit) else ())
+                continue
+            group = probe.build()
             if wanted is not None and wanted.isdisjoint(group.paths):
                 continue
             paths.extend(group.paths)
-            cached = self._cached(group)
-            if cached is not None and _is_stored(group.paths, cached, stored):
-                continue
             documents = group.encode()
             digests = tuple(blob_digest(raw) for raw in documents)
             with self._lock:
@@ -361,8 +209,11 @@ class EncodeCache:
             self._purge()
         for group in document_groups(show):
             content = _content(group, digests)
-            if content is None or self._cached(group) is not None:
+            if content is None:
                 continue
+            with self._lock:
+                if self._cached(group) is not None:
+                    continue
             recorded = tuple(digests[path] for path in group.paths)
             with self._lock:
                 is_checked = content in self._checked
@@ -377,15 +228,21 @@ class EncodeCache:
                 if matches:
                     self._store(group, recorded, content)
 
-    def _cached(self, group: DocumentGroup) -> tuple[str, ...] | None:
-        """Returns the digests cached for a group's very sources, or None."""
-        with self._lock:
-            table = self._entries if group.is_weakly_held else self._held
-            entry = table.get(group.key)
-            if entry is None or not entry.holds(group.sources):
-                return None
-            table.move_to_end(group.key)
-            return entry.digests
+    def _cached(self, group: DocumentGroup | GroupProbe) -> _Entry | None:
+        """Returns the entry cached for a group's very sources, or None; holds the lock."""
+        table = self._entries if group.is_weakly_held else self._held
+        entry = table.get(group.key)
+        if entry is None or not entry.holds(group.sources):
+            return None
+        table.move_to_end(group.key)
+        return entry
+
+    def _stored_hit(self, probe: GroupProbe, stored: Mapping[str, str]) -> tuple[str, ...] | None:
+        """Returns the paths of a group cached for its sources with the stored digests; locked."""
+        entry = self._cached(probe)
+        if entry is None or not _is_stored(entry.paths, entry.digests, stored):
+            return None
+        return entry.paths
 
     def _store(
         self, group: DocumentGroup, digests: tuple[str, ...], content: Hashable = None
@@ -394,9 +251,11 @@ class EncodeCache:
         if group.is_weakly_held:
             freed = partial(_note_freed, self._freed, group.key)
             refs = tuple(weakref.ref(source, freed) for source in group.sources)
-            table, bound, entry = self._entries, self.max_groups, _Entry(refs, (), digests)
+            entry = _Entry(refs, (), group.paths, digests)
+            table, bound = self._entries, self.max_groups
         else:
-            table, bound, entry = self._held, SHOW_DOC_ENTRIES, _Entry((), group.sources, digests)
+            entry = _Entry((), group.sources, group.paths, digests)
+            table, bound = self._held, SHOW_DOC_ENTRIES
         table[group.key] = entry
         table.move_to_end(group.key)
         while len(table) > bound:

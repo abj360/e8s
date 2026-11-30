@@ -22,6 +22,7 @@ Contains:
 """
 
 from collections.abc import Mapping
+from functools import cached_property
 from typing import Annotated, Literal
 
 from pydantic import Field, ValidationInfo, field_validator, model_validator
@@ -266,10 +267,16 @@ class Form(FrozenModel):
         """
         return tuple(member for member in self.members if member is not None)
 
+    # A form is frozen, so its members are walked once: a show validated again, as every commit
+    # check does, finds the answer cached on each form it already holds.
+    @cached_property
+    def _has_unique_members(self) -> bool:
+        spots = [member for member in self.members if member is not None]
+        return len(set(spots)) == len(spots)
+
     @model_validator(mode="after")
     def _unique_members(self) -> "Form":
-        spots = [member for member in self.members if member is not None]
-        if len(set(spots)) != len(spots):
+        if not self._has_unique_members:
             raise SchemaError(f"form {self.id} lists a member twice", hint="list each spot once")
         return self
 
