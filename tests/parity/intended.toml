@@ -650,3 +650,120 @@ reason = """\
   a stroke that overflows while sampled raises FontError with no numpy RuntimeWarning first; \
   under warnings as errors v0.4.0 raised the RuntimeWarning instead of the FontError"""
 expect = { raised = "FontError" }
+
+[[case]]
+name = "geo.affine_nan_inputs"
+reason = """\
+  a NaN point, matrix entry, angle or anchor of a matrix builder or an affine map \
+  (transform_points, is_similarity, transform_facing, transform_curve, and the rotate, scale, \
+  move_to and affine built on them) raises SchemaError at the core boundary; v0.4.0 returned \
+  NaN points or matrices, or judged a NaN matrix not a similarity"""
+expect = { nan_inputs = [
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+] }
+
+[[case]]
+name = "geo.affine_non_finite"
+reason = """\
+  an infinite point, matrix entry or angle raises SchemaError, and a matrix or a mapped point \
+  that overflows from finite inputs raises GeometryError; v0.4.0 returned infinities or NaN \
+  (a RuntimeWarning under warnings as errors) and raised ValueError from math for an infinite \
+  angle"""
+expect = { non_finite = [
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "GEOMETRY", error = "GeometryError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "GEOMETRY", error = "GeometryError" },
+  { code = "GEOMETRY", error = "GeometryError" },
+  { code = "GEOMETRY", error = "GeometryError" },
+] }
+
+[[case]]
+name = "geo.affine_input_types"
+reason = """\
+  matrices are read as np.asarray(matrix, dtype=float64): lists and tuples are accepted, \
+  object, bool and masked matrices give float64 points and verdicts, a complex matrix warns as \
+  numpy does when it drops the imaginary part, and a matrix that is not 2-D or is smaller than \
+  2x3 (2x2 for is_similarity and transform_facing) raises SchemaError; points whose last axis \
+  is not x and y raise SchemaError; matrix builders refuse text and anchors that are not pairs \
+  with SchemaError and read every other real number as a float. v0.4.0 raised TypeError, \
+  IndexError or ValueError, returned complex, object or masked arrays, and built matrices from \
+  text"""
+expect = { input_types = [
+  { dtype = "float64", ok = "ndarray", shape = [3, 2] },
+  { ok = "bool" },
+  { ok = "float" },
+  { dtype = "float64", ok = "ndarray", shape = [3, 2] },
+  { ok = "bool" },
+  { ok = "float" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { ok = "bool" },
+  { ok = "float" },
+  { dtype = "float64", ok = "ndarray", shape = [3, 2] },
+  { ok = "bool" },
+  { ok = "float" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { error = "ComplexWarning" },
+  { error = "ComplexWarning" },
+  { error = "ComplexWarning" },
+  { dtype = "float64", ok = "ndarray", shape = [3, 2] },
+  { ok = "bool" },
+  { ok = "float" },
+  { dtype = "float64", ok = "ndarray", shape = [3, 2] },
+  { ok = "bool" },
+  { ok = "float" },
+  { dtype = "float64", ok = "ndarray", shape = [3, 2] },
+  { ok = "bool" },
+  { ok = "float" },
+  { dtype = "float64", ok = "ndarray", shape = [3, 2] },
+  { ok = "bool" },
+  { ok = "float" },
+  { dtype = "float64", ok = "ndarray", shape = [3, 2] },
+  { ok = "bool" },
+  { ok = "float" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { dtype = "float64", ok = "ndarray", shape = [2, 2, 2] },
+  { dtype = "float64", ok = "ndarray", shape = [1, 2] },
+  { dtype = "float64", ok = "ndarray", shape = [1, 2] },
+  { dtype = "float64", ok = "ndarray", shape = [1, 2] },
+  { error = "ComplexWarning" },
+  { error = "ValueError" },
+  { dtype = "float64", ok = "ndarray", shape = [2] },
+  { dtype = "float64", ok = "ndarray", shape = [0, 2] },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { dtype = "float64", ok = "ndarray", shape = [3, 3] },
+  { dtype = "float64", ok = "ndarray", shape = [3, 3] },
+  { dtype = "float64", ok = "ndarray", shape = [3, 3] },
+  { dtype = "float64", ok = "ndarray", shape = [3, 3] },
+  { code = "SCHEMA", error = "SchemaError" },
+] }

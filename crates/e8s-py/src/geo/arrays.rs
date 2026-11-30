@@ -1,0 +1,248 @@
+//! arrays --- reads points, matrices and numbers for the transform bindings, and allocates
+//! their outputs through numpy
+//!
+//! Points and matrices are read as `np.asarray(obj, dtype=float64)` reads them, so every type
+//! v0.4.0 accepted converts the same way. Outputs come from `np.empty`, so an array too large
+//! to allocate raises MemoryError instead of aborting.
+//!
+//! Contains:
+//!     Points: a C-contiguous float64 array whose last axis holds x and y
+//!     points_of(): reads an array-like of points
+//!     empty_like_points(): allocates an output of the same shape as some points
+//!     matrix_of(): reads the rows a map uses from a 2-D matrix-like
+//!     matrix_array(): builds a 3x3 float64 array from a core matrix
+//!     real(): reads one real number, refusing text and other objects with SchemaError
+//!     pair(): reads a pair of real numbers, such as an anchor point
+//!     schema_error(): builds a SchemaError for a refused binding input
+
+use e8s_core::base::{CoreError, ErrorCode, ErrorKind};
+use e8s_core::geo::affine::{Matrix, matrix_shape_error};
+use e8s_core::geo::numeric::Point;
+use numpy::{PyArray1, PyArrayDyn, PyArrayMethods, PyUntypedArrayMethods};
+use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
+use pyo3::intern;
+use pyo3::prelude::*;
+use pyo3::types::{PyBytes, PyFloat, PyString, PyTuple};
+
+use crate::base::host::repr_of;
+use crate::errors::{loaded, to_py_err};
+
+const COORDINATES: usize = 2;
+const IDENTITY: Matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// A C-contiguous float64 array whose last axis holds x and y.
+pub struct Points<'py> {
+    /// The array, read without a copy when it was already C-contiguous float64.
+    pub array: Bound<'py, PyArrayDyn<f64>>,
+}
+
+impl Points<'_> {
+    /// Returns the array's shape.
+    pub fn shape(&self) -> Vec<usize> {
+        self.array.shape().to_vec()
+    }
+}
+
+/// Builds a SchemaError for a refused binding input.
+pub fn schema_error(py: Python<'_>, message: String, hint: &'static str, shown: String) -> PyErr {
+    let err = CoreError::new(ErrorKind::Schema, ErrorCode::Schema, message, hint)
+        .with_context("got", shown);
+    to_py_err(py, &err)
+}
+
+fn type_name(obj: &Bound<'_, PyAny>) -> String {
+    obj.get_type()
+        .name()
+        .map_or_else(|_| "?".to_owned(), |name| name.to_string())
+}
+
+fn shape_text(shape: &[usize]) -> String {
+    match shape {
+        [one] => format!("({one},)"),
+        _ => format!(
+            "({})",
+            shape
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+fn float_array<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyArrayDyn<f64>>> {
+    if let Ok(array) = obj.cast::<PyArrayDyn<f64>>() {
+        return Ok(array.clone());
+    }
+    let py = obj.py();
+    let numpy = loaded(py, "numpy")?;
+    let float64 = numpy.getattr(intern!(py, "float64"))?;
+    Ok(numpy
+        .call_method1(intern!(py, "asarray"), (obj, float64))?
+        .cast_into::<PyArrayDyn<f64>>()?)
+}
+
+/// Reads an array-like of points as `np.asarray(obj, dtype=float64)` does; its last axis must
+/// hold x and y.
+///
+/// # Errors
+///
+/// Returns a SchemaError for any other shape, and numpy's error for an object it cannot read.
+pub fn points_of<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Points<'py>> {
+    let py = obj.py();
+    let array = float_array(obj)?;
+    if array.shape().last() != Some(&COORDINATES) {
+        return Err(schema_error(
+            py,
+            format!(
+                "points must be an array whose last axis holds x and y, got shape {}",
+                shape_text(array.shape())
+            ),
+            "pass an (N, 2) array of points",
+            shape_text(array.shape()),
+        ));
+    }
+    if array.is_c_contiguous() {
+        return Ok(Points { array });
+    }
+    let copy = loaded(py, "numpy")?.call_method1(intern!(py, "ascontiguousarray"), (&array,))?;
+    Ok(Points {
+        array: copy.cast_into::<PyArrayDyn<f64>>()?,
+    })
+}
+
+/// Allocates an uninitialized float64 output with `shape` through `np.empty`.
+///
+/// # Errors
+///
+/// Returns numpy's MemoryError when the array cannot be allocated.
+pub fn empty_like_points<'py>(
+    py: Python<'py>,
+    shape: &[usize],
+) -> PyResult<Bound<'py, PyArrayDyn<f64>>> {
+    let numpy = loaded(py, "numpy")?;
+    let dims = PyTuple::new(py, shape)?;
+    Ok(numpy
+        .call_method1(intern!(py, "empty"), (dims,))?
+        .cast_into::<PyArrayDyn<f64>>()?)
+}
+
+/// Reads the first rows and columns of a 2-D matrix-like, padded from the identity; it must
+/// have at least `rows` rows and `columns` columns, or exactly 3 of each when `exact`.
+///
+/// # Errors
+///
+/// Returns a SchemaError for any other shape, and numpy's error for an object it cannot read.
+pub fn matrix_of(
+    obj: &Bound<'_, PyAny>,
+    rows: usize,
+    columns: usize,
+    exact: bool,
+) -> PyResult<Matrix> {
+    let array = float_array(obj)?;
+    let shape = array.shape().to_vec();
+    let fits = match shape.as_slice() {
+        [r, c] if exact => *r == 3 && *c == 3,
+        [r, c] => *r >= rows && *c >= columns,
+        _ => false,
+    };
+    if !fits {
+        let needs = match (exact, columns) {
+            (true, _) => "3x3",
+            (false, 3) => "2x3",
+            _ => "2x2",
+        };
+        return Err(to_py_err(
+            obj.py(),
+            &matrix_shape_error(&shape_text(&shape), needs),
+        ));
+    }
+    let view = array.try_readonly()?;
+    let view = view.as_array();
+    let mut m = IDENTITY;
+    for (i, row) in m.iter_mut().enumerate().take(shape[0]) {
+        for (j, cell) in row.iter_mut().enumerate().take(shape[1]) {
+            if let Some(value) = view.get([i, j]) {
+                *cell = *value;
+            }
+        }
+    }
+    Ok(m)
+}
+
+/// Builds a 3x3 float64 array from a core matrix.
+///
+/// # Errors
+///
+/// Returns numpy's error when the array cannot be built.
+pub fn matrix_array<'py>(py: Python<'py>, m: &Matrix) -> PyResult<Bound<'py, PyAny>> {
+    let flat: Vec<f64> = m.iter().flatten().copied().collect();
+    Ok(PyArray1::from_vec(py, flat).reshape([3, 3])?.into_any())
+}
+
+/// Reads one real number as `float(obj)` would for a number: ints, floats, bools, numpy
+/// scalars, Fractions and Decimals; text and other objects raise SchemaError naming `field`.
+///
+/// # Errors
+///
+/// Returns a SchemaError for text, an object that is not a real number, or an int too large
+/// for a float; other errors raised while converting come through as raised.
+pub fn real(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<f64> {
+    if let Ok(float) = obj.cast::<PyFloat>() {
+        return Ok(float.value());
+    }
+    let refused = |obj: &Bound<'_, PyAny>| {
+        schema_error(
+            obj.py(),
+            format!("{field} must be a real number, got {}", type_name(obj)),
+            "pass an int or a float",
+            repr_of(obj),
+        )
+    };
+    if obj.is_instance_of::<PyString>() || obj.is_instance_of::<PyBytes>() {
+        return Err(refused(obj));
+    }
+    obj.extract::<f64>().map_err(|err| {
+        let py = obj.py();
+        let conversion = err.is_instance_of::<PyTypeError>(py)
+            || err.is_instance_of::<PyValueError>(py)
+            || err.is_instance_of::<PyOverflowError>(py);
+        if conversion { refused(obj) } else { err }
+    })
+}
+
+/// Reads a pair of real numbers, such as an anchor point, from any iterable of two numbers.
+///
+/// # Errors
+///
+/// Returns a SchemaError when `obj` is not an iterable of exactly two real numbers.
+pub fn pair(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<Point> {
+    let not_pair = || {
+        schema_error(
+            obj.py(),
+            format!("{field} must be a pair of numbers, got {}", repr_of(obj)),
+            "pass a point as (x, y)",
+            repr_of(obj),
+        )
+    };
+    if let Ok(tuple) = obj.cast::<PyTuple>() {
+        if tuple.len() != COORDINATES {
+            return Err(not_pair());
+        }
+        return Ok([
+            real(&tuple.get_item(0)?, field)?,
+            real(&tuple.get_item(1)?, field)?,
+        ]);
+    }
+    let Ok(items) = obj.try_iter() else {
+        return Err(not_pair());
+    };
+    let mut values = Vec::with_capacity(COORDINATES);
+    for item in items.take(COORDINATES + 1) {
+        values.push(real(&item?, field)?);
+    }
+    match values.as_slice() {
+        [x, y] => Ok([*x, *y]),
+        _ => Err(not_pair()),
+    }
+}

@@ -5,15 +5,159 @@ test_transforms_core.py --- tests the rules the compiled core adds to affine map
 and snapping
 
 Contains:
+    test_regression_transforms_reject_nan_with_schema_error: refuses a NaN point, matrix entry,
+        angle, anchor or parameter with SchemaError instead of returning NaN
+    test_regression_transforms_refuse_infinite_inputs_with_schema_error: refuses an infinite
+        point, matrix entry, angle or parameter with SchemaError
+    test_regression_overflowing_transforms_raise_geometry_error: refuses a result that overflows
+        from finite inputs with GeometryError instead of returning infinity
+    test_regression_matrices_are_read_as_float_arrays: reads lists, tuples and arrays of any
+        real dtype as float64 matrices, and refuses other shapes with SchemaError
+    test_regression_points_of_another_shape_raise_schema_error: maps arrays whose last axis
+        holds x and y, and refuses any other shape with SchemaError
+    test_regression_matrix_numbers_must_be_real: refuses text and anchors that are not pairs
+        with SchemaError, and reads any real number as a float
+    test_huge_point_arrays_raise_memory_error: refuses an array too large to copy with
+        MemoryError, before reading a point
     test_pick_reports_options_in_python_order: names unknown options with Python's repr, sort
         order and close matches, from the core
 """
 
+from collections.abc import Callable
+from decimal import Decimal
+from fractions import Fraction
+
+import numpy as np
 import pytest
 
 from e8s._core import geo
-from e8s.core.errors import UnknownRefError
+from e8s.choreo import set_transforms
+from e8s.core.errors import GeometryError, SchemaError, UnknownRefError
+from e8s.core.util import approx_equal
+from e8s.geo import affine
 from e8s.geo.checks import pick
+from e8s.geo.curves import Segment
+
+NAN = float("nan")
+INF = float("inf")
+HUGE = 1e308
+POINTS = np.array([[0.0, 0.0], [3.0, 0.0], [0.0, -4.0]])
+NAN_POINTS = np.array([[NAN, 1.0], [2.0, 3.0]])
+NAN_MATRIX = np.array([[1.0, 0.0, NAN], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+NAN_LINEAR = np.array([[1.0, NAN, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+INF_MATRIX = np.array([[INF, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+IDENTITY = np.eye(3)
+HUGE_ROWS = 2**44
+
+
+def loose(function: Callable[..., object]) -> Callable[..., object]:
+    """Returns `function` typed to take any arguments, for calls that pass refused types."""
+    return function
+
+
+NAN_CALLS: list[Callable[[], object]] = [
+    lambda: affine.transform_points(NAN_POINTS, IDENTITY),
+    lambda: affine.transform_points(POINTS, NAN_MATRIX),
+    lambda: affine.is_similarity(NAN_LINEAR),
+    lambda: affine.transform_facing(30.0, NAN_LINEAR),
+    lambda: affine.transform_curve(Segment(a=(0, 0), b=(1, 2)), NAN_MATRIX),
+    lambda: affine.rotation_matrix(NAN, (0.0, 0.0)),
+    lambda: affine.rotation_matrix(30.0, (NAN, 0.0)),
+    lambda: affine.scale_matrix(NAN, 1.0, (0.0, 0.0)),
+    lambda: affine.mirror_matrix((NAN, 0.0), (1.0, 1.0)),
+    lambda: affine.skew_matrix(NAN, 0.0, (0.0, 0.0)),
+    lambda: affine.translation_matrix(NAN, 0.0),
+    lambda: set_transforms.rotate(POINTS, 30.0, about=(NAN, 0.0)),
+    lambda: set_transforms.scale(POINTS, NAN),
+]
+INFINITE_CALLS: list[Callable[[], object]] = [
+    lambda: affine.transform_points(np.array([[INF, 0.0]]), IDENTITY),
+    lambda: affine.transform_points(POINTS, INF_MATRIX),
+    lambda: affine.is_similarity(INF_MATRIX),
+    lambda: affine.transform_facing(INF, IDENTITY),
+    lambda: affine.rotation_matrix(INF, (0.0, 0.0)),
+    lambda: affine.skew_matrix(INF, 0.0, (0.0, 0.0)),
+]
+OVERFLOWING_CALLS: list[Callable[[], object]] = [
+    lambda: affine.transform_points(np.array([[HUGE, 1.0]]), affine.translation_matrix(HUGE, 0)),
+    lambda: affine.scale_matrix(HUGE, HUGE, (2.0, 2.0)),
+    lambda: set_transforms.shift(np.array([[HUGE, 1.0]]), HUGE, 0.0),
+    lambda: affine.transform_curve(
+        Segment(a=(1e6, 0), b=(0, 1)), affine.scale_matrix(1e304, 1e304, (0, 0))
+    ),
+]
+
+
+@pytest.mark.parametrize("call", NAN_CALLS)
+def test_regression_transforms_reject_nan_with_schema_error(call: Callable[[], object]) -> None:
+    """Refuses NaN anywhere at the core boundary; v0.4.0 returned NaN points or matrices."""
+    with pytest.raises(SchemaError):
+        call()
+
+
+@pytest.mark.parametrize("call", INFINITE_CALLS)
+def test_regression_transforms_refuse_infinite_inputs_with_schema_error(
+    call: Callable[[], object],
+) -> None:
+    """Refuses infinite inputs; v0.4.0 returned infinities or raised ValueError from math."""
+    with pytest.raises(SchemaError):
+        call()
+
+
+@pytest.mark.parametrize("call", OVERFLOWING_CALLS)
+def test_regression_overflowing_transforms_raise_geometry_error(call: Callable[[], object]) -> None:
+    """Refuses a result that overflows from finite inputs; v0.4.0 returned infinity."""
+    with pytest.raises(GeometryError, match="not finite"):
+        call()
+
+
+def test_regression_matrices_are_read_as_float_arrays() -> None:
+    """Reads any 2-D real matrix as float64; v0.4.0 refused lists and kept object dtypes."""
+    shifted = [[1, 0, 2], [0, 1, 3], [0, 0, 1]]
+    for matrix in (shifted, tuple(map(tuple, shifted)), np.array(shifted, dtype=object)):
+        mapped = np.asarray(loose(affine.transform_points)(POINTS, matrix))
+        assert mapped.dtype == np.float64
+        assert approx_equal(mapped, POINTS + np.array([2.0, 3.0]))
+    assert affine.is_similarity(np.eye(3, dtype=bool))
+    assert type(loose(affine.transform_points)(POINTS, np.ma.array(IDENTITY))) is np.ndarray
+    facing = loose(affine.transform_facing)(30.0, IDENTITY.tolist())
+    assert isinstance(facing, float)
+    assert approx_equal(facing, 30.0)
+    for bad in (np.eye(2), np.ones((3, 3, 3)), np.ones(3), 1.0):
+        with pytest.raises(SchemaError, match="matrix"):
+            loose(affine.transform_points)(POINTS, bad)
+
+
+def test_regression_points_of_another_shape_raise_schema_error() -> None:
+    """Maps (..., 2) arrays; v0.4.0 raised numpy's ValueError for other shapes."""
+    shift = affine.translation_matrix(1.0, 0.0)
+    assert affine.transform_points(np.zeros((2, 2, 2)), shift).shape == (2, 2, 2)
+    assert affine.transform_points(np.array([1.0, 2.0]), shift).tolist() == [2.0, 2.0]
+    assert affine.transform_points(np.zeros((0, 2)), shift).shape == (0, 2)
+    for points in (np.array(1.0), 1.0, None, np.ones((2, 3)), np.zeros(0)):
+        with pytest.raises(SchemaError, match="points"):
+            loose(affine.transform_points)(points, shift)
+
+
+def test_regression_matrix_numbers_must_be_real() -> None:
+    """Refuses text and anchors that are not pairs; v0.4.0 built string or object matrices."""
+    with pytest.raises(SchemaError, match="sx"):
+        loose(affine.scale_matrix)("2", 1, (0, 0))
+    with pytest.raises(SchemaError, match="dx"):
+        loose(affine.translation_matrix)("1", 0)
+    with pytest.raises(SchemaError, match="about"):
+        loose(affine.rotation_matrix)(30.0, (1, 2, 3))
+    half = np.asarray(loose(affine.scale_matrix)(Fraction(1, 2), np.True_, (0, 0)))
+    assert half[:2, :2].tolist() == [[0.5, 0.0], [0.0, 1.0]]
+    skewed = np.asarray(loose(affine.skew_matrix)(np.float32(45.0), Decimal(0), (0, 0)))
+    assert approx_equal(skewed[0, 1], 1.0)
+
+
+def test_huge_point_arrays_raise_memory_error() -> None:
+    """Refuses a 2**44-row array with MemoryError when its copy cannot be allocated."""
+    rows = np.broadcast_to(np.zeros(2), (HUGE_ROWS, 2))
+    with pytest.raises(MemoryError):
+        affine.transform_points(rows, IDENTITY)
 
 
 def test_pick_reports_options_in_python_order() -> None:

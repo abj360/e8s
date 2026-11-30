@@ -5,26 +5,43 @@ geo_transform_inputs.py --- parity cases for the errors and the inputs of affine
 transforms and snapping
 
 `transform_errors` compares every error a refused parameter raises (class, code, message, hint
-and context) with v0.4.0's. The two `is_similarity` cases are flipped ledger defects.
+and context) with v0.4.0's. The two `is_similarity` cases are flipped ledger defects, and the
+rest record intended differences: the core refuses NaN and infinite inputs with SchemaError and
+results that overflow with GeometryError, and reads matrices, points and numbers by one rule.
 
 Contains:
+    describe(): records an outcome: the error's class and code, or what came back
     transform_errors(): records the errors of refused transform, snap and pick parameters
     is_similarity_scaled_rotation(): asks whether scaled rotations are similarities
     is_similarity_small_anisotropy(): asks whether small non-uniform scales are similarities
+    affine_nan_inputs(): records what NaN points, matrix entries, angles and anchors raise
+    affine_non_finite(): records what infinite inputs and overflowing maps raise
+    affine_input_types(): records what each type of matrix, points and builder number gives
     INPUT_CASES: the cases above
 """
 
 import importlib
+import warnings
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 from fractions import Fraction
+from functools import partial
 from types import ModuleType
+from typing import Any
 
 import numpy as np
 from pydantic import JsonValue
 
 from tests.parity.cases import Case, Output
 
+NAN = float("nan")
+INF = float("inf")
+HUGE = 1e308
 POINTS = np.array([[0.0, 0.0], [3.0, 0.0], [0.0, -4.0]])
+NAN_POINTS = np.array([[NAN, 1.0], [2.0, 3.0]])
+NAN_MATRIX = np.array([[1.0, 0.0, NAN], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+NAN_LINEAR = np.array([[1.0, NAN, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+INF_MATRIX = np.array([[INF, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 SCALES = (1e3, 1e5, 1e8)
 ROTATION_DEG = 30.0
 SMALL_SCALES = ((1e-5, 2e-5), (1e-4, 1.5e-4), (1e-6, 1e-6 * 1.01))
@@ -36,6 +53,29 @@ def _error(error: Exception) -> dict[str, JsonValue]:
     if code is not None:
         record["code"] = code.value
     return record
+
+
+def describe(run: Callable[[], object]) -> JsonValue:
+    """Records an outcome: the error's class and code, or the type, dtype and shape returned.
+
+    Warnings are errors while `run` runs, so a warning is recorded as its class.
+
+    Args:
+        run: The call to make.
+
+    Returns:
+        record: `{"error"}` and, for an e8s error, `"code"`; else `{"ok"}` with the `"dtype"`
+            and `"shape"` of an array.
+    """
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = run()
+    except Exception as error:
+        return _error(error)
+    if isinstance(result, np.ndarray):
+        return {"ok": type(result).__name__, "dtype": str(result.dtype), "shape": [*result.shape]}
+    return {"ok": type(result).__name__}
 
 
 def _full(run: Callable[[], object]) -> JsonValue:
@@ -147,8 +187,133 @@ def is_similarity_small_anisotropy(e8s: ModuleType) -> Mapping[str, Output]:
     return {"similar": verdicts}
 
 
+# Any: the segment is a model of the e8s module under test.
+def _segment(e8s: ModuleType) -> Any:
+    return e8s.Segment(a=(0.0, 0.0), b=(1.0, 2.0))
+
+
+def _outcomes(key: str, runs: list[Callable[[], object]]) -> Mapping[str, Output]:
+    return {key: [describe(run) for run in runs]}
+
+
+def affine_nan_inputs(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records what NaN points, matrix entries, angles and anchors do to matrices and maps.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: One outcome per call.
+    """
+    p, m = POINTS, e8s.translation_matrix(1.0, 2.0)
+    runs: list[Callable[[], object]] = [
+        lambda: e8s.transform_points(NAN_POINTS, m),
+        lambda: e8s.transform_points(p, NAN_MATRIX),
+        lambda: e8s.is_similarity(NAN_LINEAR),
+        lambda: e8s.transform_facing(30.0, NAN_LINEAR),
+        lambda: e8s.transform_curve(_segment(e8s), NAN_MATRIX),
+        lambda: e8s.rotation_matrix(NAN, (0.0, 0.0)),
+        lambda: e8s.rotation_matrix(30.0, (NAN, 0.0)),
+        lambda: e8s.scale_matrix(NAN, 1.0, (0.0, 0.0)),
+        lambda: e8s.mirror_matrix((NAN, 0.0), (1.0, 1.0)),
+        lambda: e8s.skew_matrix(NAN, 0.0, (0.0, 0.0)),
+        lambda: e8s.translation_matrix(NAN, 0.0),
+        lambda: e8s.rotate(p, 30.0, about=(NAN, 0.0)),
+        lambda: e8s.scale(p, NAN),
+        lambda: e8s.move_to(p, "center", (NAN, 0.0)),
+        lambda: e8s.affine(p, [[1.0, 0.0, NAN], [0.0, 1.0, 0.0]]),
+    ]
+    return _outcomes("nan_inputs", runs)
+
+
+def affine_non_finite(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records what infinite inputs, and maps that overflow from finite ones, do.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: One outcome per call.
+    """
+    huge = np.array([[HUGE, 1.0]])
+    runs: list[Callable[[], object]] = [
+        lambda: e8s.transform_points(np.array([[INF, 0.0]]), np.eye(3)),
+        lambda: e8s.transform_points(huge, e8s.translation_matrix(HUGE, 0.0)),
+        lambda: e8s.transform_points(POINTS, INF_MATRIX),
+        lambda: e8s.is_similarity(INF_MATRIX),
+        lambda: e8s.transform_facing(INF, np.eye(3)),
+        lambda: e8s.rotation_matrix(INF, (0.0, 0.0)),
+        lambda: e8s.skew_matrix(INF, 0.0, (0.0, 0.0)),
+        lambda: e8s.scale_matrix(HUGE, HUGE, (2.0, 2.0)),
+        lambda: e8s.shift(huge, HUGE, 0.0),
+        lambda: e8s.transform_curve(
+            e8s.Segment(a=(1e6, 0.0), b=(0.0, 1.0)), e8s.scale_matrix(1e304, 1e304, (0.0, 0.0))
+        ),
+    ]
+    return _outcomes("non_finite", runs)
+
+
+def _matrix_runs(e8s: ModuleType) -> list[Callable[[], object]]:
+    m = np.eye(3)
+    matrices: list[object] = [
+        m.tolist(),
+        tuple(map(tuple, m)),
+        np.eye(2),
+        np.eye(4),
+        np.ones((3, 3, 3)),
+        np.ones(3),
+        m * (1 + 0j),
+        np.eye(3, dtype=bool),
+        np.eye(3, dtype=object),
+        np.ma.array(m),
+        np.eye(3, dtype=np.float32),
+        np.eye(3, dtype=np.int64),
+    ]
+    runs: list[Callable[[], object]] = []
+    for matrix in matrices:
+        runs += [
+            partial(e8s.transform_points, POINTS, matrix),
+            partial(e8s.is_similarity, matrix),
+            partial(e8s.transform_facing, 30.0, matrix),
+        ]
+    return runs
+
+
+def affine_input_types(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records what each type and shape of matrix, points and builder number gives.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: One outcome per call, warnings counted as errors.
+    """
+    points: list[object] = [
+        np.array(1.0), 1.0, None, np.ones((2, 3)), np.zeros(0), np.ones((2, 2, 2)),
+        [[1, 2]], [[Fraction(1, 2), 1]], [[Decimal("1.5"), 2]], np.array([[1 + 1j, 2]]),
+        [["a", "b"]], np.array([1.0, 2.0]), np.zeros((0, 2)),
+    ]  # fmt: skip
+    runs = _matrix_runs(e8s)
+    runs += [partial(e8s.transform_points, pts, np.eye(3)) for pts in points]
+    runs += [
+        lambda: e8s.scale_matrix("2", 1, (0, 0)),
+        lambda: e8s.translation_matrix("1", 0),
+        lambda: e8s.rotation_matrix("30", (0, 0)),
+        lambda: e8s.rotation_matrix(30, (1, 2, 3)),
+        lambda: e8s.rotation_matrix(30, [1, 2]),
+        lambda: e8s.rotation_matrix(30, np.array([1.0, 2.0])),
+        lambda: e8s.scale_matrix(Fraction(1, 2), np.True_, (0, 0)),
+        lambda: e8s.skew_matrix(np.float32(10.0), Decimal(5), (0, 0)),
+        lambda: e8s.translation_matrix(10**400, 0),
+    ]
+    return _outcomes("input_types", runs)
+
+
 INPUT_CASES = (
     Case(area="geo", name="transform_errors", run=transform_errors),
     Case(area="geo", name="is_similarity_scaled_rotation", run=is_similarity_scaled_rotation),
     Case(area="geo", name="is_similarity_small_anisotropy", run=is_similarity_small_anisotropy),
+    Case(area="geo", name="affine_nan_inputs", run=affine_nan_inputs),
+    Case(area="geo", name="affine_non_finite", run=affine_non_finite),
+    Case(area="geo", name="affine_input_types", run=affine_input_types),
 )

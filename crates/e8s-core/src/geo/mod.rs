@@ -1,9 +1,10 @@
 //! geo --- curves, shapes, regions, spacing and transforms of the `e8s.geo` package
 //!
 //! Contains:
+//!     affine: builds affine matrices and maps points, facings and curve frames through them
 //!     arc_length: the chord table that maps arc length to a curve's native parameter
 //!     build: converts the fields of each curve model into a curve
-//!     checks: the error of an unknown named option
+//!     checks: the input and result checks of transforms, and the unknown-option error
 //!     curve: the eleven curve kinds and their arc-length evaluation
 //!     errors: the GeometryError and ZeroLengthError values the curve core raises
 //!     flatten: approximates a curve by a polyline within a chord tolerance
@@ -19,6 +20,7 @@
 //!     text_layout: maps placed glyphs' strokes onto the stage plane, within the layout caps
 //!     text_matrix: the 3x3 affine products text layout builds, with numpy's error flags
 
+pub mod affine;
 pub mod arc_length;
 pub mod build;
 pub mod checks;

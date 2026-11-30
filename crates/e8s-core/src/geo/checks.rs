@@ -1,11 +1,23 @@
-//! checks --- the error of an unknown named option
+//! checks --- the input and result checks of affine maps, transforms and snapping, and the
+//! error of an unknown named option
+//!
+//! Every number a transform reads must be finite, so NaN and infinity are refused at the
+//! boundary with SchemaError; a result that overflows from finite inputs is refused with
+//! GeometryError.
 //!
 //! Contains:
 //!     Choice: one named option, its Python repr and its code points
+//!     require_finite_input(): refuses a NaN or infinite input number with SchemaError
+//!     require_finite_result(): refuses a result that is not finite with GeometryError
 //!     unknown_option(): reports a name that is not one of the options, with close matches
 
+use crate::base::numbers::py_float_repr;
 use crate::base::similar::close_matches;
-use crate::base::{CoreError, ErrorCode, ErrorKind};
+use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
+
+use super::errors::NON_FINITE_HINT;
+
+const NON_FINITE_INPUT_HINT: &str = "replace NaN and infinite values with finite numbers";
 
 /// One named option: its Python repr and its code points, which order and match it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,6 +26,44 @@ pub struct Choice {
     pub repr: String,
     /// The option's code points.
     pub code_points: Vec<u32>,
+}
+
+/// Refuses a NaN or infinite input number with a SchemaError naming `what`.
+///
+/// # Errors
+///
+/// Returns a SchemaError carrying `what` and the refused value as text.
+pub fn require_finite_input(what: &'static str, value: f64) -> CoreResult<f64> {
+    if value.is_finite() {
+        return Ok(value);
+    }
+    let shown = py_float_repr(value);
+    Err(CoreError::new(
+        ErrorKind::Schema,
+        ErrorCode::Schema,
+        format!("{what} must be finite numbers, got {shown}"),
+        NON_FINITE_INPUT_HINT,
+    )
+    .with_context("what", what)
+    .with_context("value", shown))
+}
+
+/// Refuses a result that is not finite with a GeometryError naming `what`.
+///
+/// # Errors
+///
+/// Returns a GeometryError carrying `what`.
+pub fn require_finite_result(what: &'static str, value: f64) -> CoreResult<f64> {
+    if value.is_finite() {
+        return Ok(value);
+    }
+    Err(CoreError::new(
+        ErrorKind::Geometry,
+        ErrorCode::Geometry,
+        format!("{what} are not finite: the result is not finite"),
+        NON_FINITE_HINT,
+    )
+    .with_context("what", what))
 }
 
 fn listed(reprs: impl Iterator<Item = String>) -> String {
@@ -57,6 +107,22 @@ mod tests {
             repr: format!("'{text}'"),
             code_points: text.chars().map(u32::from).collect(),
         }
+    }
+
+    #[test]
+    fn finite_inputs_pass_and_others_are_schema_errors() {
+        assert_eq!(require_finite_input("points", 1.5), Ok(1.5));
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let err = require_finite_input("points", bad).err();
+            assert_eq!(err.map(|e| e.kind()), Some(ErrorKind::Schema));
+        }
+    }
+
+    #[test]
+    fn non_finite_results_are_geometry_errors() {
+        let err = require_finite_result("mapped points", f64::INFINITY).err();
+        assert_eq!(err.map(|e| e.kind()), Some(ErrorKind::Geometry));
+        assert_eq!(require_finite_result("mapped points", -2.0), Ok(-2.0));
     }
 
     #[test]
