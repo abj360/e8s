@@ -30,8 +30,8 @@ Contains:
 import gc
 import tracemalloc
 import weakref
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 import pytest
 
@@ -211,9 +211,15 @@ def test_regression_a_derived_show_keeps_the_seeds_after_the_loaded_one_is_dropp
     assert repo._decode_cache.seeded_nbytes > TINY_BUDGET
     lookup = DecodeCache.get_or_decode
 
-    def collecting(self: DecodeCache, *args: Any) -> Any:
+    def collecting(
+        self: DecodeCache,
+        path: str,
+        digest: str,
+        decode: Callable[[], object],
+        weight: Callable[[], int | None] | None = None,
+    ) -> object:
         gc.collect()
-        return lookup(self, *args)
+        return lookup(self, path, digest, decode, weight)
 
     monkeypatch.setattr(DecodeCache, "get_or_decode", collecting)
     before = repo._decode_cache.misses
