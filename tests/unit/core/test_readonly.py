@@ -125,3 +125,23 @@ def test_read_only_map_refuses_an_unhashable_key_as_a_dict_does() -> None:
         _ = unhashable in table
     with pytest.raises(TypeError):
         table.get(cast(str, unhashable))
+
+
+@pytest.mark.parametrize(
+    ("other", "is_equal"),
+    [
+        ({"a": 1, "b": 2}, True),
+        ({"b": 2, "a": 1}, True),
+        ({"a": 1, "b": 3}, False),
+        ({"a": 1}, False),
+        ({"a": 1, "b": 2, "c": 3}, False),
+    ],
+    ids=["same", "reordered", "one_value_changed", "key_missing", "key_extra"],
+)
+def test_read_only_map_compares_values_as_well_as_keys(
+    other: dict[str, int], *, is_equal: bool
+) -> None:
+    table = ReadOnlyMap({"a": 1, "b": 2})
+    for same in (other, ReadOnlyMap(other), MappingProxyType(other)):
+        assert (table == same) is is_equal
+        assert (table != same) is not is_equal
