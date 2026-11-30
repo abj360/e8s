@@ -9,6 +9,7 @@
 //!     Points: a C-contiguous float64 array whose last axis holds x and y
 //!     points_of(): reads an array-like of points
 //!     empty_like_points(): allocates an output of the same shape as some points
+//!     scratch(): allocates a 1-D scratch buffer through numpy
 //!     matrix_of(): reads the rows a map uses from a 2-D matrix-like
 //!     matrix_array(): builds a 3x3 float64 array from a core matrix
 //!     real(): reads one real number, or an array of one, refusing text and other objects
@@ -19,7 +20,7 @@
 use e8s_core::base::{ContextValue, CoreError, ErrorCode, ErrorKind};
 use e8s_core::geo::affine::{Matrix, matrix_shape_error};
 use e8s_core::geo::numeric::Point;
-use numpy::{PyArray1, PyArrayDyn, PyArrayMethods, PyUntypedArray, PyUntypedArrayMethods};
+use numpy::{Element, PyArray1, PyArrayDyn, PyArrayMethods, PyUntypedArray, PyUntypedArrayMethods};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -126,6 +127,24 @@ pub fn empty_like_points<'py>(
     Ok(numpy
         .call_method1(intern!(py, "empty"), (dims,))?
         .cast_into::<PyArrayDyn<f64>>()?)
+}
+
+/// Allocates an uninitialized 1-D scratch buffer of `len` items of numpy dtype `dtype` through
+/// `np.empty`, so a buffer that does not fit raises MemoryError instead of aborting.
+///
+/// # Errors
+///
+/// Returns numpy's MemoryError when the buffer cannot be allocated.
+pub fn scratch<'py, T: Element>(
+    py: Python<'py>,
+    len: usize,
+    dtype: &str,
+) -> PyResult<Bound<'py, PyArray1<T>>> {
+    let numpy = loaded(py, "numpy")?;
+    let kind = numpy.getattr(dtype)?;
+    Ok(numpy
+        .call_method1(intern!(py, "empty"), ((len,), kind))?
+        .cast_into::<PyArray1<T>>()?)
 }
 
 /// Reads the first rows and columns of a 2-D matrix-like, padded from the identity; it must

@@ -18,9 +18,9 @@ use std::cmp::Ordering;
 use crate::base::CoreResult;
 
 use super::checks::{require_finite_input, require_finite_result};
-use super::font_strokes::pairwise_sum;
-use super::numeric::linspace;
-use super::transform::MOVE_TOL;
+use super::font_strokes::pairwise_sum_by;
+use super::numeric::linspace_value;
+use super::transform::{MOVE_TOL, short_scratch};
 
 /// The nudge, in grid steps, that keeps a value within rounding of a grid line on it.
 pub const SNAP_EPS: f64 = 1e-9;
@@ -151,7 +151,7 @@ pub fn align_points(
         return Ok(());
     }
     let value = match target {
-        AlignTarget::Mean => pairwise_sum(&column(coords, axis).collect::<Vec<_>>()) / count as f64,
+        AlignTarget::Mean => pairwise_sum_by(count, &|i| coords[2 * i + axis]) / count as f64,
         AlignTarget::Min => extreme(coords, axis, f64::min).unwrap_or(0.0),
         AlignTarget::Max => extreme(coords, axis, f64::max).unwrap_or(0.0),
         AlignTarget::Value(value) => require_finite_input("value", value)?,
@@ -164,16 +164,19 @@ pub fn align_points(
 
 /// Evens points out along coordinate `axis` from `start` to `end`, which default to the
 /// current extremes; the points keep their order on that axis, ties their input order.
+/// `order` is scratch of one index per point, which the caller allocates; an in-place sort by
+/// value, then index, gives a stable sort's order with no buffer.
 ///
 /// # Errors
 ///
 /// Returns a SchemaError for a NaN or infinite input, and a GeometryError for a spacing that
-/// overflows.
+/// overflows or an `order` shorter than the points.
 pub fn distribute_points(
     coords: &[f64],
     axis: usize,
     start: Option<f64>,
     end: Option<f64>,
+    order: &mut [usize],
     out: &mut [f64],
 ) -> CoreResult<()> {
     require_points(coords)?;
@@ -190,15 +193,23 @@ pub fn distribute_points(
         Some(value) => require_finite_input("end", value)?,
         None => extreme(coords, axis, f64::max).unwrap_or(0.0),
     };
-    let values: Vec<f64> = column(coords, axis).collect();
-    let mut order: Vec<usize> = (0..count).collect();
-    order.sort_by(|a, b| {
-        values[*a]
-            .partial_cmp(&values[*b])
+    let given = order.len();
+    let order = order
+        .get_mut(..count)
+        .ok_or_else(|| short_scratch(count, given))?;
+    for (index, slot) in order.iter_mut().enumerate() {
+        *slot = index;
+    }
+    let value = |index: usize| coords[2 * index + axis];
+    order.sort_unstable_by(|a, b| {
+        value(*a)
+            .partial_cmp(&value(*b))
             .unwrap_or(Ordering::Equal)
+            .then(a.cmp(b))
     });
-    for (index, value) in order.into_iter().zip(linspace(lo, hi, count)) {
-        out[2 * index + axis] = require_finite_result(SNAPPED, value)?;
+    for (rank, index) in order.iter().enumerate() {
+        let spread = linspace_value(lo, hi, count, rank);
+        out[2 * index + axis] = require_finite_result(SNAPPED, spread)?;
     }
     Ok(())
 }
@@ -250,15 +261,17 @@ mod tests {
 
     #[test]
     fn distribute_keeps_order_and_ties() -> CoreResult<()> {
-        let mut out = [0.0; 8];
-        distribute_points(
-            &[4.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 9.0],
-            0,
-            None,
-            None,
-            &mut out,
-        )?;
+        let (mut out, mut order) = ([0.0; 8], [0; 4]);
+        let coords = [4.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 9.0];
+        distribute_points(&coords, 0, None, None, &mut order, &mut out)?;
         assert_eq!(out, [4.0, 0.0, 0.0, 0.0, 4.0 / 3.0, 0.0, 8.0 / 3.0, 9.0]);
         Ok(())
+    }
+
+    #[test]
+    fn distribute_refuses_a_short_order() {
+        let (mut out, mut order) = ([0.0; 4], [0; 1]);
+        let err = distribute_points(&[1.0, 0.0, 0.0, 0.0], 0, None, None, &mut order, &mut out);
+        assert!(err.is_err_and(|e| e.message().contains("needs 2 scratch values, got 1")));
     }
 }

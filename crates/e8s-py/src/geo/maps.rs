@@ -19,18 +19,27 @@ use e8s_core::geo::snapping::{
     self as snapping, AlignTarget, SNAP_EPS, SnapMode, align_points as align,
     distribute_points as distribute,
 };
-use e8s_core::geo::transform::{self as transform, Contraction, MOVE_TOL};
+use e8s_core::geo::transform::{
+    self as transform, Contraction, MOVE_TOL, RESPACE_SCRATCH_PER_POINT,
+};
 use numpy::{PyArrayDyn, PyArrayMethods};
 use pyo3::prelude::*;
 use pyo3::types::PyString;
 
-use super::arrays::{Points, context_of, empty_like_points, pair, points_of, real, schema_error};
+use super::arrays::{
+    Points, context_of, empty_like_points, pair, points_of, real, schema_error, scratch,
+};
 use super::checks::choose;
 use crate::errors::guard;
 
 const MODES: [&str; 3] = ["round", "floor", "ceil"];
 const AXES: [&str; 3] = ["x", "y", "xy"];
 const STATS: [&str; 3] = ["mean", "min", "max"];
+
+/// Returns how many points an array of points holds: its size over its two coordinates.
+fn point_count(points: &Points<'_>) -> usize {
+    points.shape().iter().product::<usize>() / 2
+}
 
 /// Runs a core map from the points' coordinates into a new array of the same shape.
 fn mapped<'py, T>(
@@ -110,9 +119,29 @@ fn respace_points<'py>(
 ) -> PyResult<Bound<'py, PyArrayDyn<f64>>> {
     let interval = real(interval, "interval")?;
     let points = points_of(points)?;
-    let run =
-        |coords: &[f64], out: &mut [f64]| transform::respace_points(coords, interval, share, out);
-    Ok(mapped(&points, "respace_points", run)?.0)
+    let count = point_count(&points);
+    let py = points.array.py();
+    let out = empty_like_points(py, &points.shape())?;
+    let buffer = scratch::<f64>(
+        py,
+        RESPACE_SCRATCH_PER_POINT.saturating_mul(count),
+        "float64",
+    )?;
+    {
+        let source = points.array.try_readonly()?;
+        let mut target = out.try_readwrite()?;
+        let mut work = buffer.try_readwrite()?;
+        let (coords, slots, temp) = (
+            source.as_slice()?,
+            target.as_slice_mut()?,
+            work.as_slice_mut()?,
+        );
+        guard(
+            "respace_points",
+            AssertUnwindSafe(|| transform::respace_points(coords, interval, share, temp, slots)),
+        )?;
+    }
+    Ok(out)
 }
 
 /// Blends two equal-length point sets: `u = 0` gives `a`, `u = 1` gives `b`.
@@ -218,8 +247,24 @@ fn distribute_points<'py>(
     let start = start.map(|v| real(v, "start")).transpose()?;
     let end = end.map(|v| real(v, "end")).transpose()?;
     let points = points_of(points)?;
-    let run = |coords: &[f64], out: &mut [f64]| distribute(coords, axis, start, end, out);
-    Ok(mapped(&points, "distribute_points", run)?.0)
+    let py = points.array.py();
+    let out = empty_like_points(py, &points.shape())?;
+    let buffer = scratch::<usize>(py, point_count(&points), "uintp")?;
+    {
+        let source = points.array.try_readonly()?;
+        let mut target = out.try_readwrite()?;
+        let mut work = buffer.try_readwrite()?;
+        let (coords, slots, order) = (
+            source.as_slice()?,
+            target.as_slice_mut()?,
+            work.as_slice_mut()?,
+        );
+        guard(
+            "distribute_points",
+            AssertUnwindSafe(|| distribute(coords, axis, start, end, order, slots)),
+        )?;
+    }
+    Ok(out)
 }
 
 /// Adds the point maps and their constants to `e8s._core.geo`.
