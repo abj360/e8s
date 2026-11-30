@@ -53,7 +53,7 @@ dependencies = [
 
 [[package]]
 name = "e8s-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "libm",
  "sha2",
@@ -61,7 +61,7 @@ dependencies = [
 
 [[package]]
 name = "e8s-py"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "e8s-core",
  "numpy",
@@ -71,7 +71,7 @@ dependencies = [
 
 [[package]]
 name = "e8s-wasm"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "e8s-core",
 ]
