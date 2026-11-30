@@ -435,7 +435,6 @@ class FileBackend:
                 remove_lost_record(self._record_path(show_id, revision.id), winner, revision.id)
                 raise
             self._remember(show_id, seq, revision.id)
-            self._trees.remember(show_id, revision.id, tree)
 
     def _require_unsent_blobs(
         self, show_id: str, parent: str, tree: Mapping[str, str], blobs: Mapping[str, bytes]

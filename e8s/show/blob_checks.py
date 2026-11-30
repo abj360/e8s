@@ -4,7 +4,7 @@ blob_checks.py --- the layout-2 file backend's checks on stored blobs: verified 
 Contains:
     verified_blob(): reads a stored blob, raising CORRUPT unless its bytes hash to its file name
     stored_blob(): returns the verified bytes of a blob a read names by its digest
-    RememberedTrees: remembers the blob digests of the last tree a backend read or landed, per show
+    RememberedTrees: remembers the blob digests of the last tree a backend read, per show
     RememberedTrees.remember(): records a landed revision's tree digests for its show
     RememberedTrees.digests(): returns a landed revision's tree digests, reading them if not known
     require_unsent_blobs(): requires every tree blob a commit does not send to be stored for the
@@ -33,12 +33,14 @@ REMEMBERED_SHOWS = 4
 
 
 class RememberedTrees:
-    """Remembers the blob digests of the last tree a backend read or landed, for a few shows.
+    """Remembers the blob digests of the last tree a backend read, for a few shows.
 
     A landed revision's record never changes, and the backend verifies it when it reads it, so
-    the digests of a tree it read or wrote are what the record holds. A commit then reads its
-    parent's record only when the parent is not the last revision the backend saw for the show.
-    Memory: one frozenset of digests per show, for the `max_shows` shows seen last.
+    the digests of a tree it read are what the record holds. A transaction reads its parent's
+    tree, then commits; the commit reads the parent's record again only when the parent is not
+    the last tree the backend read for the show. A landing is not remembered, so a caller that
+    commits without reading the tree first has the record read at that commit.
+    Memory: one frozenset of digests per show, for the `max_shows` shows read last.
     """
 
     def __init__(self, max_shows: int = REMEMBERED_SHOWS) -> None:

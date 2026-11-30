@@ -10,6 +10,8 @@ tree the backend last read or landed for the show, and its record is read only o
 Contains:
     test_regression_commit_after_reading_its_parent_reads_no_record: a commit right after the
         backend read the head and its tree reads no record; one that read only the head reads one
+    test_commit_after_landing_its_parent_reads_the_record: a landing is not remembered, so a
+        backend that read no tree reads the parent's record at its next commit
     test_blob_of_another_show_is_refused_after_reading_that_show: digests remembered for one
         show never let another show's commit name a blob it does not store
     test_blob_stored_by_no_revision_is_refused_after_a_tree_read: a tree naming a blob neither
@@ -81,6 +83,24 @@ def test_regression_commit_after_reading_its_parent_reads_no_record(
         backend.commit(SHOW_A, revision, new_tree, {digest(data): data})
         assert reads.count(first.id) == (0 if has_read_parent else 1)
         assert backend.tree(SHOW_A, revision.id) == new_tree
+
+
+def test_commit_after_landing_its_parent_reads_the_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = FileBackend(tmp_path)
+    first = _landed(backend, SHOW_A, b"one")
+    record = FileBackend._record
+    reads: list[str] = []
+
+    def counted(backend: FileBackend, show_id: str, revision: str) -> Record:
+        reads.append(revision)
+        return record(backend, show_id, revision)
+
+    monkeypatch.setattr(FileBackend, "_record", counted)
+    tree = {FIRST: digest(b"one"), SECOND: digest(b"two")}
+    backend.commit(SHOW_A, _child(first, tree), tree, {digest(b"two"): b"two"})
+    assert reads.count(first.id) == 1
 
 
 def test_blob_of_another_show_is_refused_after_reading_that_show(tmp_path: Path) -> None:
