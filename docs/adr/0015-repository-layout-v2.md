@@ -969,19 +969,24 @@ still runs on every save; what changed is how much of the show each one walks ag
   transition key check already was. The cast check is cached per set by identity: a set keeps
   an `IdentityMemo`, a weak reference to the cast object it last passed against, and skips its
   walk for that very cast; another cast object, equal or not, walks it again. Sets and casts
-  are frozen, so the answer cannot go stale. The memo keeps nothing alive and starts empty in
-  every copy, deep copy and pickle, so no copy carries an answer it never checked.
+  are frozen, so the answer cannot go stale. The memo keeps nothing alive. A deep copy, a
+  pickle, `replace()` and the library's `model_copy()` start with an empty memo; a plain
+  `copy.copy` of a set, and pydantic's `BaseModel.model_copy` called past the library's
+  override, share the memo object with the original, which is harmless, since their fields
+  are the original's.
 - **A transaction diffs only the paths it names.** A path the changes do not name keeps its
   digest, so the changed paths are the named paths whose digest differs; the transaction
   lists those and passes them to `require_valid_digests`, which diffs whole trees only when no
   caller names them.
 - **A file commit reuses the parent tree its backend just read.** `FileBackend` remembers the
-  digests of the last tree it read or landed, per show (`RememberedTrees`, four shows), and
-  reads the parent's record for the unsent-blob check only when the parent is not that
-  revision. A landed record never changes and is verified when read. Every blob outside those
-  digests is still freshened and verified. Damage to the parent's record that lands between
-  the transaction's tree read and its commit is now found by `fsck` and the next read, not by
-  that commit; the new revision's record holds its whole tree and needs nothing of the parent's.
+  digests of the last tree it read, per show (`RememberedTrees`, four shows), and reads the
+  parent's record for the unsent-blob check only when the parent is not that revision. A
+  landing is not remembered. A landed record never changes and is verified when read. Every
+  blob outside those digests is still freshened and verified. Damage to the parent's record
+  that lands after the backend last read that tree is now found by `fsck` and the next read,
+  not by the commit: through a repository, that read is the transaction's own, moments before
+  its commit; a direct `FileBackend` caller that read the tree earlier widens the window to
+  that read. The new revision's record holds its whole tree and needs nothing of the parent's.
 - **Constant factors.** `ReadOnlyMap` answers `in`, `get`, `keys`, `items`, `values` and `==`
   from its dict instead of `Mapping`'s per-key `__getitem__`; the stale-form check reads the
   form a member stands on from the set's spot index; a commit's 6,000 blob digests are matched
