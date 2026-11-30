@@ -32,6 +32,8 @@ Contains:
         load_show_at of an older revision and put back into the head show lands as a new
         revision whose tree equals a fresh encode
     test_encode_documents_returns_only_the_named_documents: picks documents out of their groups
+    test_each_probe_names_the_key_and_sources_of_the_group_it_builds: a probe's key and
+        sources are the built group's, for every kind of group, whole or named paths only
     test_loaded_show_edited_at_one_spot_encodes_only_the_edited_set_documents: a show loaded
         through a fresh workspace and edited at one spot encodes only that set's documents; a
         save through another workspace, which decodes the base itself, also encodes the base
@@ -57,7 +59,7 @@ from e8s.choreo.form_ops import edit
 from e8s.choreo.models import PlacementPatch
 from e8s.core.caps import MAX_SETS
 from e8s.show import document_grouping
-from e8s.show.document_grouping import MAX_SHOW_GROUPS, document_groups
+from e8s.show.document_grouping import MAX_SHOW_GROUPS, document_groups, group_probes
 from e8s.show.document_paths import SHEET_DOC, forms_doc, paths_doc, role_docs, set_doc
 from e8s.show.document_repository import encode_cache_of
 from e8s.show.documents import decode_show, dump_json, encode_documents, encode_show
@@ -401,3 +403,18 @@ def test_regression_seeding_reads_the_forms_document_a_set_is_relisted_from() ->
     assert "unlisted" in next(s for s in decoded.sets if s.id == owner.id).forms
     cache.seed(decoded, relisted, _digests(relisted))
     assert _rebuilt(cache, decoded, relisted) == encode_show(decoded)
+
+
+@pytest.mark.parametrize("seed", [1, 7])
+def test_each_probe_names_the_key_and_sources_of_the_group_it_builds(seed: int) -> None:
+    show = seeded_show(seed, 6, 4)
+    named = sorted(encode_show(show))[::3]
+    for only in (None, named):
+        probes = group_probes(show, only=only)
+        kinds = {probe.key[0] for probe in probes if isinstance(probe.key, tuple)}
+        assert only is not None or {"set", "forms", "paths"} <= kinds
+        for probe in probes:
+            group = probe.build()
+            assert probe.key == group.key
+            assert all(a is b for a, b in zip(probe.sources, group.sources, strict=True))
+            assert probe.is_weakly_held is group.is_weakly_held

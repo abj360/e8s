@@ -173,22 +173,34 @@ def _model_groups(
     return groups
 
 
+def _set_group_key(current: Set, folder: str) -> Hashable:
+    return (SET_GROUP, folder, id(current))
+
+
+def _forms_group_key(found: tuple[Form, ...], folder: str) -> Hashable:
+    return (FORMS_GROUP, folder, tuple(map(id, found)))
+
+
+def _paths_group_key(spec: TransitionSpec, folders: tuple[str, str]) -> Hashable:
+    return (PATHS_GROUP, folders, id(spec))
+
+
 def _set_group(current: Set, folder: str) -> DocumentGroup:
     paths = (set_doc(folder), *role_docs(folder))
     encode = partial(_dump_set, current)
-    key = (SET_GROUP, folder, id(current))
+    key = _set_group_key(current, folder)
     return DocumentGroup(key, (current,), paths, encode, reads=(forms_doc(folder),))
 
 
 def _forms_group(found: tuple[Form, ...], folder: str) -> DocumentGroup:
-    key = (FORMS_GROUP, folder, tuple(map(id, found)))
+    key = _forms_group_key(found, folder)
     return DocumentGroup(key, found, (forms_doc(folder),), partial(_dump_models, found))
 
 
 def _transition_group(spec: TransitionSpec, folders: tuple[str, str]) -> DocumentGroup:
     """Groups a transition's paths; decoding gives them the destination set's counts."""
     encode = partial(_dump_model, spec)
-    key = (PATHS_GROUP, folders, id(spec))
+    key = _paths_group_key(spec, folders)
     return DocumentGroup(key, (spec,), (paths_doc(folders),), encode, (repr(spec.counts),))
 
 
@@ -205,11 +217,11 @@ def _set_probes(
     probes: list[GroupProbe] = []
     for current in owners:
         folder = keys[current.id]
-        key = (SET_GROUP, folder, id(current))
+        key = _set_group_key(current, folder)
         probes.append(GroupProbe(key, (current,), partial(_set_group, current, folder)))
         found = tuple(forms.get(current.id, ()))
         if found:
-            forms_key = (FORMS_GROUP, folder, tuple(map(id, found)))
+            forms_key = _forms_group_key(found, folder)
             probes.append(GroupProbe(forms_key, found, partial(_forms_group, found, folder)))
     return probes
 
@@ -224,7 +236,7 @@ def _transition_probes(
     for spec in show.transitions:
         folders = (keys[spec.id[0]], keys[spec.id[1]])
         if only is None or paths_doc(folders) in only:
-            key = (PATHS_GROUP, folders, id(spec))
+            key = _paths_group_key(spec, folders)
             probes.append(GroupProbe(key, (spec,), partial(_transition_group, spec, folders)))
     return probes
 
