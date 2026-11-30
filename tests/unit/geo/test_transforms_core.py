@@ -17,6 +17,10 @@ Contains:
         holds x and y, and refuses any other shape with SchemaError
     test_regression_matrix_numbers_must_be_real: refuses text and anchors that are not pairs
         with SchemaError, and reads any real number as a float
+    test_regression_point_maps_read_any_real_number: expands and contracts by a Fraction as by
+        a float, instead of raising UFuncTypeError
+    test_regression_respace_without_a_direction_raises_geometry_error: refuses spots whose
+        pieces are all too short to give a direction, instead of raising StopIteration
     test_huge_point_arrays_raise_memory_error: refuses an array too large to copy with
         MemoryError, before reading a point
     test_pick_reports_options_in_python_order: names unknown options with Python's repr, sort
@@ -34,7 +38,7 @@ from e8s._core import geo
 from e8s.choreo import set_transforms
 from e8s.core.errors import GeometryError, SchemaError, UnknownRefError
 from e8s.core.util import approx_equal
-from e8s.geo import affine
+from e8s.geo import affine, transforms
 from e8s.geo.checks import pick
 from e8s.geo.curves import Segment
 
@@ -47,6 +51,7 @@ NAN_MATRIX = np.array([[1.0, 0.0, NAN], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 NAN_LINEAR = np.array([[1.0, NAN, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 INF_MATRIX = np.array([[INF, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 IDENTITY = np.eye(3)
+TOO_SHORT = np.array([[i * 4e-13, 0.0] for i in range(5)])
 HUGE_ROWS = 2**44
 
 
@@ -69,6 +74,9 @@ NAN_CALLS: list[Callable[[], object]] = [
     lambda: affine.translation_matrix(NAN, 0.0),
     lambda: set_transforms.rotate(POINTS, 30.0, about=(NAN, 0.0)),
     lambda: set_transforms.scale(POINTS, NAN),
+    lambda: set_transforms.expand(POINTS, NAN),
+    lambda: set_transforms.set_interval(POINTS, NAN),
+    lambda: transforms.interpolate_forms(NAN_POINTS, NAN_POINTS[::-1], 0.5),
 ]
 INFINITE_CALLS: list[Callable[[], object]] = [
     lambda: affine.transform_points(np.array([[INF, 0.0]]), IDENTITY),
@@ -77,6 +85,7 @@ INFINITE_CALLS: list[Callable[[], object]] = [
     lambda: affine.transform_facing(INF, IDENTITY),
     lambda: affine.rotation_matrix(INF, (0.0, 0.0)),
     lambda: affine.skew_matrix(INF, 0.0, (0.0, 0.0)),
+    lambda: set_transforms.expand(POINTS, INF),
 ]
 OVERFLOWING_CALLS: list[Callable[[], object]] = [
     lambda: affine.transform_points(np.array([[HUGE, 1.0]]), affine.translation_matrix(HUGE, 0)),
@@ -151,6 +160,21 @@ def test_regression_matrix_numbers_must_be_real() -> None:
     assert half[:2, :2].tolist() == [[0.5, 0.0], [0.0, 1.0]]
     skewed = np.asarray(loose(affine.skew_matrix)(np.float32(45.0), Decimal(0), (0, 0)))
     assert approx_equal(skewed[0, 1], 1.0)
+
+
+def test_regression_point_maps_read_any_real_number() -> None:
+    """Reads a Fraction distance as a float; v0.4.0 raised UFuncTypeError for it."""
+    about = (0.0, 0.0)
+    grown = loose(set_transforms.expand)(POINTS, Fraction(1, 2), about=about)
+    assert approx_equal(np.asarray(grown), set_transforms.expand(POINTS, 0.5, about=about))
+    shrunk = loose(set_transforms.contract)(POINTS, Fraction(1, 2), about=about)
+    assert approx_equal(np.asarray(shrunk), set_transforms.contract(POINTS, 0.5, about=about))
+
+
+def test_regression_respace_without_a_direction_raises_geometry_error() -> None:
+    """Refuses spots with no piece over 1e-12 m; v0.4.0 raised a bare StopIteration."""
+    with pytest.raises(GeometryError, match="direction"):
+        set_transforms.set_interval(TOO_SHORT, 1.0)
 
 
 def test_huge_point_arrays_raise_memory_error() -> None:

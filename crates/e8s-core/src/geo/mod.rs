@@ -19,6 +19,7 @@
 //!     text: the built-in single-stroke simplex font
 //!     text_layout: maps placed glyphs' strokes onto the stage plane, within the layout caps
 //!     text_matrix: the 3x3 affine products text layout builds, with numpy's error flags
+//!     transform: pushes points along rays, respaces them along a polyline and blends them
 
 pub mod affine;
 pub mod arc_length;
@@ -38,3 +39,4 @@ pub mod svg_tokens;
 pub mod text;
 pub mod text_layout;
 pub mod text_matrix;
+pub mod transform;

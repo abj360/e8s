@@ -4,7 +4,8 @@ transforms.py --- moves, turns, resizes, mirrors and snaps points and curves
 Every transform takes `Points` (N, 2) or a curve and returns the same kind; point-wise maps
 (expand, snap, align) move a curve's defining points, or a dense polyline when the curve has
 none. Affine maps come from `e8s.geo.affine`; a `Set` moves through `e8s.choreo.set_transforms`.
-Grid snapping, align and distribute live in `e8s.geo.snapping` and are re-exported here.
+Grid snapping, align and distribute live in `e8s.geo.snapping` and are re-exported here. The
+matrices and the point maps' numeric work come from the compiled core.
 
 Contains:
     Anchor: names the box anchors move_to accepts
@@ -29,15 +30,23 @@ Contains:
     mirror_line(): builds the matrix of a named or two-point mirror line
     affine_matrix(): checks a 2x3 or 3x3 matrix and returns it as 3x3
     snap(), align(), distribute(): re-exported from e8s.geo.snapping
+    push_radially(), respace_points(), blend_points(), linear_det(), MOVE_TOL: the core's
+        point maps, determinant and point tolerance, used above
 """
 
 import math
 from collections.abc import Callable
+from functools import partial
 from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
 
+from e8s._core.geo import MOVE_TOL as MOVE_TOL
+from e8s._core.geo import blend_points as blend_points
+from e8s._core.geo import linear_det as linear_det
+from e8s._core.geo import push_radially as push_radially
+from e8s._core.geo import respace_points as respace_points
 from e8s.core.errors import GeometryError, SpacingError
 from e8s.core.types import Degrees, Meters, Point, Points
 from e8s.core.util import as_points
@@ -108,7 +117,6 @@ BOX_ANCHORS: dict[str, tuple[float, float]] = {
 }
 CENTROID = "centroid"
 INTERVAL_ANCHORS = {"start": 0.0, "center": 0.5, "end": 1.0}
-MOVE_TOL = 1e-12
 SINGULAR_TOL = 1e-12
 AFFINE_ROW = (0.0, 0.0, 1.0)
 
@@ -187,23 +195,7 @@ def scale[T: (Points, CurveModel)](
 
 
 def _radial(anchor: Point, d: Meters) -> PointMap:
-    origin = np.asarray(anchor, dtype=float)
-
-    def push(pts: Points) -> Points:
-        offsets = pts - origin
-        radii = np.linalg.norm(offsets, axis=1)
-        away = radii > MOVE_TOL
-        if d < 0 and np.any(away) and -d > radii[away].min():
-            raise GeometryError(
-                f"cannot contract by {-d} m: a point is only {radii[away].min():.3f} m away",
-                hint="contract by at most the distance of the closest point",
-                context={"max_d": float(radii[away].min()), "d": -d},
-            )
-        moved = pts.copy()
-        moved[away] += offsets[away] / radii[away, None] * d
-        return moved
-
-    return push
+    return partial(push_radially, anchor=anchor, d=d)
 
 
 def _require_non_negative(name: str, d: Meters) -> None:
@@ -253,27 +245,6 @@ def contract[T: (Points, CurveModel)](obj: T, d: Meters, about: About = "center"
     return apply_pointwise(obj, contract_map(about_point(obj, about), d))
 
 
-def _end_direction(pieces: Points, lengths: Points, *, from_end: bool) -> Points:
-    order = range(len(pieces) - 1, -1, -1) if from_end else range(len(pieces))
-    index = next(i for i in order if lengths[i] > MOVE_TOL)
-    direction: Points = pieces[index] / lengths[index]
-    return direction
-
-
-def _along_extended(pts: Points, s: Points) -> Points:
-    pieces = np.diff(pts, axis=0)
-    lengths = np.linalg.norm(pieces, axis=1)
-    cumulative = np.concatenate([[0.0], np.cumsum(lengths)])
-    total = float(cumulative[-1])
-    out = np.stack([np.interp(s, cumulative, pts[:, k]) for k in (0, 1)], axis=1)
-    before, after = s < 0, s > total
-    out[before] = pts[0] + np.outer(s[before], _end_direction(pieces, lengths, from_end=False))
-    out[after] = pts[-1] + np.outer(
-        s[after] - total, _end_direction(pieces, lengths, from_end=True)
-    )
-    return out
-
-
 def respace_map(interval: Meters, anchor: Literal["start", "center", "end"]) -> PointMap:
     """Builds the point map that respaces ordered points `interval` apart along their polyline.
 
@@ -289,16 +260,7 @@ def respace_map(interval: Meters, anchor: Literal["start", "center", "end"]) -> 
     def respace(pts: Points) -> Points:
         if len(pts) < 2:
             return pts
-        total = float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum())
-        if total <= MOVE_TOL:
-            raise GeometryError(
-                "spots all stand on one point, so they have no line to respace along",
-                hint="spread the spots out first, e.g. with distribute()",
-                context={"points": len(pts)},
-            )
-        span = interval * (len(pts) - 1)
-        stations = np.asarray(share * (total - span) + interval * np.arange(len(pts)), np.float64)
-        return _along_extended(pts, stations)
+        return respace_points(pts, interval, share)
 
     return respace
 
@@ -398,7 +360,7 @@ def affine_matrix(matrix: npt.ArrayLike) -> Matrix:
             hint="pass [[a, b, tx], [c, d, ty]]",
             context={"shape": m.shape},
         )
-    if abs(np.linalg.det(m[:2, :2])) < SINGULAR_TOL:
+    if abs(linear_det(m)) < SINGULAR_TOL:
         raise GeometryError(
             "affine matrix collapses the plane", hint="pass an invertible linear part"
         )
@@ -429,5 +391,4 @@ def interpolate_forms(a: Points, b: Points, u: float) -> Points:
         )
     if not 0.0 <= u <= 1.0:
         raise GeometryError(f"u must be in [0, 1], got {u}", hint="pass 0 <= u <= 1")
-    blended: Points = (1.0 - u) * start + u * stop
-    return blended
+    return blend_points(start, stop, u)

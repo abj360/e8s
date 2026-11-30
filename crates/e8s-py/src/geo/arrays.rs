@@ -13,16 +13,17 @@
 //!     matrix_array(): builds a 3x3 float64 array from a core matrix
 //!     real(): reads one real number, refusing text and other objects with SchemaError
 //!     pair(): reads a pair of real numbers, such as an anchor point
+//!     context_of(): returns the error-context value of a Python number
 //!     schema_error(): builds a SchemaError for a refused binding input
 
-use e8s_core::base::{CoreError, ErrorCode, ErrorKind};
+use e8s_core::base::{ContextValue, CoreError, ErrorCode, ErrorKind};
 use e8s_core::geo::affine::{Matrix, matrix_shape_error};
 use e8s_core::geo::numeric::Point;
 use numpy::{PyArray1, PyArrayDyn, PyArrayMethods, PyUntypedArrayMethods};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyFloat, PyString, PyTuple};
+use pyo3::types::{PyBool, PyBytes, PyFloat, PyInt, PyString, PyTuple};
 
 use crate::base::host::repr_of;
 use crate::errors::{loaded, to_py_err};
@@ -245,4 +246,32 @@ pub fn pair(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<Point> {
         [x, y] => Ok([*x, *y]),
         _ => Err(not_pair()),
     }
+}
+
+/// Returns the error-context value of a Python number as an e8s error would hold it.
+///
+/// # Errors
+///
+/// Returns Python's error when reading a numpy scalar's item fails.
+pub fn context_of(obj: &Bound<'_, PyAny>) -> PyResult<ContextValue> {
+    if let Ok(flag) = obj.cast::<PyBool>() {
+        return Ok(ContextValue::Bool(flag.is_true()));
+    }
+    if let Ok(float) = obj.cast::<PyFloat>() {
+        return Ok(ContextValue::Float(float.value()));
+    }
+    if let Ok(int) = obj.cast::<PyInt>() {
+        return Ok(int.extract::<i64>().map_or_else(
+            |_| ContextValue::Integer(int.to_string()),
+            ContextValue::Int,
+        ));
+    }
+    let numpy_scalar = loaded(obj.py(), "numpy")?.getattr(intern!(obj.py(), "generic"))?;
+    if obj.is_instance(&numpy_scalar)? {
+        let item = obj.call_method0(intern!(obj.py(), "item"))?;
+        if !item.is_instance(&numpy_scalar)? {
+            return context_of(&item);
+        }
+    }
+    Ok(ContextValue::Text(repr_of(obj)))
 }

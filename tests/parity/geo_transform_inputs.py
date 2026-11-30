@@ -7,7 +7,8 @@ transforms and snapping
 `transform_errors` compares every error a refused parameter raises (class, code, message, hint
 and context) with v0.4.0's. The two `is_similarity` cases are flipped ledger defects, and the
 rest record intended differences: the core refuses NaN and infinite inputs with SchemaError and
-results that overflow with GeometryError, and reads matrices, points and numbers by one rule.
+results that overflow with GeometryError, reads matrices, points and numbers by one rule, and
+refuses to respace spots that have no piece long enough to give a direction.
 
 Contains:
     describe(): records an outcome: the error's class and code, or what came back
@@ -17,6 +18,8 @@ Contains:
     affine_nan_inputs(): records what NaN points, matrix entries, angles and anchors raise
     affine_non_finite(): records what infinite inputs and overflowing maps raise
     affine_input_types(): records what each type of matrix, points and builder number gives
+    point_map_inputs(): records what NaN, infinite and other numbers do to the point maps
+    respace_without_a_direction(): records respacing spots whose pieces are all too short
     INPUT_CASES: the cases above
 """
 
@@ -45,6 +48,7 @@ INF_MATRIX = np.array([[INF, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 SCALES = (1e3, 1e5, 1e8)
 ROTATION_DEG = 30.0
 SMALL_SCALES = ((1e-5, 2e-5), (1e-4, 1.5e-4), (1e-6, 1e-6 * 1.01))
+TOO_SHORT_POINTS = np.array([[i * 4e-13, 0.0] for i in range(5)])
 
 
 def _error(error: Exception) -> dict[str, JsonValue]:
@@ -309,6 +313,43 @@ def affine_input_types(e8s: ModuleType) -> Mapping[str, Output]:
     return _outcomes("input_types", runs)
 
 
+def point_map_inputs(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records what NaN, infinite and other numbers do to expand, respace and blend.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: One outcome per call, warnings counted as errors.
+    """
+    p = POINTS
+    runs: list[Callable[[], object]] = [
+        lambda: e8s.expand(p, NAN),
+        lambda: e8s.expand(p, INF),
+        lambda: e8s.expand(np.array([[NAN, 1.0]]), 1.0, about=(0.0, 0.0)),
+        lambda: e8s.set_interval(p, NAN),
+        lambda: e8s.set_interval(np.array([[0.0, 0.0], [INF, 0.0]]), 1.0),
+        lambda: e8s.interpolate_forms(NAN_POINTS, NAN_POINTS[::-1], 0.5),
+        lambda: e8s.interpolate_forms(np.array([[HUGE, 0.0]]), np.array([[-HUGE, 0.0]]), 0.5),
+        lambda: e8s.expand(p, Fraction(1, 2), about=(0.0, 0.0)),
+        lambda: e8s.contract(p, Fraction(1, 2), about=(0.0, 0.0)),
+        lambda: e8s.expand(p, d=True, about=(0.0, 0.0)),
+    ]
+    return _outcomes("point_maps", runs)
+
+
+def respace_without_a_direction(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records respacing spots whose line is longer than the tolerance but no piece is.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The error of the call, in full.
+    """
+    return {"respace": [_full(lambda: e8s.set_interval(TOO_SHORT_POINTS, 1.0))]}
+
+
 INPUT_CASES = (
     Case(area="geo", name="transform_errors", run=transform_errors),
     Case(area="geo", name="is_similarity_scaled_rotation", run=is_similarity_scaled_rotation),
@@ -316,4 +357,6 @@ INPUT_CASES = (
     Case(area="geo", name="affine_nan_inputs", run=affine_nan_inputs),
     Case(area="geo", name="affine_non_finite", run=affine_non_finite),
     Case(area="geo", name="affine_input_types", run=affine_input_types),
+    Case(area="geo", name="point_map_inputs", run=point_map_inputs),
+    Case(area="geo", name="respace_without_a_direction", run=respace_without_a_direction),
 )

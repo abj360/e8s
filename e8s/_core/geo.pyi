@@ -44,8 +44,9 @@ Contains:
     map_ring(): maps a curve's defining points
     compose_rows(): multiplies a matrix by a curve's own 3x3 transform
     round_frame(): maps the center and start of an arc, circle or spiral through a similarity
+    push_radially(), respace_points(), blend_points(): the point maps of transforms
     pick(): looks up a named option, raising UnknownRefError with suggestions
-    SIMILARITY_TOL, FALLBACK_TOL: the similarity tolerance and the fallback chord tolerance
+    SIMILARITY_TOL, FALLBACK_TOL, MOVE_TOL: the similarity, fallback chord and point tolerances
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -53,7 +54,7 @@ from collections.abc import Iterable, Mapping, Sequence
 import numpy as np
 import numpy.typing as npt
 
-from e8s.core.types import Degrees, Point, Points
+from e8s.core.types import Degrees, Meters, Point, Points
 from e8s.geo.affine import Matrix
 from e8s.geo.curve_base import CurveBase
 from e8s.geo.svg import Piece, PieceRecord, Subpath
@@ -82,6 +83,7 @@ __all__ = [
     "MAX_LAYOUT_PIECES",
     "MAX_STROKE_PIECES",
     "MAX_SUBDIVISION_DEPTH",
+    "MOVE_TOL",
     "PROJECT_REFINE_STEPS",
     "PROJECT_SAMPLES",
     "SAMPLES_PER_PIECE",
@@ -91,6 +93,7 @@ __all__ = [
     "SPLINE_SAMPLES_PER_SEGMENT",
     "SVG_SAMPLES_PER_PIECE",
     "TABLE_SAMPLES",
+    "blend_points",
     "check_font_strokes",
     "compose_rows",
     "curve_breaks",
@@ -108,6 +111,8 @@ __all__ = [
     "map_ring",
     "mirror_matrix",
     "pick",
+    "push_radially",
+    "respace_points",
     "rotation_matrix",
     "round_frame",
     "sample_stroke",
@@ -148,6 +153,7 @@ SAMPLES_PER_PIECE: int
 ARC_FIT_TOL: float
 SIMILARITY_TOL: float
 FALLBACK_TOL: float
+MOVE_TOL: float
 GLYPH_WIDTH: float
 GLYPH_HEIGHT: float
 ADVANCE: float
@@ -197,4 +203,7 @@ def compose_rows(
 def round_frame(
     matrix: npt.ArrayLike, center: Point, start: Point
 ) -> tuple[float, bool, Point, float]: ...
+def push_radially(points: Points, anchor: Point, d: Meters) -> Points: ...
+def respace_points(points: Points, interval: Meters, share: float) -> Points: ...
+def blend_points(a: Points, b: Points, u: float) -> Points: ...
 def pick[V](kind: str, name: str, options: Mapping[str, V]) -> V: ...

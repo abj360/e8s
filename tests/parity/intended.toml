@@ -767,3 +767,36 @@ expect = { input_types = [
   { dtype = "float64", ok = "ndarray", shape = [3, 3] },
   { code = "SCHEMA", error = "SchemaError" },
 ] }
+
+[[case]]
+name = "geo.point_map_inputs"
+reason = """\
+  a NaN or infinite point or distance given to expand, contract, set_interval or \
+  interpolate_forms raises SchemaError; v0.4.0 returned NaN points (a RuntimeWarning for \
+  infinities under warnings as errors). A Fraction distance is read as a float, where v0.4.0 \
+  raised UFuncTypeError"""
+expect = { point_maps = [
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { code = "SCHEMA", error = "SchemaError" },
+  { dtype = "float64", ok = "ndarray", shape = [1, 2] },
+  { dtype = "float64", ok = "ndarray", shape = [3, 2] },
+  { dtype = "float64", ok = "ndarray", shape = [3, 2] },
+  { dtype = "float64", ok = "ndarray", shape = [3, 2] },
+] }
+
+[[case]]
+name = "geo.respace_without_a_direction"
+reason = """\
+  respacing spots whose line is longer than 1e-12 m while none of its pieces is raises \
+  GeometryError; v0.4.0 raised a bare StopIteration"""
+
+[[case.expect.respace]]
+error = "GeometryError"
+code = "GEOMETRY"
+message = "no piece of the line through the spots is long enough to give a direction"
+hint = "spread the spots out first, e.g. with distribute()"
+context = { points = 5 }

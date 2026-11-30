@@ -23,6 +23,8 @@ Contains:
     test_regression_off_curve_arc_lengths_stay_within_their_v040_bound: projects each target
         off a curve to an arc length within WINDOW_MARGIN of its flat window of v0.4.0's,
         recorded as intended
+    test_transforms_match_v040_on_points_curves_and_sets: builds the same matrices and moves
+        points, curves and sets to the same places, as fast or faster, with the same errors
 """
 
 from collections.abc import Callable
@@ -31,7 +33,17 @@ import numpy as np
 
 import e8s
 from e8s._core import geo
-from e8s.geo import curve_base, font_strokes, fonts, svg, text, text_layout
+from e8s.geo import (
+    affine,
+    checks,
+    curve_base,
+    font_strokes,
+    fonts,
+    svg,
+    text,
+    text_layout,
+    transforms,
+)
 from tests.parity.cases_geo import (
     SMALL_BATCH,
     SMALL_BATCHES,
@@ -66,6 +78,28 @@ SERVED = (
     "curve_project",
     "curve_to_polyline",
 )
+
+AFFINE_SERVED = (
+    "translation_matrix",
+    "rotation_matrix",
+    "scale_matrix",
+    "mirror_matrix",
+    "skew_matrix",
+    "is_similarity",
+    "transform_points",
+    "transform_facing",
+)
+TRANSFORM_CASES = (
+    "transforms_on_points",
+    "matrices_and_facings",
+    "transforms_on_curves",
+    "transforms_on_sets",
+    "transforms_timed",
+    "set_transforms_timed",
+)
+CORE_MAPS = {
+    transforms: ("push_radially", "respace_points", "blend_points", "linear_det"),
+}
 
 
 def _passed(run: AreaRun, case: str) -> None:
@@ -145,3 +179,23 @@ def test_text_outline_matches_v040_for_every_bundled_font(
     run = parity_area("geo")
     for case in ("text_outline_for_every_bundled_font", "text_layout_timed"):
         _passed(run, case)
+
+
+def _matched(run: AreaRun, case: str) -> None:
+    report = run.reports[f"{PREFIX}{case}"]
+    assert report.discrete_mismatches == ()
+    assert report.past_gate == ()
+
+
+def test_transforms_match_v040_on_points_curves_and_sets(
+    parity_area: Callable[[str], AreaRun],
+) -> None:
+    for name in AFFINE_SERVED:
+        assert vars(affine)[name] is getattr(geo, name)
+    assert vars(checks)["pick"] is geo.pick
+    for name in CORE_MAPS[transforms]:
+        assert vars(transforms)[name] is getattr(geo, name)
+    run = parity_area("geo")
+    for case in TRANSFORM_CASES:
+        _passed(run, case)
+    _matched(run, "transform_errors")
