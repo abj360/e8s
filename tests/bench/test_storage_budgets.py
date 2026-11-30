@@ -40,6 +40,8 @@ Contains:
     test_head(): times head() at 1,000 revisions, warm and on a reopened repository
     test_events_since_200_revisions(): times events_since over 200 revisions at 300 x 60
     test_events_since_two_revisions(): times events_since over 2 revisions at 300 x 1,000
+    test_events_since_from_the_root(): times events_since from the root over 3 revisions at
+        300 x 1,000
     test_one_spot_save(): times save_show alone after a one-spot edit
     test_load_edit_save(): times loading the head, a one-spot edit and its save together
     test_load_show(): times load_show at 1 and at 1,000 revisions
@@ -67,7 +69,7 @@ from e8s.show.memory_backend import InMemoryRepository
 from e8s.show.models import Show
 from e8s.show.revalidate import revalidate
 from e8s.show.show_io import load_show, save_show
-from e8s.show.storage import Repository
+from e8s.show.storage import ROOT_REVISION, Repository
 from e8s.show.validate import validate_show
 from e8s.show.workspace import Workspace, open_workspace
 from tests.bench.show_cache import Size, StaleCacheError, cache_dir, cache_path, cached_show
@@ -269,6 +271,7 @@ def test_storage_helpers_at_a_tiny_size(tmp_path: Path) -> None:
         cold = events_since(cold_workspace(repo), base)
         assert events_since(primed_workspace(repo, base), base) == cold
         assert len({e.revision for e in cold}) == CAP_EDITS
+        assert events_since(cold_workspace(repo), ROOT_REVISION) == cold
         assert reopen(repo).head(SHOW_ID) == repo.head(SHOW_ID)
         for is_reopened in (False, True):
             ws, edited, at = edit_setup(repo, is_reopened=is_reopened)()[0]
@@ -344,7 +347,7 @@ def test_head(
 def test_events_since_200_revisions(
     benchmark: BenchmarkFixture, backend: str, size: Size, small: Show, tmp_path: Path
 ) -> None:
-    """Times events_since from the root over 200 one-spot edits, on a new workspace each round."""
+    """Times events_since after the first save over 200 one-spot edits, on a new workspace."""
     repo = fresh_repo(backend, tmp_path)
     base = commit_history(repo, small, HISTORY_REVISIONS)
     events = _measure(
@@ -385,6 +388,29 @@ def test_events_since_two_revisions(
         size=size.label,
         revisions=CAP_EDITS,
         primed=is_primed,
+        budget_s=CAP_BUDGET_S,
+    )
+    assert isinstance(events, list)
+    assert len(events) >= CAP_EDITS
+
+
+@pytest.mark.bench
+@storage_bench
+@pytest.mark.parametrize("size", [LONG], ids=[LONG.label])
+def test_events_since_from_the_root(
+    benchmark: BenchmarkFixture, backend: str, size: Size, tmp_path: Path
+) -> None:
+    """Times events_since from the root at 300 x 1,000: the first save and 2 one-spot edits."""
+    repo = fresh_repo(backend, tmp_path)
+    commit_history(repo, cached_show(BENCH_SEED, size, cache_dir()), CAP_EDITS)
+    events = _measure(
+        benchmark,
+        events_since,
+        CAP_ROUNDS,
+        setup=lambda: ((cold_workspace(repo), ROOT_REVISION), {}),
+        backend=backend,
+        size=size.label,
+        revisions=CAP_EDITS + 1,
         budget_s=CAP_BUDGET_S,
     )
     assert isinstance(events, list)
