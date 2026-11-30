@@ -13,7 +13,7 @@ Contains:
     apply_matrix(): maps points or a curve through an affine matrix
     apply_pointwise(): maps points or a curve's points through a function
     map_curve(): maps a curve's defining points, or a dense polyline when it has none
-    MAX_MAPPED_CURVES: bounds how many curves, counting each use of a shared part, a map rebuilds
+    MAX_SHARED_REBUILDS: bounds the rebuilds that sharing parts adds to a map of a curve
 """
 
 from collections.abc import Callable
@@ -42,9 +42,10 @@ type PointMap = Callable[[Points], Points]
 
 FALLBACK_TOL = 0.001
 # A point map runs once per use of a part, as v0.4.0 did, so a join that reuses a part through
-# n levels rebuilds 2**n curves. At about 10 us per rebuilt curve the cap keeps one map near a
-# second; v0.4.0 had no cap and ran 2**n times.
-MAX_MAPPED_CURVES = 100_000
+# n levels rebuilds 2**n curves from far fewer distinct ones. Only the rebuilds sharing adds
+# are capped: at about 10 us each the cap keeps them near a second, and a curve of many
+# distinct parts maps as in v0.4.0. v0.4.0 had no cap and ran every use.
+MAX_SHARED_REBUILDS = 100_000
 
 
 def require_points_or_curve(obj: object) -> None:
@@ -119,13 +120,26 @@ def _join_parts(curve: CurveModel) -> tuple[CurveModel, ...]:
 
 
 def _require_uses_within_cap(curve: CurveModel) -> None:
-    uses: int = map_nested(curve, _join_parts, lambda _node, parts: 1 + sum(parts))
-    if uses > MAX_MAPPED_CURVES:
+    distinct = 0
+
+    def uses(_node: CurveModel, parts: tuple[int, ...]) -> int:
+        nonlocal distinct
+        distinct += 1
+        return 1 + sum(parts)
+
+    total: int = map_nested(curve, _join_parts, uses)
+    extra = total - distinct
+    if extra > MAX_SHARED_REBUILDS:
         raise GeometryError(
-            f"mapping the curve rebuilds {uses} curves, one per use of each part, over the cap "
-            f"of {MAX_MAPPED_CURVES}",
-            hint="join fewer parts, or stop reusing one join as several parts of the next",
-            context={"curves": uses, "cap": MAX_MAPPED_CURVES},
+            f"mapping the curve rebuilds {total} curves for its {distinct} distinct ones: "
+            f"sharing parts adds {extra} rebuilds, over the cap of {MAX_SHARED_REBUILDS}",
+            hint="stop reusing one join as several parts of the next, or join copies",
+            context={
+                "curves": total,
+                "distinct": distinct,
+                "extra": extra,
+                "cap": MAX_SHARED_REBUILDS,
+            },
         )
 
 
@@ -134,8 +148,8 @@ def map_curve(curve: CurveModel, fn: PointMap) -> AnyCurve:
 
     Segments, polylines, splines and Béziers keep their family; composites map each part. A
     part used more than once is mapped once per use, in depth-first order, so `fn` sees every
-    use; the walk keeps its own stack, and the uses are counted against MAX_MAPPED_CURVES
-    before `fn` first runs.
+    use; the walk keeps its own stack. The rebuilds that sharing adds, uses beyond the distinct
+    curves, are counted against MAX_SHARED_REBUILDS before `fn` first runs.
 
     >>> map_curve(Segment(a=(0, 0), b=(1, 0)), lambda p: p + 1).b
     (2.0, 1.0)

@@ -14,6 +14,7 @@ Contains:
     describe(): records an outcome: the error's class and code, or what came back
     transform_errors(): records the errors of refused transform, snap and pick parameters
     shared_parts(): snaps, maps and transforms joins that reuse one part, each use counted
+    shared_rebuild_cap(): records the refusal of a diamond whose sharing adds 2**64 rebuilds
     is_similarity_scaled_rotation(): asks whether scaled rotations are similarities
     is_similarity_small_anisotropy(): asks whether small non-uniform scales are similarities
     affine_nan_inputs(): records what NaN points, matrix entries, angles and anchors raise
@@ -50,6 +51,7 @@ INF_MATRIX = np.array([[INF, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 SCALES = (1e3, 1e5, 1e8)
 RING = ((0.26, 0.0), (1.0, 0.26), (0.0, 1.0))
 SHARED_DIAMOND_STEPS = 4
+CAPPED_DIAMOND_STEPS = 63
 ROTATION_DEG = 30.0
 SMALL_SCALES = ((1e-5, 2e-5), (1e-4, 1.5e-4), (1e-6, 1e-6 * 1.01))
 TOO_SHORT_POINTS = np.array([[i * 4e-13, 0.0] for i in range(5)])
@@ -437,9 +439,45 @@ def shared_parts(e8s: ModuleType) -> Mapping[str, Output]:
     }
 
 
+def shared_rebuild_cap(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records what snapping a diamond of 63 shared levels does: 2**64 uses of 128 curves.
+
+    v0.4.0 rebuilt every use and never finishes, so on a module with no MAX_SHARED_REBUILDS
+    (v0.4.0) the case records that it has no cap instead of running the diamond.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The class, code, hint, cap and distinct-curve count of the snap's error (the
+            use counts pass TOML's integers), or "uncapped" for v0.4.0.
+    """
+    base = importlib.import_module(f"{e8s.__name__}.geo.transform_base")
+    if not hasattr(base, "MAX_SHARED_REBUILDS"):
+        return {"refused": ["uncapped"]}
+    ring = e8s.Polyline(points=RING, closed=True)
+
+    def join(*parts: Any) -> Any:
+        return e8s.CompositeCurve.model_construct(parts=parts, closed=True, kind="composite")
+
+    root = join(ring)
+    for _ in range(CAPPED_DIAMOND_STEPS):
+        root = join(join(root), root)
+    try:
+        e8s.snap(root, 0.5)
+    except Exception as error:
+        record = _error(error)
+        context = getattr(error, "context", {})
+        record |= {"hint": getattr(error, "hint", None), "cap": context.get("cap")}
+        record["distinct"] = context.get("distinct")
+        return {"refused": [record]}
+    return {"refused": ["ok"]}
+
+
 INPUT_CASES = (
     Case(area="geo", name="transform_errors", run=transform_errors),
     Case(area="geo", name="shared_parts", run=shared_parts),
+    Case(area="geo", name="shared_rebuild_cap", run=shared_rebuild_cap),
     Case(area="geo", name="is_similarity_scaled_rotation", run=is_similarity_scaled_rotation),
     Case(area="geo", name="is_similarity_small_anisotropy", run=is_similarity_small_anisotropy),
     Case(area="geo", name="affine_nan_inputs", run=affine_nan_inputs),

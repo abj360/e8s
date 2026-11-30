@@ -984,3 +984,19 @@ parameters = [
   ["about", "fraction", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
   ["about", "float32", { dtype = "float64", ok = "ndarray", shape = [3, 2] }],
 ]
+
+[[case]]
+name = "geo.shared_rebuild_cap"
+reason = """\
+  a point map (expand, contract, snap, align on a curve) rebuilds each use of a shared part, \
+  as v0.4.0 did, but refuses with GeometryError, before the map first runs, a curve whose \
+  sharing adds more than MAX_SHARED_REBUILDS = 100,000 rebuilds beyond its distinct curves. \
+  v0.4.0 rebuilt every use: 2**n for a diamond of n shared levels, so this 63-level diamond \
+  (2**64 uses of 128 curves) never finished there"""
+
+[[case.expect.refused]]
+error = "GeometryError"
+code = "GEOMETRY"
+hint = "stop reusing one join as several parts of the next, or join copies"
+cap = 100000
+distinct = 128
