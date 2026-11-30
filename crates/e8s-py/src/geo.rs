@@ -5,6 +5,7 @@
 //! per model instance, so a curve's tables are built once while the model lives.
 //!
 //! Contains:
+//!     checks: binds the named-option lookup
 //!     convert: reads a curve model's fields into a core curve, cached per model instance
 //!     fonts: binds font stroke sampling and font stroke checks
 //!     layout: binds text layout
@@ -20,6 +21,7 @@
 //!     curve_to_polyline(): returns vertices within a chord tolerance, capped in count
 //!     add_all(): adds every public function and constant of the geo area to a module
 
+mod checks;
 mod convert;
 mod fonts;
 mod layout;
@@ -215,6 +217,7 @@ pub fn add_all(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("KNOT_FLOOR", KNOT_FLOOR)?;
     module.add("BREAK_MERGE_TOL_M", BREAK_MERGE_TOL_M)?;
     svg::add_all(module)?;
+    checks::add_all(module)?;
     fonts::add_all(module)?;
     simplex::add_all(module)?;
     layout::add_all(module)

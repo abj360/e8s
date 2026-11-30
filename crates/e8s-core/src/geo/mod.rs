@@ -3,6 +3,7 @@
 //! Contains:
 //!     arc_length: the chord table that maps arc length to a curve's native parameter
 //!     build: converts the fields of each curve model into a curve
+//!     checks: the error of an unknown named option
 //!     curve: the eleven curve kinds and their arc-length evaluation
 //!     errors: the GeometryError and ZeroLengthError values the curve core raises
 //!     flatten: approximates a curve by a polyline within a chord tolerance
@@ -20,6 +21,7 @@
 
 pub mod arc_length;
 pub mod build;
+pub mod checks;
 pub mod curve;
 pub mod errors;
 pub mod flatten;

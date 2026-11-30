@@ -34,6 +34,7 @@ Contains:
     MAX_FONT_BYTES, MAX_GLYPH_PIECES, MAX_STROKE_PIECES: the font file caps
     SAMPLES_PER_PIECE: the points sampled on each drawn piece of a font stroke
     ARC_FIT_TOL: the relative margin within which arc radii count as reaching the endpoint
+    pick(): looks up a named option, raising UnknownRefError with suggestions
 """
 
 from collections.abc import Mapping, Sequence
@@ -87,6 +88,7 @@ __all__ = [
     "curve_to_polyline",
     "glyph_strokes",
     "lay_out_strokes",
+    "pick",
     "sample_stroke",
     "sample_subpaths",
     "stroke_length",
@@ -149,3 +151,4 @@ def lay_out_strokes(
     line_spacing: float,
 ) -> list[list[StrokeRecord]]: ...
 def glyph_strokes(char: str, font: str) -> Glyph: ...
+def pick[V](kind: str, name: str, options: Mapping[str, V]) -> V: ...
