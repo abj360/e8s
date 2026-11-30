@@ -72,6 +72,32 @@ fn shape_text(shape: &[usize]) -> String {
     }
 }
 
+/// Refuses a masked array with any masked element, as NaN is refused: masked data is marked
+/// invalid, and reading the values under the mask would fail open.
+fn require_unmasked(obj: &Bound<'_, PyAny>, what: &str) -> PyResult<()> {
+    let py = obj.py();
+    let numpy = loaded(py, "numpy")?;
+    if obj.get_type().is(&numpy.getattr(intern!(py, "ndarray"))?)
+        || obj.cast::<PyUntypedArray>().is_err()
+    {
+        return Ok(());
+    }
+    let masked = loaded(py, "numpy.ma")?;
+    if !obj.is_instance(&masked.getattr(intern!(py, "MaskedArray"))?)? {
+        return Ok(());
+    }
+    let mask = masked.call_method1(intern!(py, "getmaskarray"), (obj,))?;
+    if !mask.call_method0(intern!(py, "any"))?.is_truthy()? {
+        return Ok(());
+    }
+    Err(schema_error(
+        py,
+        format!("{what} hold masked values"),
+        "fill or drop the masked values first, e.g. with np.ma.filled or compressed()",
+        repr_of(obj),
+    ))
+}
+
 fn float_array<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyArrayDyn<f64>>> {
     if let Ok(array) = obj.cast::<PyArrayDyn<f64>>() {
         return Ok(array.clone());
@@ -85,13 +111,15 @@ fn float_array<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyArrayDyn<f
 }
 
 /// Reads an array-like of points as `np.asarray(obj, dtype=float64)` does; its last axis must
-/// hold x and y.
+/// hold x and y, and a masked point is refused.
 ///
 /// # Errors
 ///
-/// Returns a SchemaError for any other shape, and numpy's error for an object it cannot read.
+/// Returns a SchemaError for any other shape or a masked value, and numpy's error for an
+/// object it cannot read.
 pub fn points_of<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Points<'py>> {
     let py = obj.py();
+    require_unmasked(obj, "points")?;
     let array = float_array(obj)?;
     if array.shape().last() != Some(&COORDINATES) {
         return Err(schema_error(
@@ -152,13 +180,15 @@ pub fn scratch<'py, T: Element>(
 ///
 /// # Errors
 ///
-/// Returns a SchemaError for any other shape, and numpy's error for an object it cannot read.
+/// Returns a SchemaError for any other shape or a masked value, and numpy's error for an
+/// object it cannot read.
 pub fn matrix_of(
     obj: &Bound<'_, PyAny>,
     rows: usize,
     columns: usize,
     exact: bool,
 ) -> PyResult<Matrix> {
+    require_unmasked(obj, "matrix entries")?;
     let array = float_array(obj)?;
     let shape = array.shape().to_vec();
     let fits = match shape.as_slice() {
@@ -204,9 +234,10 @@ pub fn matrix_array<'py>(py: Python<'py>, m: &Matrix) -> PyResult<Bound<'py, PyA
 const REAL_KINDS: &str = "biuf";
 
 /// Reads a numpy array that holds exactly one real number as that number, as numpy's
-/// broadcasting let v0.4.0 use it; the mask of a masked array is dropped, as for points.
+/// broadcasting let v0.4.0 use it; a masked element is refused.
 fn one_number(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<f64> {
     let py = obj.py();
+    require_unmasked(obj, field)?;
     let array = loaded(py, "numpy")?.call_method1(intern!(py, "asarray"), (obj,))?;
     let size: usize = array.getattr(intern!(py, "size"))?.extract()?;
     let kind: String = array

@@ -10,6 +10,8 @@ Contains:
     test_regression_parameters_that_are_not_real_raise_schema_error: None, complex numbers and
         lists raise SchemaError where v0.4.0 raised TypeError or ValueError, or built an object
         matrix
+    test_regression_masked_values_raise_schema_error: a masked number, point or matrix entry is
+        refused with SchemaError, as NaN is, instead of being read as the data under the mask
     test_regression_fraction_and_float32_parameters_give_float64_results: a Fraction gives
         float64 points where v0.4.0 gave an object array, and a float32 interval respaces as the
         same float64 interval does
@@ -92,3 +94,23 @@ def test_regression_fraction_and_float32_parameters_give_float64_results() -> No
     assert approx_equal(shifted, POINTS + np.array([0.5, 0.0]))
     narrow = loose(set_transforms.set_interval)(POINTS, np.float32(0.3))
     assert _same(narrow, set_transforms.set_interval(POINTS, float(np.float32(0.3))))
+
+
+MASKED_HALF = np.ma.array([0.5], mask=[True])
+MASKED_CALLS: tuple[Callable[[], object], ...] = (
+    lambda: loose(set_snapping.snap)(POINTS, MASKED_HALF),
+    lambda: loose(set_transforms.expand)(POINTS, MASKED_HALF),
+    lambda: loose(set_transforms.set_interval)(POINTS, MASKED_HALF),
+    lambda: loose(affine.rotation_matrix)(MASKED_HALF, (0.0, 0.0)),
+    lambda: loose(set_snapping.align)(POINTS, "x", MASKED_HALF),
+    lambda: affine.transform_points(np.ma.array(POINTS, mask=POINTS > 3.5), np.eye(3)),
+    lambda: affine.transform_points(POINTS, np.ma.array(np.eye(3), mask=np.eye(3) > 0.5)),
+    lambda: affine.is_similarity(np.ma.array(np.eye(3), mask=np.eye(3) > 0.5)),
+)
+
+
+@pytest.mark.parametrize("call", MASKED_CALLS)
+def test_regression_masked_values_raise_schema_error(call: Callable[[], object]) -> None:
+    """Refuses masked data as invalid; the core read the value under the mask."""
+    with pytest.raises(SchemaError, match="masked"):
+        call()

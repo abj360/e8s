@@ -4,8 +4,9 @@
 geo_parameters.py --- the parity case for how transforms, snapping and matrix builders read
 the numbers they are given
 
-Every parameter is given an array of one number, a list of one, an array of two, None, a
-complex number, a Fraction and a float32. The core reads one real number, or an array holding
+Every parameter is given an array of one number, a masked one (masked or not), a list of one,
+an array of two, None, a complex number, a Fraction and a float32; points and a matrix are
+also given with masked values. The core reads one real number, or an array holding
 one, as a float and refuses the rest with SchemaError; the case records that as intended.
 
 Contains:
@@ -25,6 +26,8 @@ from tests.parity.cases import Case, Output
 from tests.parity.geo_transform_inputs import POINTS, describe
 
 FLOAT32_INTERVAL = 0.3
+ONE_MASKED = np.zeros((3, 2), dtype=bool)
+ONE_MASKED[0, 1] = True
 
 
 def _parameter_calls(e8s: ModuleType) -> dict[str, Callable[[object], object]]:
@@ -62,6 +65,7 @@ def parameter_types(e8s: ModuleType) -> Mapping[str, Output]:
         "shape_1": np.array([0.5]),
         "shape_1x1": np.array([[0.5]]),
         "masked_1": np.ma.array([0.5]),
+        "masked_true": np.ma.array([0.5], mask=[True]),
         "list_1": [0.5],
         "shape_2": np.array([0.5, 0.5]),
         "none": None,
@@ -73,6 +77,17 @@ def parameter_types(e8s: ModuleType) -> Mapping[str, Output]:
     for name, call in _parameter_calls(e8s).items():
         for kind, value in kinds.items():
             records.append([name, kind, describe(partial(call, value))])
+    for label, run in (
+        (
+            "masked_points",
+            lambda: e8s.transform_points(np.ma.array(POINTS, mask=ONE_MASKED), np.eye(3)),
+        ),
+        (
+            "masked_matrix",
+            lambda: e8s.transform_points(POINTS, np.ma.array(np.eye(3), mask=np.eye(3) > 0.5)),
+        ),
+    ):
+        records.append([label, "masked_true", describe(run)])
     narrow = e8s.set_interval(POINTS, np.float32(FLOAT32_INTERVAL))
     return {"parameters": records, "pos:set_interval_float32": np.asarray(narrow).ravel()}
 
