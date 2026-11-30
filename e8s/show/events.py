@@ -223,12 +223,14 @@ def events_since(ws: Workspace, revision: str) -> list[CanvasEvent]:
     from the blob digests of its tree and its parent's, never from its stored record. On both
     sides only the show documents it changed are decoded, with the unchanged ones they are read
     with: show.json, a changed set's other documents and the paths into a retimed set. A
-    revision that changed no show document decodes none, and neither does the first revision of
-    the show, which has no edits. A revision that changed show.json, the cast or a set's ID, or
-    that is stored in an older format or layout, is compared as two whole shows instead.
-    `revision` is found in the log, not decoded. Every document read is checked as a whole-show
-    decode checks it, so damage in it raises; damage in a document no comparison reads is not
-    reported here.
+    revision that changed no show document decodes none, and neither does a revision whose
+    parent holds no show, which has no edits. A revision that changed show.json, the cast or a
+    set's ID, or that is stored in an older format or layout, is compared as two whole shows
+    instead. `revision` is found in the log; it is decoded only as the parent of a whole-show
+    comparison. Every blob read is checked against its digest. Each document read is checked as
+    a whole-show decode checks it, except show.json in a part-by-part comparison, which is read
+    only for its set order. Damage in a document no comparison reads, or in the rest of an
+    unchanged show.json, is not reported here.
     Replaying the events with apply_event() on the show at `revision` reproduces each later
     placement, form, path and count edit. Structural edits (sets added or removed, cast or sheet
     changes) show up in changelog() only. Replaying a log that holds unpin events or pin
