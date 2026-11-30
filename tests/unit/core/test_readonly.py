@@ -10,10 +10,13 @@ Contains:
 import copy
 import json
 import pickle
-from collections.abc import Mapping, MutableMapping
-from typing import Annotated
+from collections.abc import ItemsView, KeysView, Mapping, MutableMapping, ValuesView
+from types import MappingProxyType
+from typing import Annotated, cast
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from e8s.core.json_types import JsonValue
 from e8s.core.readonly import ReadOnly, ReadOnlyMap
@@ -89,3 +92,36 @@ def test_json_any_field_stores_containers_read_only() -> None:
     assert isinstance(mapping, Mapping)
     assert not isinstance(mapping, MutableMapping)
     assert mapping["k"] == (1, 2)
+
+
+@given(
+    st.dictionaries(st.text(max_size=2), st.integers(-2, 2), max_size=5),
+    st.text(max_size=2),
+    st.dictionaries(st.text(max_size=2), st.integers(-2, 2), max_size=5),
+)
+def test_read_only_map_reads_exactly_as_its_dict(
+    source: dict[str, int], key: str, other: dict[str, int]
+) -> None:
+    table = ReadOnlyMap(source)
+    assert (key in table) is (key in source)
+    assert table.get(key) == source.get(key)
+    assert table.get(key, -9) == source.get(key, -9)
+    assert list(table.keys()) == list(source.keys())
+    assert list(table.values()) == list(source.values())
+    assert list(table.items()) == list(source.items())
+    assert isinstance(table.keys(), KeysView)
+    assert isinstance(table.values(), ValuesView)
+    assert isinstance(table.items(), ItemsView)
+    for same in (other, ReadOnlyMap(other), MappingProxyType(other)):
+        assert (table == same) is (source == other)
+        assert (table != same) is (source != other)
+    assert table != list(source.items())
+
+
+def test_read_only_map_refuses_an_unhashable_key_as_a_dict_does() -> None:
+    table = ReadOnlyMap({"a": 1})
+    unhashable: object = []
+    with pytest.raises(TypeError):
+        _ = unhashable in table
+    with pytest.raises(TypeError):
+        table.get(cast(str, unhashable))
