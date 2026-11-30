@@ -9,7 +9,8 @@ Contains:
         reverts, compared with the documents of any earlier show: unchanged documents plus the
         changed bytes always equal a fresh encode, also with every identity forced equal
     test_named_documents_equal_the_whole_encode_filtered: after random edits, comparing or
-        encoding only some named paths gives what the whole show's groups give for those paths
+        encoding only some named paths gives what the whole show's groups give for those paths,
+        from a cold cache, from its own entries, and from a cache that compared the whole show
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -251,8 +252,10 @@ def test_named_documents_equal_the_whole_encode_filtered(
     expected = {
         p: whole[p] for p in named if p in whole and digests.get(p) != blob_digest(whole[p])
     }
-    for _ in range(2):
-        encoding = cache.changed(show, digests, only=named)
+    warm = EncodeCache()
+    warm.changed(show, digests)
+    for checked in (cache, cache, warm):
+        encoding = checked.changed(show, digests, only=named)
         assert encoding.paths == expected_paths
         assert encoding.changed == expected
     assert encode_documents(show, named) == {p: whole[p] for p in named if p in whole}
