@@ -102,8 +102,9 @@ release also carries the three readers and Phase 4 lanes C and G of the compiled
 
 **Next: Phase 4 (algorithms, in the compiled core) and Phase 5 (capabilities)**
 (`docs/upgrade-plan.md`). Phase 4 inputs from Phase 3 are in the v0.5.0 release notes, "Known
-limitations": saving through a new workspace after the loader is dropped (8.47 s at
-300 x 1,000), `coordinate_table` at tier L, and whole-show `validate_show` at the caps.
+limitations": saving through a new workspace after the loader is dropped (6.3 s at
+300 x 1,000, measured before K13), `coordinate_table` at tier L, and whole-show `validate_show`
+at the caps.
 UP-9.7-80 stays open for Phase 5.
 
 `docs/e8s-api-reference.md` was aligned with the code on 2026-11-17; the code stays the source
