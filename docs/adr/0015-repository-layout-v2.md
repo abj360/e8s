@@ -859,3 +859,88 @@ groups and looking them up takes about 20 ms, and the whole-show validation take
 files backend adds about 30 ms of tree, record and `F_FULLFSYNC` writes, which this addendum
 does not change. The first save after a repository is reopened is separate work: it decodes the
 whole base show through a cold decode cache.
+
+### Addendum 2026-11-29: the first save after reopening a repository decodes only what it changed
+
+Decision 9 left the cold first commit of a process without a budget. Measured by the storage
+budgets (`tests/bench/test_storage_budgets.py`, `reopened` rows: a new `FileRepository` on the
+same root, a new workspace, `load_show`, a one-spot edit, `save_show`), it took 228 ms at
+300 x 60 and 7.5 to 10.3 s at the caps, against 20 ms for the same save within one session. The
+commit check decoded the whole new tree: the new repository's decode cache was cold, while
+`load_show` had just decoded the same documents through the workspace's own cache.
+
+- **Decision.** A workspace records, for each show it decodes, the decode-cache entries the
+  decode read, hit or miss: path, key (the path's digest and the digests of the documents read
+  with it) and decoded document. `load_show` and `load_show_at` seed the repository's decode
+  cache with the entries of the revision they return. Both caches decode in the current
+  format's ID context under the same keys, so a seeded entry is exactly what a miss would
+  decode. The commit check still assembles and validates the whole show, checks every changed
+  path, and decodes every document the save changed.
+- **Work.** At 20 and 80 sets (6 spots), the first save after reopening decodes 2 documents
+  (the changed set's entry and the show.json format check) instead of 63 and 243, and reads 4
+  distinct blobs (show.json, and the edited set's set.json and unchanged role documents).
+  `tests/unit/show/test_reopened_save.py` counts both.
+- **Refusals unchanged.** A seeded and a cold commit check refuse the same invalid writes with
+  the same error, code, message, hint and context: garbled JSON, a schema-invalid or wrong-kind
+  document, forms naming another set, a spot outside the cast, a cast dropping a placed spot, a
+  set listed without its folder, a tree naming a blob neither sent nor stored, and bytes sent
+  under a digest they do not hash to.
+- **Behaviour change.** The commit check of the save after `load_show` no longer reads the
+  documents that save leaves unchanged. `load_show` read each of them, checked it against its
+  digest and decoded it; damage stored after the load is reported by `fsck` and by the next
+  load, as it already was within one session. A commit through a repository that loaded
+  nothing (a raw `transaction` or `put_show` on a new repository object) still reads and
+  decodes the whole tree and refuses a damaged document.
+- **Memory: seeds live with their show.** Seeding into a cache bounded only by 4,096 entries
+  kept every loaded show's documents after the caller dropped the show: 62 MiB per dropped
+  300 x 60 show and 1,029 MiB for one 5,000 x 60 show (tracemalloc), up to about 1.3 GiB per
+  repository object in a load-only process. Seeded documents are therefore held by weak
+  references (a tuple of forms or paths by each element), whatever their size, and are never
+  evicted by the cache's bounds: they stay while the loaded show, a show derived from it with
+  `replace()`, or a workspace keeps their objects alive (62 MiB at 300 x 60 is the show's own
+  memory, not extra), and leave once those are freed. A dropped show leaves 0.3 MiB traced in
+  the process and nothing in the cache, at 300 x 60 and at 5,000 x 60. A seeded document that
+  cannot be weakly referenced (show.json's parsed object, an empty tuple) is held for as long
+  as any weakly held document of the same seed lives. A newer load's objects replace an older
+  seed of the same key. Weak reference callbacks only queue keys; entries are dropped under the
+  cache's lock at its next call, and lookups return strong references, so a garbage collection
+  during a save cannot free a document the save is reading. Every model a seeded document holds
+  (`Show`, `Set`, `Form`, `TransitionSpec`, `Sheet`, `Timeline`, `Cast`) takes weak references
+  on CPython 3.13 and 3.14, the versions `requires-python` allows.
+- **A byte budget for the cache's own entries.** The documents the cache decodes itself, mostly
+  the changed documents a commit check decodes, are bounded by `DECODE_CACHE_BYTES = 64 MiB`
+  beside the 4,096 entries, least recently used first; an entry heavier than the whole budget
+  is not kept. Each entry's weight estimates its decoded bytes: the stored bytes its decode
+  parsed (the source records them, so nothing is read twice) times a factor measured per kind
+  with tracemalloc (sets 5.15 to 5.49, forms 3.89 to 6.83, paths 4.08 to 4.46 at 6 x 20,
+  300 x 60 and 5,000 x 60; factors used 5.5, 7.0, 4.5, and 7.0 for show-level documents),
+  which runs 8 to 10% high for a whole show (66 MiB for 61 MiB at 300 x 60, 1,103 MiB for
+  1,004 MiB at 5,000 x 60). The changed set of a 5,000-spot show is estimated at about 6.5 MiB,
+  so a one-spot save's own decodes fit.
+- **A budget for seeds too: rejected.** Bounding the seeded documents by the same budget
+  (128 MiB, measured 2026-11-29) made every show past it decode its whole tree on each save,
+  reopened or within one session: 5.4 to 6.5 s at the caps, files, against 53 to 89 ms with
+  the whole show cached, because the commit check reads in load order and each miss evicted
+  the next document it needed. Meeting the exits that way needs about 1.2 GiB per repository object.
+- **Numbers** (final head, with the digest-based encode cache; min of rounds, Apple M4, 1-minute
+  load 3.1 to 5.3; cap shows rebuilt untimed for the head's library digest). Reopened save, files:
+  16.5 ms at 300 x 60 (243.9 ms before, 228 ms in the X2 run), 94.1 ms at 300 x 1,000, 78.1 ms at
+  5,000 x 60. Session save: 91.9 ms files and 67.9 ms memory at 300 x 1,000, 67.2 ms files and
+  52.3 ms memory at 5,000 x 60 (108.3 ms in a first run at load 4.2 to 5.3). A show derived with
+  `replace()` after the loaded show is dropped, saved through the same workspace: 23.5 ms, 88.1 ms
+  and 71.6 ms; its commit check decodes 2 documents at every size. Saved through a new workspace,
+  the commit check still decodes 2, but the new workspace checks the stored documents are canonical
+  and decodes them itself (444 ms at 300 x 60). `load_show` at 300 x 60 is unchanged (392 ms).
+- **A pin per loaded show: rejected.** Releasing the seed when a finalizer on the loaded `Show`
+  fires fails the usual editing pattern: the caller keeps only shows derived with `replace()`,
+  which share the decoded sets, forms and paths, and drops the loaded one, so its next save
+  would decode cold. Weak references to the documents themselves follow every holder.
+- **Release notes.** A document blob damaged or deleted between `load_show` and the first save
+  after it no longer stops that save; `fsck` and the next load report it.
+- **Alternatives.** Sharing the repository's cache with every workspace (decision 9's wording)
+  was rejected here: history walks would then fill the repository cache through
+  `show_at`/`parts_at`, the per-workspace bound of 512 entries would no longer hold, and the
+  decode counts that tests pin per workspace would change. Checking only the changed documents
+  was rejected: rules across documents (forms against their set, placements against the cast,
+  paths against both sets) need the unchanged documents decoded, and an incremental model check
+  would need its own equivalence proof.

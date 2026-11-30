@@ -322,12 +322,18 @@ def _count_decodes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     decoded: list[str] = []
     original = DecodeCache.get_or_decode
 
-    def counting(self: DecodeCache, path: str, digest: str, decode: Callable[[], Any]) -> Any:
+    def counting(
+        self: DecodeCache,
+        path: str,
+        digest: str,
+        decode: Callable[[], Any],
+        weight: Callable[[], int | None] | None = None,
+    ) -> Any:
         def counted() -> Any:
             decoded.append(path)
             return decode()
 
-        return original(self, path, digest, counted)
+        return original(self, path, digest, counted, weight)
 
     monkeypatch.setattr(DecodeCache, "get_or_decode", counting)
     return decoded
