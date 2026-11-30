@@ -24,10 +24,11 @@ Contains:
 
 from collections.abc import Collection, Mapping
 from datetime import datetime
+from typing import NamedTuple
 
 from e8s.core.errors import UnknownRefError
 from e8s.core.util import close_matches
-from e8s.show.decode_cache import DecodeCache
+from e8s.show.decode_cache import DecodeCache, DecodedEntry, DecodeRecording
 from e8s.show.document_reading import read_migrated
 from e8s.show.document_repository import encode_cache_of
 from e8s.show.documents import (
@@ -71,6 +72,19 @@ WORKSPACE_BLOB_BYTES = 64 * 2**20
 WORKSPACE_CANONICAL_REVISIONS = 256
 
 
+class _DecodedShow(NamedTuple):
+    """Holds a revision's show and the cached documents its decode read, hit or miss.
+
+    Attributes:
+        show: The show at the revision, or None before the first save.
+        entries: Path, cache key and decoded document of each entry the decode read; none for a
+            show migrated from an older format.
+    """
+
+    show: Show | None
+    entries: tuple[DecodedEntry, ...] = ()
+
+
 class Workspace:
     """Exposes one show as files, addressing sets by display ID.
 
@@ -93,12 +107,13 @@ class Workspace:
         self._trees = RevisionCache[Mapping[str, bytes]](WORKSPACE_TREES)
         self._views = RevisionCache[Mapping[str, bytes]](WORKSPACE_VIEWS)
         self._reads = RevisionCache[MigratedRead](WORKSPACE_SHOWS)
-        self._shows = RevisionCache[Show | None](WORKSPACE_SHOWS)
+        self._shows = RevisionCache[_DecodedShow](WORKSPACE_SHOWS)
         self._parts = RevisionCache[TreeParts](WORKSPACE_SHOWS)
         self._blobs = BlobCache(WORKSPACE_BLOB_BYTES)
         # Serves show_at and the part reader, which validate with one context, so entries never
-        # mix contexts.
-        self._decode_cache = DecodeCache(WORKSPACE_DECODE_CACHE_SIZE)
+        # mix contexts. Bounded by entries only; the weights it records go to the repository's
+        # cache, which load_show seeds within that cache's byte budget.
+        self._decode_cache = DecodeCache(WORKSPACE_DECODE_CACHE_SIZE, max_bytes=None)
         self._canonical_revisions = RevisionCache[bool](WORKSPACE_CANONICAL_REVISIONS)
 
     @property
@@ -132,6 +147,19 @@ class Workspace:
         Documents whose content digest an earlier call already decoded are reused, so stepping
         through revisions decodes only what each one changed; the show is still validated whole.
         """
+        return self._decoded_show(revision).show
+
+    def _decoded_documents(self, revision: str) -> tuple[DecodedEntry, ...]:
+        """Returns the cached documents the show at a revision was decoded from, decoding it once.
+
+        Each entry is a path, the key the decode cache stored the document under, and the
+        decoded document; a show migrated from an older format, or read from a tree that holds
+        no digests, lists none. Both this workspace and a repository's commit check decode in the
+        current format's ID context, so the repository's decode cache can be seeded with them.
+        """
+        return self._decoded_show(revision).entries
+
+    def _decoded_show(self, revision: str) -> _DecodedShow:
         if revision not in self._shows:
             self._shows[revision] = self._decode_at(revision)
         return self._shows[revision]
@@ -155,16 +183,16 @@ class Workspace:
             self._parts[revision] = TreeParts(self.tree_at(revision), self._decode_cache)
         return self._parts[revision]
 
-    def _decode_at(self, revision: str) -> Show | None:
+    def _decode_at(self, revision: str) -> _DecodedShow:
         """Returns the show at a revision, taken from its migration when it needs a rewrite."""
         tree = self.tree_at(revision)
         if SHOW_DOC not in tree:
-            return None
+            return _DecodedShow(None)
         if is_older_tree(tree):
-            return self._older_read(revision, tree)[0].replace(revision=revision)
+            return _DecodedShow(self._older_read(revision, tree)[0].replace(revision=revision))
         view = self._view_at(revision)
         if isinstance(view, MigratedView) and view.show is not None:
-            return view.show.replace(revision=revision)
+            return _DecodedShow(view.show.replace(revision=revision))
         return self._decoded(tree, revision)
 
     def _older_read(self, revision: str, tree: Mapping[str, bytes]) -> MigratedRead:
@@ -176,10 +204,12 @@ class Workspace:
             self._reads[revision] = read_migrated(tree)
         return self._reads[revision]
 
-    def _decoded(self, tree: Mapping[str, bytes], revision: str) -> Show:
+    def _decoded(self, tree: Mapping[str, bytes], revision: str) -> _DecodedShow:
         """Decodes a tree, reusing documents whose blob digest an earlier revision decoded."""
         digests = tree.digests if isinstance(tree, LazyBlobs) else None
-        return decode_show(tree, revision, cache=self._decode_cache, digests=digests)
+        recording = DecodeRecording(self._decode_cache)
+        show = decode_show(tree, revision, cache=recording, digests=digests)
+        return _DecodedShow(show, recording.entries)
 
     def _show(self) -> Show | None:
         return self.show_at(self._revision)
