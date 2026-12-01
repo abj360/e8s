@@ -30,7 +30,8 @@ Contains:
     rustfuzz: runs each cargo-fuzz target of the core's parsers, or the one named, on the pinned
         nightly for a number of seconds each
     mutants: records cargo-mutants' score on e8s-core and mutmut's on the Python modules that
-        ported packages keep in mutants-summary.json, failing only when a tool cannot run
+        ported packages keep in mutants-summary.json, failing only when a tool cannot run;
+        `-- --only rust|python [--shard K/N]` runs one tool or one Rust shard
     parity: compares the working tree's case outputs with a v0.4.0 oracle built into .parity/,
         failing on a gate; `--speed` also fails a timed case that is slower than the oracle
     bench: runs the budget benchmarks; at tier M fails on a >20% min-time regression
@@ -770,13 +771,21 @@ def mutants(session: nox.Session) -> None:
 
     Installs cargo-mutants, then scripts/run_mutants.py runs it on e8s-core and mutmut over the
     modules listed under `stays` in tests/unit/rules/ported/*.toml, and writes both scores to
-    mutants-summary.json. Fails only when a tool cannot run. Not a default session: it runs on
-    demand and in the nightly core workflow.
+    mutants-summary.json. The session's arguments go to the script: `-- --only rust|python`
+    runs one tool and `-- --only rust --shard K/N` one shard of the Rust mutants, as the nightly
+    core workflow's legs do. Fails only when a tool cannot run. Not a default session.
     """
     _install_cargo_tool(
         session, CARGO_MUTANTS, CARGO_MUTANTS_VERSION, version_args=CARGO_MUTANTS_VERSION_ARGS
     )
-    _uv_run(session, "python", MUTANTS_SCRIPT, "--cargo-mutants", _cargo_tool(CARGO_MUTANTS))
+    _uv_run(
+        session,
+        "python",
+        MUTANTS_SCRIPT,
+        "--cargo-mutants",
+        _cargo_tool(CARGO_MUTANTS),
+        *session.posargs,
+    )
 
 
 @nox.session

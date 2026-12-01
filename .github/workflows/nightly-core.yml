@@ -14,15 +14,76 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Fuzzes every core parser for 10 minutes, then records the Rust and Python mutation scores.
-  # A crash fails the run and its input is uploaded; a mutation score never fails it. Every
-  # cache is saved only from main, where the schedule runs: a dispatch on another branch must
-  # not plant code or tools that main later restores and runs. The cargo tools are cached under
-  # a key naming the toolchain pin and the versions of the tools these sessions install.
+  # Fuzzes every core parser for 10 minutes and records the Rust and Python mutation scores, in
+  # legs that run at once on their own runners: `fuzz` runs the six fuzz targets, `python` runs
+  # mutmut over the kept modules and `rust-0` to `rust-7` each run one cargo-mutants shard, the
+  # mutants dealt to the shards in turn. Run 46453025150 took 61 minutes to fuzz, then 118
+  # minutes for 3,154 of the 3,639 e8s-core mutants (2.25 s each) before the 180-minute timeout
+  # cancelled it; a shard of about 455 mutants takes about 17 minutes. A crash fails the run and
+  # its input is uploaded; a mutation score never fails it, but a leg whose tool cannot run does,
+  # through the summary job. Every cache is saved only from main, where the schedule runs: a
+  # dispatch on another branch must not plant code or tools that main later restores and runs.
+  # The cargo tools are cached under a key naming the toolchain pin, the versions of the tools
+  # these sessions install and the one tool the leg builds; legs that build the same tool race to
+  # save one key, and every save after the first only logs a warning. The mutants session
+  # installs cargo-mutants in the python leg too, which does not run it; it shares the rust legs'
+  # key. Every leg shares one Swatinem/rust-cache key (the job id and the lock files): on a main
+  # run that misses it, the legs race to save it the same way, with warnings only.
   core:
-    name: fuzz and mutation scores
+    name: fuzz and mutation scores (${{ matrix.leg }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: fuzz
+            cargo-tool: cargo-fuzz
+            timeout: 120 # 61 minutes on run 46453025150
+          - leg: python
+            cargo-tool: cargo-mutants
+            tool: python
+            timeout: 90 # 22 minutes on run 46267797842
+          - leg: rust-0
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 0/8
+            timeout: 120 # 455 mutants: about 17 minutes
+          - leg: rust-1
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 1/8
+            timeout: 120 # 455 mutants: about 17 minutes
+          - leg: rust-2
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 2/8
+            timeout: 120 # 455 mutants: about 17 minutes
+          - leg: rust-3
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 3/8
+            timeout: 120 # 455 mutants: about 17 minutes
+          - leg: rust-4
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 4/8
+            timeout: 120 # 455 mutants: about 17 minutes
+          - leg: rust-5
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 5/8
+            timeout: 120 # 455 mutants: about 17 minutes
+          - leg: rust-6
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 6/8
+            timeout: 120 # 455 mutants: about 17 minutes
+          - leg: rust-7
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 7/8
+            timeout: 120 # 454 mutants: about 17 minutes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,16 +105,17 @@ jobs:
           path: .cargo-tools
           key: >-
             nightly-core-cargo-tools-${{ runner.os }}-${{ runner.arch }}-${{
-            steps.pins.outputs.versions }}
+            steps.pins.outputs.versions }}-${{ matrix.cargo-tool }}
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.8"
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Fuzz each core parser for 10 minutes
+        if: ${{ matrix.leg == 'fuzz' }}
         run: uv run --locked nox -s rustfuzz -- --seconds 600
       # The runner was shut down mid-mutants twice on 2026-11-28: log what is left, then free
-      # the fuzz builds, which the mutation run does not use.
+      # the fuzz builds, which no mutation run uses.
       - name: Free the fuzz builds before the mutation run
         if: ${{ !cancelled() }}
         run: |
@@ -62,21 +124,24 @@ jobs:
           if [ -d fuzz/target ]; then du -sh fuzz/target; fi
           rm -rf fuzz/target
           df -h /
-      - name: Record the mutation scores
-        if: ${{ !cancelled() }}
-        run: uv run --locked nox -s mutants
+      - name: Record the mutation scores of this leg
+        if: ${{ !cancelled() && matrix.leg != 'fuzz' }}
+        env:
+          TOOL: ${{ matrix.tool }}
+          SHARD: ${{ matrix.shard }}
+        run: uv run --locked nox -s mutants -- --only "$TOOL" ${SHARD:+--shard "$SHARD"}
       - name: Upload the crash inputs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.leg == 'fuzz' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-artifacts
           path: fuzz/artifacts/
           if-no-files-found: ignore
-      - name: Upload the mutation summary
-        if: ${{ !cancelled() }}
+      - name: Upload this leg's mutation summary
+        if: ${{ !cancelled() && matrix.leg != 'fuzz' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutants-summary
+          name: mutants-leg-${{ matrix.leg }}
           path: |
             mutants-summary.json
             mutants.out/
@@ -90,11 +155,45 @@ jobs:
           path: .cargo-tools
           key: ${{ steps.restore-cargo-tools.outputs.cache-primary-key }}
 
-  # Reports the check job's result on main only. A fork's pull_request run cannot reach this
-  # job: its github.ref is never refs/heads/main, and its token is read-only.
+  # Merges the legs' partial summaries into mutants-summary.json, in the shape one run wrote
+  # before the legs, with the shard count and each shard's record added. A missing, repeated or
+  # cannot-run shard, or a missing Python record, fails this job, so a leg whose tool cannot run
+  # fails the run. The merge reads only the standard library, so the job needs no Rust or uv.
+  # The legs' artifacts are named mutants-leg-*, apart from the merged mutants-summary, so a
+  # re-run never merges an earlier attempt's merged summary.
+  summary:
+    name: merge the mutation scores
+    needs: [core]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutants-leg-*
+          path: mutants-legs
+      - name: Merge the mutation scores of every leg
+        if: ${{ !cancelled() }}
+        run: >-
+          python3 scripts/run_mutants.py --merge mutants-legs --shards 8 --out
+          mutants-summary.json
+      - name: Upload the mutation summary
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-summary
+          path: mutants-summary.json
+          if-no-files-found: error
+
+  # Reports the run's result on main only: success only when every leg and the merge succeeded,
+  # else the legs' result, or the merge's when every leg succeeded. A fork's pull_request run
+  # cannot reach this job: its github.ref is never refs/heads/main, and its token is read-only.
   report:
     name: report the nightly result
-    needs: [core]
+    needs: [core, summary]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     permissions:
       actions: read # lets the report list the jobs of this run
@@ -102,4 +201,4 @@ jobs:
     uses: $/.github/workflows/report-nightly.yml
     with:
       workflow: ${{ github.workflow }}
-      result: ${{ needs.core.result }}
+      result: ${{ needs.core.result == 'success' && needs.summary.result || needs.core.result }}
