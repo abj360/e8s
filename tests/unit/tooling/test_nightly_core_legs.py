@@ -12,7 +12,8 @@ Contains:
     test_nightly_core_shards_cover_every_index_once: the shards are 0/N to N-1/N, each once,
         and the merge expects the same N
     test_every_mutation_leg_runs_its_tool_and_its_shard: the step's shell line, run for each
-        leg, hands the script `--only` and the leg's shard, which it accepts
+        leg in bash, hands the script `--only` and the leg's shard, which it accepts; skipped on
+        Windows, where a bare `bash` may be WSL's
     test_nightly_core_gates_each_step_to_its_legs: fuzzing for 600 s and the crash inputs only
         in the fuzz leg, the mutation run and its partial summary only in the others, every
         step after the fuzzing even when an earlier one failed
@@ -31,6 +32,7 @@ import fnmatch
 import re
 import shutil
 import subprocess
+import sys
 from collections.abc import Mapping
 
 import pytest
@@ -156,7 +158,10 @@ def _mutation_step() -> str:
     return found[0]
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="the step's shell line needs bash")
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None,
+    reason="the step's shell line runs in the Linux runner's bash",
+)
 def test_every_mutation_leg_runs_its_tool_and_its_shard(monkeypatch: pytest.MonkeyPatch) -> None:
     step = _mutation_step()
     assert {key: job_value(step, key, STEP_INDENT + 2) for key in STEP_ENV} == STEP_ENV
@@ -173,7 +178,11 @@ def test_every_mutation_leg_runs_its_tool_and_its_shard(monkeypatch: pytest.Monk
     for leg in _legs()[1:]:
         env = {"TOOL": leg["tool"], "SHARD": leg.get("shard", ""), "PATH": "/usr/bin:/bin"}
         argv = subprocess.run(
-            ["bash", "-c", echo], env=env, capture_output=True, encoding="utf-8", check=True
+            [str(shutil.which("bash")), "-c", echo],
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            check=True,
         ).stdout.splitlines()
         assert main(["--cargo-mutants", "cm", *argv]) == 0
     assert calls == [(("python",), None), *[(("rust",), f"{k}/{SHARDS}") for k in range(SHARDS)]]
