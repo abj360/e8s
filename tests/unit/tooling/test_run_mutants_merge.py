@@ -8,9 +8,12 @@ Contains:
     test_merge_sums_every_shard_and_rescores_the_sum: a hand-computed score over eight shards,
         equal to rust_score on the summed counts and never the mean of the shard scores
     test_merge_takes_the_python_record_as_it_is: a scored or no-module record passes through
+    shard_record(): returns one shard's scored record with the count of the unsharded list
     test_regression_merge_fails_closed: a missing, duplicate, cannot-run, out-of-range or
-        foreign shard, a count that disagrees with the expected total, a missing or repeated
+        foreign shard, shards that list different totals or lack one, a missing or repeated
         python summary and an unreadable partial each make a cannot-run record and exit 1
+    test_regression_merge_fails_closed_when_the_shards_miss_listed_mutants: shard counts that
+        sum to less than the unsharded list they all name
     test_merge_cli_writes_the_merged_summary: `--merge DIR --shards N --out FILE`
 """
 
@@ -49,6 +52,7 @@ PYTHON_RECORD = {
 # 28 missed, 4 timed out and 16 unviable, 328 in all; (280 + 4) / (280 + 4 + 28) = 0.9103.
 SUMMED = {"caught": 280, "missed": 28, "timeout": 4, "unviable": 16, "total_mutants": 328}
 SUMMED_SCORE = 0.9103
+LISTED = 328
 NO_PYTHON = "no python summary"
 HOLDS = "mutants-leg-rust-0/mutants-summary.json holds"
 BROKEN = "cannot read mutants-leg-rust-4/mutants-summary.json: "
@@ -61,6 +65,12 @@ def shard_counts(index: int) -> dict[str, int]:
     return {**counts, "total_mutants": sum(counts.values())}
 
 
+def shard_record(index: int, listed: int | None = LISTED) -> dict[str, object]:
+    """Returns one shard's scored record and the count of the unsharded list it was cut from."""
+    record: dict[str, object] = {**rust_score(shard_counts(index))}
+    return record if listed is None else {**record, "list_total": listed}
+
+
 def _write(folder: Path, leg: str, partial: object) -> None:
     (folder / f"mutants-leg-{leg}").mkdir(parents=True, exist_ok=True)
     text = partial if isinstance(partial, str) else json.dumps(partial)
@@ -69,14 +79,14 @@ def _write(folder: Path, leg: str, partial: object) -> None:
 
 def _legs(folder: Path) -> Path:
     for index in range(SHARDS):
-        record = rust_score(shard_counts(index))
+        record = shard_record(index)
         _write(folder, f"rust-{index}", {"shard": f"{index}/{SHARDS}", "rust": record})
     _write(folder, "python", {"python": PYTHON_RECORD})
     return folder
 
 
-def _merge(folder: Path, out: Path, *, expected_total: int | None = None) -> dict[str, object]:
-    exit_code = merge_scores(folder, SHARDS, out, expected_total=expected_total)
+def _merge(folder: Path, out: Path) -> dict[str, object]:
+    exit_code = merge_scores(folder, SHARDS, out)
     merged = json.loads(out.read_text(encoding="utf-8"))
     assert isinstance(merged, dict)
     assert exit_code == (
@@ -117,7 +127,7 @@ def test_merge_sums_every_shard_and_rescores_the_sum(tmp_path: Path) -> None:
     assert len(shard_scores) == SHARDS - 1
     assert round(sum(shard_scores) / len(shard_scores), 4) != SUMMED_SCORE
     assert [entry["shard"] for entry in rust["per_shard"]] == [f"{k}/8" for k in range(SHARDS)]
-    assert rust["per_shard"][3] == {"shard": "3/8", **rust_score(shard_counts(3))}
+    assert rust["per_shard"][3] == {"shard": "3/8", **shard_record(3)}
     assert merged["shards"] == SHARDS
     assert list(merged) == ["shards", "rust", "python"]
 
@@ -134,7 +144,7 @@ def _drop_shard(folder: Path) -> None:
 
 
 def _repeat_shard(folder: Path) -> None:
-    _write(folder, "rust-3-again", {"shard": "3/8", "rust": rust_score(shard_counts(3))})
+    _write(folder, "rust-3-again", {"shard": "3/8", "rust": shard_record(3)})
 
 
 def _shard_cannot_run(folder: Path) -> None:
@@ -143,20 +153,28 @@ def _shard_cannot_run(folder: Path) -> None:
 
 
 def _shard_of_nine(folder: Path) -> None:
-    _write(folder, "rust-0", {"shard": "0/9", "rust": rust_score(shard_counts(0))})
+    _write(folder, "rust-0", {"shard": "0/9", "rust": shard_record(0)})
 
 
 def _bad_shard_id(folder: Path) -> None:
-    _write(folder, "rust-0", {"shard": "8/8", "rust": rust_score(shard_counts(0))})
+    _write(folder, "rust-0", {"shard": "8/8", "rust": shard_record(0)})
 
 
 def _unsharded_rust(folder: Path) -> None:
-    _write(folder, "rust-0", {"rust": rust_score(shard_counts(0))})
+    _write(folder, "rust-0", {"rust": shard_record(0)})
 
 
 def _unreadable_counts(folder: Path) -> None:
-    record = {**rust_score(shard_counts(1)), "missed": "many"}
+    record = {**shard_record(1), "missed": "many"}
     _write(folder, "rust-1", {"shard": "1/8", "rust": record})
+
+
+def _list_disagrees(folder: Path) -> None:
+    _write(folder, "rust-4", {"shard": "4/8", "rust": shard_record(4, LISTED + 1)})
+
+
+def _list_missing(folder: Path) -> None:
+    _write(folder, "rust-6", {"shard": "6/8", "rust": shard_record(6, None)})
 
 
 def _drop_python(folder: Path) -> None:
@@ -187,6 +205,8 @@ FAILURES: dict[str, tuple[Callable[[Path], None], str | None, str | None]] = {
     "bad shard id": (_bad_shard_id, "shard id '8/8' is not K/N with 0 <= K < N", None),
     "unsharded rust": (_unsharded_rust, HOLDS, HOLDS),
     "unreadable counts": (_unreadable_counts, "shard 1/8 has unreadable counts: ", None),
+    "shards list different totals": (_list_disagrees, "the shards list 328, 329 mutants", None),
+    "shard without its list total": (_list_missing, "shard 6/8 has unreadable counts: ", None),
     "missing python": (_drop_python, None, NO_PYTHON),
     "repeated python": (_repeat_python, None, "2 python summaries"),
     "python cannot run": (_python_cannot_run, None, "mutmut run exited 1"),
@@ -219,19 +239,21 @@ def test_regression_merge_fails_closed(
             assert set(merged[tool]) <= {"status", "detail", "per_shard"}, tool
 
 
-def test_regression_merge_fails_closed_on_a_count_other_than_the_expected_total(
+def test_regression_merge_fails_closed_when_the_shards_miss_listed_mutants(
     tmp_path: Path,
 ) -> None:
     folder = _legs(tmp_path / "legs")
-    exact = _merge(folder, tmp_path / "exact.json", expected_total=328)
-    assert _record(exact, "rust")["status"] == SCORED
-    rust = _record(_merge(folder, tmp_path / "short.json", expected_total=329), "rust")
+    assert _record(_merge(folder, tmp_path / "exact.json"), "rust")["status"] == SCORED
+    for index in range(SHARDS):
+        record = shard_record(index, LISTED + 1)
+        _write(folder, f"rust-{index}", {"shard": f"{index}/{SHARDS}", "rust": record})
+    rust = _record(_merge(folder, tmp_path / "short.json"), "rust")
     per_shard = rust["per_shard"]
     assert isinstance(per_shard, list)
     assert len(per_shard) == SHARDS
     assert rust == {
         "status": CANNOT_RUN,
-        "detail": "the shards hold 328 mutants, not 329",
+        "detail": "the shards hold 328 mutants, not the 329 listed",
         "per_shard": per_shard,
     }
 
@@ -251,8 +273,6 @@ def test_merge_cli_writes_the_merged_summary(tmp_path: Path) -> None:
     argv = ["--merge", str(folder), "--shards", "8", "--out", str(out)]
     assert main(argv) == 0
     assert json.loads(out.read_text(encoding="utf-8"))["rust"]["score"] == SUMMED_SCORE
-    assert main([*argv, "--expected-total", "328"]) == 0
-    assert main([*argv, "--expected-total", "3639"]) == 1
     assert main([*argv[:3], "7", *argv[4:]]) == 1
 
 
@@ -264,7 +284,6 @@ def test_merge_cli_writes_the_merged_summary(tmp_path: Path) -> None:
         ["--merge", "legs", "--shards", "0", "--out", "merged.json"],
         ["--merge", "legs", "--shards", "8", "--out", "m.json", "--cargo-mutants", "tool"],
         ["--cargo-mutants", "tool", "--shards", "8"],
-        ["--cargo-mutants", "tool", "--expected-total", "8"],
         [],
     ],
 )
