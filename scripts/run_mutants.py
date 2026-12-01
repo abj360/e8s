@@ -17,6 +17,10 @@ uncapped, and mutmut runs under it whole, so its forked workers inherit the cap.
 mutants-summary.json. A score never fails the run; a tool that cannot run does, and so does output
 that cannot be scored, which is recorded with its reason beside the other tool's record.
 
+The nightly splits the run into legs that run in parallel: `--only rust` or `--only python` runs
+one tool, and `--shard K/N` (with `--only rust`) runs shard K, counted from 0, of N, with the
+mutants dealt to the shards in turn so each shard mixes every module's mutants. A leg's
+mutants-summary.json is partial: its tool's record, and the shard id for a Rust shard.
 `--merge DIR --shards N --out FILE` merges the partial summaries the nightly's legs leave in the
 subfolders of DIR: N Rust shard records, whose counts it sums and scores again with rust_score's
 rule, and one Python record, taken as it is. The merge fails closed: a missing, repeated,
@@ -32,15 +36,17 @@ Contains:
     LAUNCHER: the script that runs a command under a memory cap
     MEMORY_CAP_BYTES: the private writable memory each test process may hold
     RUSTC: the command that prints rustc's version details, the host triple among them
+    TOOLS: the tools a run starts unless `--only` names one
+    SHARDING: the cargo-mutants arguments that deal the mutants to the shards in turn
     capped(): prefixes a command with the launcher and the cap
     host_triple(): reads the host triple from rustc's version details
     kept_modules(): lists the library files that ported packages keep in Python
     stage_mutmut(): fills the staging folder mutmut runs in, limited to the kept modules
     rust_score(): reads cargo-mutants' outcome counts into a score record
     python_score(): reads mutmut's CI stats into a score record
-    run_rust(): runs cargo-mutants on e8s-core and returns its record
+    run_rust(): runs cargo-mutants on e8s-core, or one shard of its mutants, and returns its record
     run_python(): runs mutmut over the kept modules and returns its record
-    record_scores(): runs both tools, writes the summary and returns the exit code
+    record_scores(): runs both tools, or one, writes the summary and returns the exit code
     parse_shard(): reads a zero-based `K/N` shard id
     merge_summaries(): merges the legs' partial summaries into one summary
     merge_scores(): writes the merged summary and returns the exit code
@@ -107,6 +113,8 @@ ALL_TARGETS = "'cfg(all())'"
 RUST = "rust"
 PYTHON = "python"
 SHARD = "shard"
+TOOLS = (RUST, PYTHON)
+SHARDING = ("--sharding", "round-robin")
 SHARD_ID = re.compile(r"(\d+)/(\d+)", re.ASCII)
 NO_PYTHON = "no python summary"
 
@@ -244,7 +252,13 @@ def _read_record(
         return _cannot_run(f"cannot score {output.as_posix()}: {error!r}")
 
 
-def run_rust(cargo_mutants: Sequence[str], root: Path, *, rustc: Sequence[str] = RUSTC) -> Record:
+def run_rust(
+    cargo_mutants: Sequence[str],
+    root: Path,
+    *,
+    rustc: Sequence[str] = RUSTC,
+    shard: str | None = None,
+) -> Record:
     """Runs cargo-mutants on e8s-core, with a locked Cargo.lock, and returns its record.
 
     Cargo runs each test binary under the memory cap, through the launcher as the runner of the
@@ -257,6 +271,7 @@ def run_rust(cargo_mutants: Sequence[str], root: Path, *, rustc: Sequence[str] =
         cargo_mutants: The command that starts cargo-mutants.
         root: The repository root, where mutants.out is written.
         rustc: The command that prints rustc's version details, run in the root.
+        shard: The `K/N` shard to run, dealt with SHARDING; every mutant when None.
 
     Returns:
         record: The score record, or a cannot-run record when the host triple cannot be read,
@@ -276,6 +291,7 @@ def run_rust(cargo_mutants: Sequence[str], root: Path, *, rustc: Sequence[str] =
         CORE_PACKAGE,
         "--cargo-arg=--locked",
         *_runner_arguments(host),
+        *(("--shard", shard, *SHARDING) if shard is not None else ()),
     ]
     exit_code = subprocess.run(command, cwd=root, check=False).returncode
     if exit_code not in CARGO_MUTANTS_SCORED_EXITS:
@@ -319,15 +335,19 @@ def record_scores(
     cargo_mutants: Sequence[str],
     root: Path = ROOT,
     *,
+    tools: Sequence[str] = TOOLS,
+    shard: str | None = None,
     mutmut: Sequence[str] = MUTMUT,
     ported_root: Path | None = None,
     rustc: Sequence[str] = RUSTC,
 ) -> int:
-    """Runs cargo-mutants, then mutmut, and writes both records to the summary file.
+    """Runs cargo-mutants, then mutmut, or only one of them, and writes their records.
 
     Args:
         cargo_mutants: The command that starts cargo-mutants.
         root: The repository root; the summary and the staging folder go under it.
+        tools: The tools to run, out of TOOLS.
+        shard: The `K/N` shard of the Rust mutants to run, also written to the summary.
         mutmut: The command that starts mutmut.
         ported_root: The folder of disposition files; PORTED_ROOT under root by default.
         rustc: The command that prints rustc's version details, run in the root so the
@@ -336,13 +356,16 @@ def record_scores(
     Returns:
         exit_code: 1 when a tool could not run, else 0, whatever the scores.
     """
-    summary = {
-        "rust": run_rust(cargo_mutants, root, rustc=rustc),
-        "python": run_python(mutmut, root, ported_root or root / PORTED_ROOT, root / STAGE),
-    }
+    records: dict[str, Record] = {}
+    if RUST in tools:
+        records[RUST] = run_rust(cargo_mutants, root, rustc=rustc, shard=shard)
+    if PYTHON in tools:
+        stage = root / STAGE
+        records[PYTHON] = run_python(mutmut, root, ported_root or root / PORTED_ROOT, stage)
+    summary: Summary = {SHARD: shard, **records} if shard is not None else {**records}
     (root / SUMMARY).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {SUMMARY.as_posix()}")
-    return 1 if any(record["status"] == CANNOT_RUN for record in summary.values()) else 0
+    return 1 if any(record["status"] == CANNOT_RUN for record in records.values()) else 0
 
 
 def parse_shard(text: str) -> tuple[int, int]:
@@ -482,6 +505,14 @@ def merge_scores(folder: Path, shards: int, out: Path, *, expected_total: int | 
     return 1 if any(isinstance(r, dict) and r["status"] == CANNOT_RUN for r in records) else 0
 
 
+def _shard(text: str) -> str:
+    try:
+        parse_shard(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+    return text
+
+
 def _positive(text: str) -> int:
     value = int(text)
     if value < 1:
@@ -490,23 +521,30 @@ def _positive(text: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Parses a run or a merge request and returns its exit code."""
+    """Parses a run of both tools, one tool or one Rust shard, or a merge; returns its exit code."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1] if __doc__ else None)
     parser.add_argument("--cargo-mutants", help="the cargo-mutants executable")
+    parser.add_argument("--only", choices=TOOLS, help="run only this tool")
+    parser.add_argument("--shard", type=_shard, help="run only Rust shard K/N, with --only rust")
     parser.add_argument("--merge", type=Path, help="merge the partial summaries in this folder")
     parser.add_argument("--shards", type=_positive, help="the number of Rust shards to merge")
     parser.add_argument("--out", type=Path, help="the merged summary to write")
     parser.add_argument("--expected-total", type=int, help="the mutants of the unsharded run")
     args = parser.parse_args(argv)
     if args.merge is not None:
-        if args.shards is None or args.out is None or args.cargo_mutants is not None:
+        runs_a_tool = (args.cargo_mutants, args.only, args.shard) != (None, None, None)
+        if args.shards is None or args.out is None or runs_a_tool:
             parser.error("--merge needs --shards and --out, and runs no tool")
         return merge_scores(args.merge, args.shards, args.out, expected_total=args.expected_total)
     if args.shards is not None or args.out is not None or args.expected_total is not None:
         parser.error("--shards, --out and --expected-total belong to --merge")
-    if args.cargo_mutants is None:
-        parser.error("--cargo-mutants is required to run the tools")
-    return record_scores([args.cargo_mutants])
+    if args.shard is not None and args.only != RUST:
+        parser.error("--shard needs --only rust")
+    tools = (args.only,) if args.only else TOOLS
+    if RUST in tools and args.cargo_mutants is None:
+        parser.error("--cargo-mutants is required to run cargo-mutants")
+    cargo_mutants = [args.cargo_mutants] if args.cargo_mutants else []
+    return record_scores(cargo_mutants, tools=tools, shard=args.shard)
 
 
 if __name__ == "__main__":
