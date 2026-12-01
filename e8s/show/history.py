@@ -20,7 +20,6 @@ from e8s.core.units import angle_diff
 from e8s.core.util import approx_equal, natural_sort
 from e8s.show.backend import revisions_after
 from e8s.show.diff_render import render_changes
-from e8s.show.documents import migrated_view
 from e8s.show.files import require_writable
 from e8s.show.history_models import PathDiff, Revision, SetDiff
 from e8s.show.integrity import changed_paths
@@ -151,7 +150,7 @@ def revert(ws: Workspace, revision_id: str, at: datetime) -> Revision:
     """
     target = ws.repo.get_revision(ws.show_id, revision_id)
     ws.refresh()
-    old, head = migrated_view(ws.tree_at(target.id)), ws.tree_at(ws.revision)
+    old, head = ws._view_at(target.id), ws.tree_at(ws.revision)
     restored = changed_paths(old, head)
     for path in restored:
         if path in old:
