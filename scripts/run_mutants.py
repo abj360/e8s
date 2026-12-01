@@ -17,6 +17,13 @@ uncapped, and mutmut runs under it whole, so its forked workers inherit the cap.
 mutants-summary.json. A score never fails the run; a tool that cannot run does, and so does output
 that cannot be scored, which is recorded with its reason beside the other tool's record.
 
+`--merge DIR --shards N --out FILE` merges the partial summaries the nightly's legs leave in the
+subfolders of DIR: N Rust shard records, whose counts it sums and scores again with rust_score's
+rule, and one Python record, taken as it is. The merge fails closed: a missing, repeated,
+out-of-range or cannot-run shard, counts that disagree with an expected total, a missing or
+repeated Python record and a partial it cannot read each make the record they touch cannot-run,
+and the merge exits 1, so a leg that could not run still fails the nightly.
+
 Contains:
     SCORED: the status of a tool that ran and was scored
     CANNOT_RUN: the status of a tool that could not run
@@ -34,11 +41,15 @@ Contains:
     run_rust(): runs cargo-mutants on e8s-core and returns its record
     run_python(): runs mutmut over the kept modules and returns its record
     record_scores(): runs both tools, writes the summary and returns the exit code
-    main(): parses the tool paths and returns record_scores' exit code
+    parse_shard(): reads a zero-based `K/N` shard id
+    merge_summaries(): merges the legs' partial summaries into one summary
+    merge_scores(): writes the merged summary and returns the exit code
+    main(): parses a run or a merge request and returns its exit code
 """
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -93,7 +104,14 @@ HOST_PREFIX = "host: "
 # The cfg every target matches; a host triple's own runner key wins over it.
 ALL_TARGETS = "'cfg(all())'"
 
+RUST = "rust"
+PYTHON = "python"
+SHARD = "shard"
+SHARD_ID = re.compile(r"(\d+)/(\d+)", re.ASCII)
+NO_PYTHON = "no python summary"
+
 type Record = dict[str, str | int | float | None]
+type Summary = dict[str, object]
 
 
 def kept_modules(ported_root: Path) -> list[str]:
@@ -327,11 +345,167 @@ def record_scores(
     return 1 if any(record["status"] == CANNOT_RUN for record in summary.values()) else 0
 
 
+def parse_shard(text: str) -> tuple[int, int]:
+    """Reads a `K/N` shard id: shard K, counted from 0, of N shards.
+
+    Raises:
+        ValueError: When the text is not two whole numbers with 0 <= K < N.
+    """
+    found = SHARD_ID.fullmatch(text)
+    if found is None or int(found[1]) >= int(found[2]):
+        raise ValueError(f"shard id {text!r} is not K/N with 0 <= K < N")
+    return int(found[1]), int(found[2])
+
+
+def _read_partials(folder: Path) -> tuple[list[tuple[str, Record]], list[Record], list[str]]:
+    """Reads the partial summary in each subfolder of a folder, in path order.
+
+    Returns:
+        shards: Each Rust partial's shard id and record.
+        python: Each Python partial's record.
+        unreadable: One line per partial that cannot be read or holds anything else.
+    """
+    shards: list[tuple[str, Record]] = []
+    python: list[Record] = []
+    unreadable: list[str] = []
+    for path in sorted(folder.glob(f"*/{SUMMARY.name}")):
+        name = path.relative_to(folder).as_posix()
+        try:
+            partial = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(partial, dict):
+                raise TypeError(f"{name} is not an object")
+            if set(partial) == {SHARD, RUST} and isinstance(partial[RUST], dict):
+                shards.append((str(partial[SHARD]), partial[RUST]))
+            elif set(partial) == {PYTHON} and isinstance(partial[PYTHON], dict):
+                python.append(partial[PYTHON])
+            else:
+                raise ValueError(f"{name} holds neither one shard's rust record nor a python one")
+        except UNREADABLE as error:
+            unreadable.append(f"cannot read {name}: {error!r}")
+    return shards, python, unreadable
+
+
+def _shard_problems(shards: Sequence[tuple[str, Record]], count: int) -> list[str]:
+    """Lists the shard ids that are malformed, out of range, repeated or missing."""
+    problems: list[str] = []
+    seen: dict[int, int] = {}
+    for shard, _ in shards:
+        try:
+            index, of = parse_shard(shard)
+        except ValueError as error:
+            problems.append(str(error))
+            continue
+        if of != count:
+            problems.append(f"shard {shard} is not one of {count} shards")
+            continue
+        seen[index] = seen.get(index, 0) + 1
+    problems += [f"shard {k}/{count} appears {n} times" for k, n in sorted(seen.items()) if n > 1]
+    missing = [f"{k}/{count}" for k in range(count) if k not in seen]
+    if missing:
+        problems.append(f"missing shards {', '.join(missing)}")
+    return problems
+
+
+def _merge_rust(
+    shards: Sequence[tuple[str, Record]], count: int, expected_total: int | None
+) -> Summary:
+    """Sums the shard records' counts and scores the sum, or names why it cannot.
+
+    Returns:
+        record: The scored record of the summed counts, or a cannot-run record; either way with
+            the shard records it read under `per_shard`.
+    """
+    problems = _shard_problems(shards, count)
+    summed: dict[str, int] = dict.fromkeys(RUST_COUNTS, 0)
+    for shard, record in shards:
+        if record.get("status") != SCORED:
+            problems.append(f"shard {shard} cannot run: {record.get('detail')}")
+            continue
+        try:
+            for key in RUST_COUNTS:
+                summed[key] += int(str(record[key]))
+        except UNREADABLE as error:
+            problems.append(f"shard {shard} has unreadable counts: {error!r}")
+    total = summed["total_mutants"]
+    if not problems and expected_total is not None and total != expected_total:
+        problems.append(f"the shards hold {total} mutants, not {expected_total}")
+    merged: Summary = {**(_cannot_run("; ".join(problems)) if problems else rust_score(summed))}
+    return {**merged, "per_shard": [{SHARD: shard, **record} for shard, record in shards]}
+
+
+def _merge_python(records: Sequence[Record]) -> Record:
+    if not records:
+        return _cannot_run(NO_PYTHON)
+    if len(records) > 1:
+        return _cannot_run(f"{len(records)} python summaries")
+    return records[0]
+
+
+def merge_summaries(folder: Path, shards: int, *, expected_total: int | None = None) -> Summary:
+    """Merges the partial summaries the nightly's legs leave in the subfolders of a folder.
+
+    Args:
+        folder: The folder whose subfolders each hold one leg's mutants-summary.json.
+        shards: The number of Rust shards the run was split into.
+        expected_total: The mutants of the unsharded run, when known; the shards must sum to it.
+
+    Returns:
+        summary: The shard count, the merged Rust record and the Python record; a partial that
+            cannot be read makes both records cannot-run.
+    """
+    rust_shards, python, unreadable = _read_partials(folder)
+    rust = _merge_rust(rust_shards, shards, expected_total)
+    python_record: Summary = {**_merge_python(python)}
+    if unreadable:
+        detail = "; ".join(unreadable)
+        rust = {**_cannot_run(detail), "per_shard": rust["per_shard"]}
+        python_record = {**_cannot_run(detail)}
+    return {"shards": shards, RUST: rust, PYTHON: python_record}
+
+
+def merge_scores(folder: Path, shards: int, out: Path, *, expected_total: int | None = None) -> int:
+    """Merges the legs' partial summaries into one file and returns the exit code.
+
+    Args:
+        folder: The folder whose subfolders each hold one leg's mutants-summary.json.
+        shards: The number of Rust shards the run was split into.
+        out: The merged summary file to write.
+        expected_total: The mutants of the unsharded run, when known.
+
+    Returns:
+        exit_code: 1 when either merged record is cannot-run, else 0, whatever the scores.
+    """
+    summary = merge_summaries(folder, shards, expected_total=expected_total)
+    out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {out.as_posix()}")
+    records = (summary[RUST], summary[PYTHON])
+    return 1 if any(isinstance(r, dict) and r["status"] == CANNOT_RUN for r in records) else 0
+
+
+def _positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"{text} is not a positive whole number")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Parses the cargo-mutants path and returns record_scores' exit code."""
+    """Parses a run or a merge request and returns its exit code."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1] if __doc__ else None)
-    parser.add_argument("--cargo-mutants", required=True, help="the cargo-mutants executable")
+    parser.add_argument("--cargo-mutants", help="the cargo-mutants executable")
+    parser.add_argument("--merge", type=Path, help="merge the partial summaries in this folder")
+    parser.add_argument("--shards", type=_positive, help="the number of Rust shards to merge")
+    parser.add_argument("--out", type=Path, help="the merged summary to write")
+    parser.add_argument("--expected-total", type=int, help="the mutants of the unsharded run")
     args = parser.parse_args(argv)
+    if args.merge is not None:
+        if args.shards is None or args.out is None or args.cargo_mutants is not None:
+            parser.error("--merge needs --shards and --out, and runs no tool")
+        return merge_scores(args.merge, args.shards, args.out, expected_total=args.expected_total)
+    if args.shards is not None or args.out is not None or args.expected_total is not None:
+        parser.error("--shards, --out and --expected-total belong to --merge")
+    if args.cargo_mutants is None:
+        parser.error("--cargo-mutants is required to run the tools")
     return record_scores([args.cargo_mutants])
 
 
