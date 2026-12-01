@@ -223,6 +223,9 @@ class LazyBlobs(Mapping[str, bytes]):
 def _digests(tree: Mapping[str, bytes]) -> Mapping[str, str]:
     if isinstance(tree, LazyBlobs):
         return tree.digests
+    view_digests = getattr(tree, "digests", None)
+    if isinstance(view_digests, Mapping):
+        return view_digests
     return {path: blob_digest(raw) for path, raw in tree.items()}
 
 
