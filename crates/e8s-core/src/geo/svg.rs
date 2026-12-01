@@ -179,7 +179,8 @@ impl Builder {
     }
 
     fn close(&mut self) {
-        if dist(self.current, self.start) > 0.0 {
+        // Compares coordinates, not the distance: an infinite coordinate makes the distance NaN.
+        if self.current != self.start {
             self.line_to(self.start);
         }
         self.flush(true);
@@ -338,6 +339,25 @@ mod tests {
         assert_eq!(subpaths.len(), 1);
         assert_eq!(subpaths[0].pieces.len(), 3);
         assert!(subpaths[0].closed);
+    }
+
+    #[test]
+    fn close_reaches_a_start_whose_distance_is_not_a_number() {
+        let subpaths = parsed("m0 1e308 v1e308 v1e308 m1 1 l1 1 z").unwrap_or_default();
+        let Some(last) = subpaths.last() else {
+            unreachable!("no closed subpath");
+        };
+        assert!(last.closed);
+        assert_eq!(last.pieces.last().map(SvgPiece::end), Some(last.start));
+        assert_eq!(last.pieces.len(), 2);
+    }
+
+    #[test]
+    fn close_after_a_bare_move_at_infinity_draws_nothing() {
+        let subpaths = parsed("m0 1e308 v1e308 m0 0 z").unwrap_or_default();
+        assert_eq!(subpaths.len(), 1);
+        let subpaths = parsed("m0 1e308 v1e308 m0 1 v1 z").unwrap_or_default();
+        assert_eq!(subpaths.last().map(|s| s.pieces.len()), Some(1));
     }
 
     #[test]
