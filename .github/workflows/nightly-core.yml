@@ -25,7 +25,10 @@ jobs:
   # dispatch on another branch must not plant code or tools that main later restores and runs.
   # The cargo tools are cached under a key naming the toolchain pin, the versions of the tools
   # these sessions install and the one tool the leg builds; legs that build the same tool race to
-  # save one key, and every save after the first only logs a warning.
+  # save one key, and every save after the first only logs a warning. The mutants session
+  # installs cargo-mutants in the python leg too, which does not run it; it shares the rust legs'
+  # key. Every leg shares one Swatinem/rust-cache key (the job id and the lock files): on a main
+  # run that misses it, the legs race to save it the same way, with warnings only.
   core:
     name: fuzz and mutation scores (${{ matrix.leg }})
     runs-on: ubuntu-24.04
