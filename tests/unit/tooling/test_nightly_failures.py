@@ -99,7 +99,7 @@ REPORT_TRIGGERS = """on:
         required: true
         type: string
       result:
-        description: The result of the calling workflow's check job.
+        description: The calling workflow's check result, one job's or several jobs' combined.
         required: true
         type: string
 """
