@@ -22,7 +22,8 @@ Contains:
         default corpus, and no seed folder or dictionary names an unknown target
     test_fuzz_plan_reads_a_target_and_the_seconds: every target for FUZZ_SECONDS by default
     test_fuzz_plan_refuses_unknown_arguments: an unknown target or a bad count is refused
-    test_mutants_session_reports_without_gating: missed mutants still exit 0 with a summary
+    test_mutants_session_reports_without_gating: missed mutants still exit 0 with a summary, and
+        the session passes its arguments on, so a nightly leg can name its tool and shard
     test_mutants_session_fails_when_a_tool_cannot_run: a cargo-mutants error exits 1
     test_mutants_session_installs_cargo_mutants_into_the_repository: at a pinned version, and
         neither session runs by default
@@ -296,7 +297,7 @@ def test_mutants_session_reports_without_gating(tmp_path: Path) -> None:
     script = module_constant(source, "MUTANTS_SCRIPT")
     assert (ROOT / script).is_file()
     assert uv_runs(source, MUTANTS_SESSION) == [
-        ["python", script, "--cargo-mutants", "_cargo_tool(CARGO_MUTANTS)"]
+        ["python", script, "--cargo-mutants", "_cargo_tool(CARGO_MUTANTS)", "*session.posargs"]
     ]
     (tmp_path / "ported").mkdir()
     tool = _fake_cargo_mutants(tmp_path, MISSED_MUTANTS)
