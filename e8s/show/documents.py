@@ -32,6 +32,7 @@ from typing import NamedTuple
 
 from e8s.core.errors import StorageError
 from e8s.core.json_types import JsonValue
+from e8s.show.blob_digests import blob_digest
 from e8s.show.canvas_renames import renamed_canvas
 from e8s.show.decode_cache import DocumentCache
 from e8s.show.document_dump import dump_dumped_json as dump_dumped_json
@@ -383,6 +384,23 @@ class MigratedView(Mapping[str, bytes]):
 
     def __len__(self) -> int:
         return sum(1 for _ in self)
+
+    @property
+    def digests(self) -> Mapping[str, str]:
+        """Returns each path's blob digest as the view reads it, reading only written documents.
+
+        Paths the migration leaves alone keep the stored tree's digest when it has them, so no
+        unchanged blob is read.
+        """
+        listed = getattr(self._docs, "digests", None)
+        stored = listed if isinstance(listed, Mapping) else None
+        digests: dict[str, str] = {}
+        for path in self:
+            if path not in self.changes and stored is not None:
+                digests[path] = stored[path]
+            else:
+                digests[path] = blob_digest(self[path])
+        return digests
 
 
 def migrated_view(
