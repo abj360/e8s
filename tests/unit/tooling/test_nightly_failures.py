@@ -12,7 +12,8 @@ Contains:
         reference workload and their summary, gated like the checks, right before the bench
     job_permissions(): reads one job's permissions, comments dropped
     test_regression_each_nightly_reports_from_main_only: each nightly workflow ends with a report
-        job that needs its check job, runs only on main, and alone may write issues
+        job that needs its check jobs and reports their result, runs only on main, and alone
+        may write issues
     test_report_workflow_is_only_callable_and_least_privileged: workflow_call only, no default
         permissions, no checkout, a timeout and the job's own token
     test_regression_report_passes_inputs_and_run_data_only_through_env: no expression inside the
@@ -73,9 +74,9 @@ uv run python -m scripts.runner_reference --summarize "$log"
 """
 BENCH_STEP_RUN = "uv run nox -s bench -- --tier L"
 CHECK_JOBS = {
-    NIGHTLY_WORKFLOW: NIGHTLY_JOB,
-    NIGHTLY_CORE_WORKFLOW: "core",
-    NIGHTLY_STORAGE_WORKFLOW: "storage-fuzz",
+    NIGHTLY_WORKFLOW: (NIGHTLY_JOB,),
+    NIGHTLY_CORE_WORKFLOW: ("core", "summary"),
+    NIGHTLY_STORAGE_WORKFLOW: ("storage-fuzz",),
 }
 REPORT_JOB = "report"
 REPORT_CONDITION = "${{ !cancelled() && github.ref == 'refs/heads/main' }}"
@@ -83,6 +84,12 @@ REPORT_CALL = "$/.github/workflows/report-nightly.yml"
 REPORT_INPUTS = {
     "workflow": "${{{{ github.workflow }}}}",
     "result": "${{{{ needs.{job}.result }}}}",
+}
+# nightly-core reports success only when its legs and their merge both succeeded.
+REPORT_RESULTS = {
+    NIGHTLY_CORE_WORKFLOW: (
+        "${{ needs.core.result == 'success' && needs.summary.result || needs.core.result }}"
+    ),
 }
 REPORT_TRIGGERS = """on:
   workflow_call:
@@ -260,21 +267,24 @@ def job_permissions(job: str) -> dict[str, str]:
     return permissions
 
 
-@pytest.mark.parametrize(("path", "check_job"), CHECK_JOBS.items())
-def test_regression_each_nightly_reports_from_main_only(path: Path, check_job: str) -> None:
+@pytest.mark.parametrize(("path", "check_jobs"), CHECK_JOBS.items())
+def test_regression_each_nightly_reports_from_main_only(
+    path: Path, check_jobs: tuple[str, ...]
+) -> None:
     """A workflow_run alert let a fork's pull_request run named main write issues."""
     workflow = _read(path)
-    assert ci_job_names(workflow) == [check_job, REPORT_JOB]
+    assert ci_job_names(workflow) == [*check_jobs, REPORT_JOB]
     assert workflow_section(workflow, "permissions") == READ_ONLY
     assert workflow.count("permissions:") == 2
-    assert job_permissions(ci_job(workflow, check_job)) == {}
+    assert all(job_permissions(ci_job(workflow, job)) == {} for job in check_jobs)
     report = ci_job(workflow, REPORT_JOB)
-    assert job_value(report, "needs", JOB_KEY_INDENT) == f"[{check_job}]"
+    assert job_value(report, "needs", JOB_KEY_INDENT) == f"[{', '.join(check_jobs)}]"
     assert job_condition(report) == REPORT_CONDITION
     assert job_permissions(report) == REPORT_PERMISSIONS
     assert job_value(report, "uses", JOB_KEY_INDENT) == REPORT_CALL
     inputs = {key: job_value(report, key, PERMISSION_INDENT) for key in REPORT_INPUTS}
-    assert inputs == {key: value.format(job=check_job) for key, value in REPORT_INPUTS.items()}
+    expected = {key: value.format(job=check_jobs[0]) for key, value in REPORT_INPUTS.items()}
+    assert inputs == expected | {"result": REPORT_RESULTS.get(path, expected["result"])}
     assert "workflow_run" not in workflow
     assert NO_IGNORES not in workflow
 

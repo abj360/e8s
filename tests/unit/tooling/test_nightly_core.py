@@ -28,9 +28,11 @@ Contains:
     test_mutants_session_installs_cargo_mutants_into_the_repository: at a pinned version, and
         neither session runs by default
     test_nightly_core_runs_fuzz_and_mutants: daily and on dispatch only, 10 minutes per target,
-        then the scores, with crash inputs and the summary uploaded
-    test_nightly_core_keeps_the_workflow_conventions: SHA pins, no persisted credentials,
-        read-only permissions but for the report job, the pinned toolchain and Rust cache before uv
+        then the scores, with crash inputs and each leg's summary uploaded, merged by a summary
+        job before the report
+    test_nightly_core_keeps_the_workflow_conventions: SHA pins, one checkout per job and no
+        persisted credentials, read-only permissions but for the report job, the pinned
+        toolchain and Rust cache before uv
     test_nightly_core_saves_caches_only_from_main: the Rust, uv and cargo tool caches
     test_regression_nightly_core_saves_tools_after_a_failure_and_never_cancels: a crash or a
         tool that cannot run still saves the cargo tools, and a dispatch never cancels the
@@ -107,6 +109,7 @@ NIGHTLY_WORKFLOW = ROOT / ".github" / "workflows" / "nightly-core.yml"
 NIGHTLY_TRIGGERS = 'on:\n  schedule:\n    - cron: "17 4 * * *"\n  workflow_dispatch:\n'
 NIGHTLY_PERMISSIONS = "permissions:\n  contents: read\n"
 NIGHTLY_JOB = "core"
+SUMMARY_JOB = "summary"
 REPORT_JOB = "report"
 REPORT_CALL = "uses: $/.github/workflows/report-nightly.yml"
 NIGHTLY_CONCURRENCY = (
@@ -118,6 +121,9 @@ MUTANTS_STEP = "run: uv run --locked nox -s mutants"
 FREE_FUZZ_BUILDS = "rm -rf fuzz/target"
 RESOURCE_REPORTS = ("df -h /", "free -m")
 NOT_CANCELLED = "${{ !cancelled() }}"
+MUTATION_LEGS = "${{ !cancelled() && matrix.leg != 'fuzz' }}"
+UPLOAD_GATES = ["${{ !cancelled() && matrix.leg == 'fuzz' }}", MUTATION_LEGS]
+CHECKOUT_STEP = "uses: actions/checkout@"
 UPLOAD_STEP = "uses: actions/upload-artifact@"
 CRASH_INPUTS = "fuzz/artifacts/"
 SUMMARY_FILE = "mutants-summary.json"
@@ -348,15 +354,15 @@ def _nightly() -> str:
 def test_nightly_core_runs_fuzz_and_mutants() -> None:
     workflow = _nightly()
     assert workflow_section(workflow, "on") == NIGHTLY_TRIGGERS
-    assert ci_job_names(workflow) == [NIGHTLY_JOB, REPORT_JOB]
+    assert ci_job_names(workflow) == [NIGHTLY_JOB, SUMMARY_JOB, REPORT_JOB]
     steps = job_steps(ci_job(workflow, NIGHTLY_JOB))
     fuzz = next(index for index, step in enumerate(steps) if FUZZ_STEP in step)
     scores = next(index for index, step in enumerate(steps) if MUTANTS_STEP in step)
     assert fuzz < scores
-    assert step_value(steps[scores], "if") == NOT_CANCELLED
+    assert step_value(steps[scores], "if") == MUTATION_LEGS
     uploads = [step for step in steps[scores:] if UPLOAD_STEP in step]
     assert len(uploads) == len([step for step in steps if UPLOAD_STEP in step]) == 2
-    assert all(step_value(step, "if") == NOT_CANCELLED for step in uploads)
+    assert [step_value(step, "if") for step in uploads] == UPLOAD_GATES
     assert step_value(uploads[0], "path", WITH_INDENT) == CRASH_INPUTS
     assert SUMMARY_FILE in uploads[1]
 
@@ -376,9 +382,14 @@ def test_nightly_core_keeps_the_workflow_conventions() -> None:
     assert workflow_section(workflow, "permissions") == NIGHTLY_PERMISSIONS
     assert workflow.count("permissions:") == 2
     assert "permissions:" not in ci_job(workflow, NIGHTLY_JOB)
+    assert "permissions:" not in ci_job(workflow, SUMMARY_JOB)
     assert unpinned_actions(workflow) == [REPORT_CALL]
-    checkouts = workflow.count("uses: actions/checkout@")
-    assert checkouts == 1
+    for job in (NIGHTLY_JOB, SUMMARY_JOB):
+        steps = job_steps(ci_job(workflow, job))
+        assert [CHECKOUT_STEP in step for step in steps].count(True) == 1, job
+        assert CHECKOUT_STEP in steps[0], job
+    checkouts = workflow.count(CHECKOUT_STEP)
+    assert checkouts == 2
     assert workflow.count("persist-credentials: false") == checkouts
     assert unprepared_rust_jobs(workflow) == []
 
