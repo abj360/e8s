@@ -17,12 +17,12 @@ from pathlib import Path
 
 import pytest
 
+from e8s.show.blob_digests import blob_digest
 from e8s.show.documents import migrated_view
 from e8s.show.file_repository import FileRepository
 from e8s.show.fsck import fsck
 from e8s.show.history import revert
 from e8s.show.history_models import Revision
-from e8s.show.integrity import blob_digest
 from e8s.show.show_io import load_show, save_show
 from e8s.show.upgrade import upgrade_repository
 from e8s.show.workspace import open_workspace
@@ -46,6 +46,7 @@ def test_regression_revert_restores_every_old_format_revision(release: str, tmp_
     for show_id, rid, repo in _every_revision(release, tmp_path):
         ws = open_workspace(repo, show_id)
         wanted = ws.show_at(rid)
+        assert wanted is not None
         head = load_show(ws)
         save_show(ws, head.replace(title=head.title + "!"), AT)
         reverted = revert(ws, rid, AT + timedelta(minutes=1))
@@ -56,7 +57,7 @@ def test_regression_revert_restores_every_old_format_revision(release: str, tmp_
 
 
 def test_regression_revert_to_an_old_format_revision_reads_no_render_blobs(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = copied(tmp_path, "v0.1.1")
     show_dir = next(p for p in source.iterdir() if p.is_dir())
@@ -74,14 +75,15 @@ def test_regression_revert_to_an_old_format_revision_reads_no_render_blobs(
     ws = open_workspace(repo, show_id)
     save_show(ws, load_show(ws).replace(title="edited"), AT + timedelta(minutes=1))
     reads: list[str] = []
-    cold = open_workspace(FileRepository(tmp_path / "new"), show_id)
-    real_blob = cold.repo.backend.blob
+    files = FileRepository(tmp_path / "new")
+    cold = open_workspace(files, show_id)
+    real_blob = files.backend.blob
 
     def counting(show: str, digest: str) -> bytes:
         reads.append(digest)
         return real_blob(show, digest)
 
-    cold.repo.backend.blob = counting  # type: ignore[method-assign]
+    monkeypatch.setattr(files.backend, "blob", counting)
     revert(cold, old.id, AT + timedelta(minutes=2))
     assert reads
     assert blob_digest(big) not in reads
