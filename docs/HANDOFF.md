@@ -3,21 +3,23 @@
 Audience: the next agent or engineer continuing this repository. Scope: state of work, what is
 left, and the traps already hit.
 
-Last updated: 2026-11-23
+Last updated: 2026-11-30
 
 ## Where things stand
 
-| Item          | Value                                                                                                 |
-| ------------- | ----------------------------------------------------------------------------------------------------- |
-| Repository    | `abj360/e8s` (public since 2026-11-15); split into its own repository on 2026-11-12 with full history |
-| Gates         | `nox -s tests`: 4,002 passed, `Ledger: 128 open` (2026-11-23); ruff, mypy `--strict`, pyright clean   |
-| CI            | lint, types, tests, dependency scan, docker build, on every pull request and push to main             |
-| Defect ledger | `Ledger: 128 open` in the default suite, `Ledger: 1 open` in `nox -s slow` (2026-11-23)               |
-| Out of scope  | `stagecheck`, `e8s.packs` and `e8s.index`, by the user's decision (2026-11-11)                        |
-| Phase 1       | done; merged as PR #23 (`dae2b33`) and tagged `v0.3.0` on 2026-11-18                                  |
-| Phase 2       | done; release notes `docs/releases/v0.4.0.md`; `v0.4.0` tag waits for CI and the maintainer           |
-| Text feature  | stage 1 merged (PR #22, 2026-11-17); stages 2 and 3 not started                                       |
-| Pushing       | needs explicit approval                                                                               |
+| Item          | Value                                                                                                                                                                                   |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Repository    | `abj360/e8s` (public since 2026-11-15); split into its own repository on 2026-11-12 with full history                                                                                   |
+| Gates         | `nox -s tests`: 6,539 passed, coverage 98.05%, `Ledger: 84 open` (2026-11-30); ruff, mypy `--strict`, pyright clean                                                                     |
+| CI            | check matrix, lint and types, hash seeds, slow, lowest, wheel, core, Docker, Rust and parity jobs, on every pull request and push to main; wheels per platform on Rust changes and tags |
+| Defect ledger | `Ledger: 84 open` in the default suite, `Ledger: 1 open` in `nox -s slow` (2026-11-30)                                                                                                  |
+| Out of scope  | `stagecheck`, `e8s.packs` and `e8s.index`, by the user's decision (2026-11-11)                                                                                                          |
+| Phase 1       | done; merged as PR #23 (`dae2b33`) and tagged `v0.3.0` on 2026-11-18                                                                                                                    |
+| Phase 2       | done; release notes `docs/releases/v0.4.0.md`; tagged `v0.4.0` on 2026-11-23                                                                                                            |
+| Phase 3       | done; release notes `docs/releases/v0.5.0.md`; version 0.5.0 set; `v0.5.0` tag waits for CI and the maintainer                                                                          |
+| Phase 4       | under way: lanes C (core parsing, hashing, randomness) and G (curves, SVG, text, transforms) are on main and ship in v0.5.0                                                             |
+| Text feature  | stage 1 merged (PR #22, 2026-11-17); repositories store fonts since Phase 3 (lane M); stages 2 and 3 not started                                                                        |
+| Pushing       | needs explicit approval                                                                                                                                                                 |
 
 **Repository split (2026-11-12).** Agent-only code moved to a separate consumer repository with
 its history: set-script builds and the bubblewrap sandbox (`show/build.py`, `build_models.py`,
@@ -82,17 +84,28 @@ pin bypass. By the maintainer's decisions of 2026-11-15, permissions, authorship
 and undo moved to the host app (ADR 0003), and sheet replacement was removed (ADR 0017). The
 phase's plan was deleted after the tag.
 
-**Phase 2, foundations: done, `v0.4.0` pending its tag** (release notes
+**Phase 2, foundations: merged and tagged `v0.4.0` on 2026-11-23** (release notes
 `docs/releases/v0.4.0.md`; ADRs 0007 to 0011, 0019 to 0021, 0023 and 0026). The library is
 `e8s`, licensed PolyForm Noncommercial from v0.4.0; stored format v2 with a v1 migration chain;
 typed, frozen models with the `to_json`/`from_json`/`replace` interface; export, notes and the
 other leaving names deleted, with no warning period; `MAX_SPOTS` 5,000 and `MAX_SETS` 1,000. The
 sheet-building names stay as current API until v0.7.0 replaces them.
 
-**Next: Phase 3, storage v2 and collaboration** (`docs/upgrade-plan.md`, "Phase 3"). The v0.5.0
-readers (`frames`, `coordinate_table`, `describe_transition`) merge after the `v0.4.0` tag.
-Phase 3 inputs include the superlinear one-spot save and `validate_show` at the caps (release
-notes, "Known limitations").
+**Phase 3, storage v2 and collaboration: done, `v0.5.0` pending its tag** (release notes
+`docs/releases/v0.5.0.md`; ADR 0015 and its addenda). File repositories write layout 2
+(numbered slots, verified reads, durable commits, no hard links needed) and open layout 1
+read-only, with `upgrade_repository`, `fsck`, `gc`, archives and the `check_backend`
+conformance kit; sets are stored as role documents; item changes, `merge`, `blame`, stored
+proposals, events from changed documents and `revalidate` serve collaboration. Every exit row
+passed in the X2b bench of 2026-11-30; at the cap sizes a one-spot save takes 37 to 66 ms. The
+release also carries the three readers and Phase 4 lanes C and G of the compiled core.
+
+**Next: Phase 4 (algorithms, in the compiled core) and Phase 5 (capabilities)**
+(`docs/upgrade-plan.md`). Phase 4 inputs from Phase 3 are in the v0.5.0 release notes, "Known
+limitations": saving through a new workspace after the loader is dropped (6.3 s at
+300 x 1,000, measured before K13), `coordinate_table` at tier L, and whole-show `validate_show`
+at the caps.
+UP-9.7-80 stays open for Phase 5.
 
 `docs/e8s-api-reference.md` was aligned with the code on 2026-11-17; the code stays the source
 of truth until generated docs land in Phase 6.
