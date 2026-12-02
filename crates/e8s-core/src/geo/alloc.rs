@@ -145,6 +145,25 @@ mod tests {
     }
 
     #[test]
+    fn push_refuses_growth_past_the_largest_capacity() {
+        let mut full = vec![(); usize::MAX];
+        let Err(err) = push(&mut full, (), "markers") else {
+            unreachable!("a vector grew past usize::MAX items");
+        };
+        assert!(err.is_out_of_memory());
+        assert_eq!(full.len(), usize::MAX);
+    }
+
+    #[test]
+    fn try_collect_refuses_an_iterator_claiming_more_than_isize_max_bytes() {
+        let items = (0..PAST_ISIZE_MAX).map(|_| Ok(0.0_f64));
+        let Err(err) = try_collect(items, "values") else {
+            unreachable!("an iterator past isize::MAX bytes was collected");
+        };
+        assert!(err.is_out_of_memory());
+    }
+
+    #[test]
     fn collect_refuses_an_iterator_claiming_more_than_isize_max_bytes() {
         let Err(err) = collect((0..PAST_ISIZE_MAX).map(|_| 0.0_f64), "values") else {
             unreachable!("an iterator past isize::MAX bytes was collected");

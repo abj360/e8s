@@ -106,6 +106,8 @@ fn out_of_memory_error_raises_memory_error() -> PyResult<()> {
         let refused = CoreError::out_of_memory("cannot allocate 9 more points");
         let err = error_of(guard("probe", move || -> CoreResult<()> { Err(refused) }))?;
         assert!(err.get_type(py).is(py.get_type::<PyMemoryError>()));
+        let e8s_error = py.import("e8s.core.errors")?.getattr("E8sError")?;
+        assert!(!err.value(py).is_instance(&e8s_error)?);
         let shown = err.value(py).str()?.extract::<String>()?;
         assert_eq!(shown, "cannot allocate 9 more points");
         Ok(())

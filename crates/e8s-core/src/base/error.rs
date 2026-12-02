@@ -79,6 +79,13 @@ pub struct CoreError {
     is_out_of_memory: bool,
 }
 
+/// The placeholder class of an out-of-memory error, which the binding raises as MemoryError.
+/// Kept apart from the code so the error-code generator reads no raise site here.
+const OUT_OF_MEMORY_KIND: ErrorKind = ErrorKind::E8s;
+/// The placeholder code of an out-of-memory error; no caller ever sees it from Python.
+const OUT_OF_MEMORY_CODE: ErrorCode = ErrorCode::CorePanic;
+const OUT_OF_MEMORY_HINT: &str = "free memory, or pass a smaller input";
+
 /// The result of every fallible core function.
 pub type CoreResult<T> = Result<T, CoreError>;
 
@@ -108,17 +115,18 @@ impl CoreError {
     /// `isize::MAX` bytes.
     ///
     /// The binding raises Python's MemoryError with this message, never an e8s exception:
-    /// running out of memory is neither bad input nor a bug. The kind and code, E8sError and
-    /// CORE_PANIC, show only where Rust code formats the error.
+    /// running out of memory is neither bad input nor a bug. Its kind and code (E8sError,
+    /// CORE_PANIC) are placeholders that only Rust code can see; a Rust caller tells this error
+    /// apart with `is_out_of_memory()`, never by its kind or code.
     #[must_use]
     pub fn out_of_memory(message: impl Into<String>) -> Self {
         Self {
             is_out_of_memory: true,
             ..Self::new(
-                ErrorKind::E8s,
-                ErrorCode::CorePanic,
+                OUT_OF_MEMORY_KIND,
+                OUT_OF_MEMORY_CODE,
                 message,
-                "free memory, or pass a smaller input",
+                OUT_OF_MEMORY_HINT,
             )
         }
     }
@@ -235,7 +243,23 @@ mod tests {
         let refused = CoreError::out_of_memory("cannot allocate 9 items");
         assert!(refused.is_out_of_memory());
         assert_eq!(refused.message(), "cannot allocate 9 items");
-        assert!(!CoreError::new(ErrorKind::E8s, ErrorCode::CorePanic, "m", "h").is_out_of_memory());
+        let plain = CoreError::new(refused.kind(), refused.code(), "m", "h");
+        assert!(!plain.is_out_of_memory());
+    }
+
+    #[test]
+    fn clone_keeps_the_mark_and_equality_tells_marked_from_plain() {
+        let refused = CoreError::out_of_memory("cannot allocate 9 items");
+        let copy = refused.clone();
+        assert!(copy.is_out_of_memory());
+        assert_eq!(copy, refused);
+        let same_fields = CoreError::new(
+            refused.kind(),
+            refused.code(),
+            refused.message().to_owned(),
+            refused.hint().to_owned(),
+        );
+        assert_ne!(same_fields, refused);
     }
 
     #[test]
