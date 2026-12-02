@@ -18,6 +18,7 @@
 
 use std::sync::Arc;
 
+use super::alloc::{collect, push, try_collect, vec_for};
 use super::arc_length::{TABLE_SAMPLES, Table, require_table_size};
 use super::curve::{Curve, Kind, Shape};
 use super::errors::{reject_nan, require_depth, require_geometry_size};
@@ -30,13 +31,15 @@ use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 
 const FULL_TURN_RAD: f64 = 2.0 * std::f64::consts::PI;
 const MIN_POINTS: usize = 2;
+const VERTICES_WHAT: &str = "polyline vertices";
+const OFFSETS_WHAT: &str = "part offsets";
 
 fn point(field: &'static str, value: Point) -> CoreResult<Point> {
     Ok([reject_nan(field, value[0])?, reject_nan(field, value[1])?])
 }
 
 fn points(field: &'static str, values: &[Point]) -> CoreResult<Vec<Point>> {
-    values.iter().map(|value| point(field, *value)).collect()
+    try_collect(values.iter().map(|value| point(field, *value)), field)
 }
 
 fn too_few(kind: Kind, count: usize) -> CoreError {
@@ -111,18 +114,25 @@ impl Curve {
     /// Returns a SchemaError for a NaN coordinate and a GeometryError for fewer than 2 points.
     pub fn polyline(vertices: &[Point], closed: bool) -> CoreResult<Self> {
         require_points(Kind::Polyline, vertices.len())?;
-        let mut vertices = points("points", vertices)?;
-        if closed && let Some(first) = vertices.first().copied() {
-            vertices.push(first);
+        let given = vertices;
+        let room = given.len().saturating_add(usize::from(closed));
+        let mut vertices = vec_for(room, VERTICES_WHAT)?;
+        for vertex in given {
+            push(&mut vertices, point("points", *vertex)?, VERTICES_WHAT)?;
         }
-        let cumulative = cumulative(&vertices);
+        if closed && let Some(first) = vertices.first().copied() {
+            push(&mut vertices, first, VERTICES_WHAT)?;
+        }
+        let cumulative = cumulative(&vertices)?;
+        let xs = collect(vertices.iter().map(|vertex| vertex[0]), VERTICES_WHAT)?;
+        let ys = collect(vertices.iter().map(|vertex| vertex[1]), VERTICES_WHAT)?;
         Ok(Self {
             kind: Kind::Polyline,
             depth: 0,
             closed,
             shape: Shape::Polyline {
-                xs: vertices.iter().map(|vertex| vertex[0]).collect(),
-                ys: vertices.iter().map(|vertex| vertex[1]).collect(),
+                xs,
+                ys,
                 vertices,
                 cumulative,
             },
@@ -314,12 +324,12 @@ impl Curve {
             ));
         }
         let depth = nested_depth(parts.iter().map(|part| part.depth))?;
-        let mut offsets = Vec::with_capacity(parts.len() + 1);
+        let mut offsets = vec_for(parts.len().saturating_add(1), OFFSETS_WHAT)?;
         let mut total = 0.0;
-        offsets.push(total);
+        push(&mut offsets, total, OFFSETS_WHAT)?;
         for part in &parts {
             total += part.length()?;
-            offsets.push(total);
+            push(&mut offsets, total, OFFSETS_WHAT)?;
         }
         Ok(Self {
             kind: Kind::Composite,
@@ -381,8 +391,32 @@ fn spline_controls(through: &[Point], closed: bool) -> Vec<Point> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::alloc::TEST_LIMIT_BYTES;
     use super::super::errors::MAX_CURVE_DEPTH;
     use super::*;
+
+    #[test]
+    fn a_polyline_over_the_test_limit_is_refused_with_out_of_memory() {
+        let count = TEST_LIMIT_BYTES / size_of::<Point>() + 1;
+        let vertices: Vec<Point> = (0..count).map(|i| [i as f64, 0.0]).collect();
+        for closed in [false, true] {
+            let Err(err) = Curve::polyline(&vertices, closed) else {
+                unreachable!("a polyline over the test limit was copied");
+            };
+            assert!(err.is_out_of_memory(), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_join_of_more_parts_than_the_test_limit_holds_offsets_for_is_refused() -> CoreResult<()> {
+        let part = Arc::new(Curve::segment([0.0, 0.0], [1.0, 0.0])?);
+        let parts = vec![part; TEST_LIMIT_BYTES / size_of::<f64>()];
+        let Err(err) = Curve::composite(parts, false) else {
+            unreachable!("offsets over the test limit were reserved");
+        };
+        assert!(err.is_out_of_memory(), "{err}");
+        Ok(())
+    }
 
     #[test]
     fn a_trim_past_the_depth_cap_is_refused() {

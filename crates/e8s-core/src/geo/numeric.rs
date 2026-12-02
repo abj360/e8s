@@ -18,6 +18,9 @@
 
 use std::f64::consts::PI;
 
+use super::alloc::{push, vec_for};
+use crate::base::CoreResult;
+
 /// A point or vector on the stage plane, `[x, y]` in meters.
 pub type Point = [f64; 2];
 
@@ -232,18 +235,22 @@ pub fn dist(p: Point, q: Point) -> f64 {
 }
 
 /// Returns 0 then the running sums of the lengths of the pieces between consecutive points.
-#[must_use]
-pub fn cumulative(points: &[Point]) -> Vec<f64> {
-    let mut sums = Vec::with_capacity(points.len().max(1));
+///
+/// # Errors
+///
+/// Returns the out-of-memory error when the sums cannot be reserved.
+pub fn cumulative(points: &[Point]) -> CoreResult<Vec<f64>> {
+    const WHAT: &str = "running lengths";
+    let mut sums = vec_for(points.len().max(1), WHAT)?;
     let mut total = 0.0;
-    sums.push(total);
+    push(&mut sums, total, WHAT)?;
     for pair in points.windows(2) {
         if let [a, b] = pair {
             total += norm([b[0] - a[0], b[1] - a[1]]);
-            sums.push(total);
+            push(&mut sums, total, WHAT)?;
         }
     }
-    sums
+    Ok(sums)
 }
 
 /// Sorts values and drops exact repeats, as `np.unique` does.

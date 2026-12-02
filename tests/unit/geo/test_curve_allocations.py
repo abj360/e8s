@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+
+"""
+test_curve_allocations.py --- tests that curve evaluation and conversion never ask Rust for a
+buffer that may not fit without a way to refuse it
+
+Contains:
+    test_regression_an_evaluation_output_past_isize_max_raises_memory_error: points, tangents
+        and raw points for 2**59 arc lengths reserve their 2**63-byte output fallibly and raise
+        MemoryError, with no copy of a strided input first
+    test_regression_a_model_sequence_too_long_to_copy_raises_memory_error: a polyline's points,
+        a spline's points, a join's parts and an SVG curve's pieces claiming 2**62 items are
+        reserved fallibly and raise MemoryError instead of a panic
+"""
+
+from collections.abc import Callable, Iterator, Sequence
+from typing import NamedTuple, cast, overload
+
+import numpy as np
+import numpy.typing as npt
+import pytest
+
+from e8s._core import geo
+from e8s.core.errors import E8sError
+from e8s.geo.curve_base import CurveBase
+from e8s.geo.curves import Segment
+
+# One more arc length than an (N, 2) float64 output within isize::MAX bytes holds, so reserving
+# the output overflows on every platform; a broadcast array of this size holds one float.
+PAST_ISIZE_MAX_POINTS = 2**59
+CLAIMED_ITEMS = 2**62
+EVALUATIONS: dict[str, Callable[[CurveBase, npt.NDArray[np.float64]], object]] = {
+    "curve_point_at": geo.curve_point_at,
+    "curve_tangent_at": geo.curve_tangent_at,
+    "curve_points": geo.curve_points,
+}
+
+
+class LongSequence(Sequence[object]):
+    """Claims CLAIMED_ITEMS items but holds `items`, like a sequence too long to copy."""
+
+    def __init__(self, items: tuple[object, ...]) -> None:
+        self.items = items
+
+    def __len__(self) -> int:
+        return CLAIMED_ITEMS
+
+    def __iter__(self) -> Iterator[object]:
+        return iter(self.items)
+
+    @overload
+    def __getitem__(self, index: int) -> object: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> Sequence[object]: ...
+
+    def __getitem__(self, index: int | slice) -> object | Sequence[object]:
+        return self.items[index]
+
+
+class Subpath(NamedTuple):
+    """Holds an SVG curve's pieces, as the parsed subpath does."""
+
+    pieces: LongSequence
+
+
+class DuckCurve:
+    """Carries a curve model's fields, with one sequence that claims CLAIMED_ITEMS items."""
+
+    def __init__(self, kind: str, **fields: object) -> None:
+        self.kind = kind
+        for name, value in fields.items():
+            setattr(self, name, value)
+
+
+PAIRS = ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0))
+MODELS: dict[str, Callable[[], DuckCurve]] = {
+    "polyline": lambda: DuckCurve("polyline", points=LongSequence(PAIRS), closed=False),
+    "spline": lambda: DuckCurve("spline", points=LongSequence(PAIRS), alpha=0.5, closed=False),
+    "composite": lambda: DuckCurve(
+        "composite", parts=LongSequence((Segment(a=(0, 0), b=(1, 0)),)), closed=False
+    ),
+    "svg": lambda: DuckCurve(
+        "svg",
+        _subpath=Subpath(LongSequence(())),
+        transform=((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+        closed=False,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", EVALUATIONS)
+def test_regression_an_evaluation_output_past_isize_max_raises_memory_error(name: str) -> None:
+    """Raises MemoryError, not an e8s error; the port aborted the process copying `s`."""
+    s = np.broadcast_to(np.float64(0.5), (PAST_ISIZE_MAX_POINTS,))
+    with pytest.raises(MemoryError) as raised:
+        EVALUATIONS[name](Segment(a=(0, 0), b=(1, 0)), s)
+    assert not isinstance(raised.value, E8sError)
+    assert "points" in str(raised.value) or "tangents" in str(raised.value)
+
+
+@pytest.mark.parametrize("kind", MODELS)
+def test_regression_a_model_sequence_too_long_to_copy_raises_memory_error(kind: str) -> None:
+    """Raises MemoryError; a point list used to panic with a capacity overflow."""
+    with pytest.raises(MemoryError):
+        geo.curve_length(cast("CurveBase", MODELS[kind]()))

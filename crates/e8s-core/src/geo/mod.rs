@@ -4,6 +4,7 @@
 //!     alloc: reserves the vectors whose size comes from input, refusing what does not fit
 //!     affine: builds affine matrices and maps points, facings and curve frames through them
 //!     arc_length: the chord table that maps arc length to a curve's native parameter
+//!     breaks: the arc lengths where a curve's pieces meet
 //!     build: converts the fields of each curve model into a curve
 //!     checks: the input and result checks of transforms, and the unknown-option error
 //!     curve: the eleven curve kinds and their arc-length evaluation
@@ -26,6 +27,7 @@
 pub mod affine;
 pub mod alloc;
 pub mod arc_length;
+pub mod breaks;
 pub mod build;
 pub mod checks;
 pub mod curve;
