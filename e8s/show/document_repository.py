@@ -13,7 +13,7 @@ Contains:
 
 import functools
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import datetime
 
 from e8s.core.error_codes import ErrorCode
@@ -272,6 +272,7 @@ class DocumentRepository:
         old: Mapping[str, str],
         new: Mapping[str, str],
         added: Mapping[str, bytes],
+        changed: Collection[str] | None = None,
     ) -> None:
         def blob(blob_digest: str) -> bytes:
             return (
@@ -280,7 +281,7 @@ class DocumentRepository:
                 else self._backend.blob(show_id, blob_digest)
             )
 
-        require_valid_digests(old, new, blob, self._decode_cache)
+        require_valid_digests(old, new, blob, self._decode_cache, changed=changed)
 
     def transaction(
         self,
@@ -322,7 +323,8 @@ class DocumentRepository:
         new = {**old, **{p: digest(d) for p, d in changes.items() if d is not None}}
         for path in (p for p, d in changes.items() if d is None):
             new.pop(path, None)
-        changed = tuple(sorted(p for p in set(old) | set(new) if old.get(p) != new.get(p)))
+        # A path the changes do not name keeps its old digest, so only named paths can differ.
+        changed = tuple(sorted(p for p in changes if old.get(p) != new.get(p)))
         if not changed:
             if head == ROOT_REVISION:
                 raise StorageError(
@@ -337,7 +339,7 @@ class DocumentRepository:
             at=at,
             changed=changed,
         )
-        self._require_valid_tree(show_id, old, new, blobs)
+        self._require_valid_tree(show_id, old, new, blobs, changed=changed)
         self._backend.commit(show_id, revision, new, blobs)
         self._heads[show_id] = revision
         return revision

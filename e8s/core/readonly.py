@@ -10,9 +10,9 @@ Contains:
     thaw_json(): returns the plain JSON value of a frozen one
 """
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, ItemsView, Iterator, KeysView, Mapping, ValuesView
 from types import GenericAlias
-from typing import Any, get_args
+from typing import Any, get_args, overload
 
 from pydantic import GetCoreSchemaHandler
 from pydantic_core import CoreSchema, core_schema
@@ -39,6 +39,43 @@ class ReadOnlyMap[K, V](Mapping[K, V]):
 
     def __len__(self) -> int:
         return len(self._items)
+
+    # The reads below answer from the dict itself; Mapping's mixins would call __getitem__ once
+    # per key, and shows read their sets, forms and paths through these maps on every save.
+    def __contains__(self, key: object) -> bool:
+        return key in self._items
+
+    @overload
+    def get(self, key: K, /) -> V | None: ...
+
+    @overload
+    def get(self, key: K, default: V, /) -> V: ...
+
+    @overload
+    def get[D](self, key: K, default: D, /) -> V | D: ...
+
+    def get(self, key: K, default: object = None, /) -> object:
+        """Returns the value under `key`, or `default`."""
+        return self._items.get(key, default)
+
+    def keys(self) -> KeysView[K]:
+        """Returns a read-only view of the keys."""
+        return self._items.keys()
+
+    def values(self) -> ValuesView[V]:
+        """Returns a read-only view of the values."""
+        return self._items.values()
+
+    def items(self) -> ItemsView[K, V]:
+        """Returns a read-only view of the key and value pairs."""
+        return self._items.items()
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, ReadOnlyMap):
+            return self._items == other._items
+        if isinstance(other, Mapping):
+            return self._items == dict(other.items())
+        return NotImplemented
 
     def __repr__(self) -> str:
         return f"ReadOnlyMap({self._items!r})"

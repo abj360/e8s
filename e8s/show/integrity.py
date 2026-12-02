@@ -22,7 +22,7 @@ Contains:
 """
 
 import unicodedata
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from functools import partial
 from types import MappingProxyType
 from typing import Self
@@ -223,6 +223,9 @@ class LazyBlobs(Mapping[str, bytes]):
 def _digests(tree: Mapping[str, bytes]) -> Mapping[str, str]:
     if isinstance(tree, LazyBlobs):
         return tree.digests
+    view_digests = getattr(tree, "digests", None)
+    if isinstance(view_digests, Mapping):
+        return view_digests
     return {path: blob_digest(raw) for path, raw in tree.items()}
 
 
@@ -396,6 +399,8 @@ def require_valid_digests(
     after: Mapping[str, str],
     blob: Callable[[str], bytes],
     cache: DecodeCache | None = None,
+    *,
+    changed: Collection[str] | None = None,
 ) -> Show | None:
     """Checks every changed path and decodes the show when any show document changed.
 
@@ -413,6 +418,8 @@ def require_valid_digests(
         after: Path to blob digest the commit would leave.
         blob: Returns the bytes of a digest; called only for documents that must be decoded.
         cache: Decoded documents of earlier commits, or None to decode everything.
+        changed: The paths whose digests differ between `before` and `after`, when the caller
+            knows them; None compares the two trees.
 
     Returns:
         show: The decoded `after` tree, or None when no show document changed.
@@ -420,7 +427,8 @@ def require_valid_digests(
     >>> require_valid_digests({}, {"/renders/a.txt": blob_digest(b"hi")}, lambda d: b"hi") is None
     True
     """
-    changed = [p for p in set(before) | set(after) if before.get(p) != after.get(p)]
+    if changed is None:
+        changed = [p for p in set(before) | set(after) if before.get(p) != after.get(p)]
     for path in sorted(changed):
         require_known_path(path, is_write=path in after)
         if path in after:

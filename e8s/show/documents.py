@@ -32,12 +32,14 @@ from typing import NamedTuple
 
 from e8s.core.errors import StorageError
 from e8s.core.json_types import JsonValue
+from e8s.show.blob_digests import blob_digest
 from e8s.show.canvas_renames import renamed_canvas
 from e8s.show.decode_cache import DocumentCache
 from e8s.show.document_dump import dump_dumped_json as dump_dumped_json
 from e8s.show.document_dump import dump_headed_json as dump_headed_json
 from e8s.show.document_dump import dump_json as dump_json
 from e8s.show.document_dump import dump_show_doc as dump_show_doc
+from e8s.show.document_grouping import document_groups, encode_groups
 from e8s.show.document_paths import CAST_DOC, docs_for_order, is_set_document
 from e8s.show.document_paths import FORMS_NAME as FORMS_NAME
 from e8s.show.document_paths import LEGACY_NOTES_DOC as LEGACY_NOTES_DOC
@@ -58,7 +60,6 @@ from e8s.show.document_paths import set_doc as set_doc
 from e8s.show.document_paths import split_path as split_path
 from e8s.show.document_reading import read_migrated, read_show
 from e8s.show.document_sources import load_object, raw_source
-from e8s.show.encode_cache import document_groups, encode_groups
 from e8s.show.migrate import (
     CURRENT_VERSION,
     MigrationReport,
@@ -116,7 +117,7 @@ def encode_documents(show: Show, paths: Collection[str]) -> dict[str, bytes]:
     ['/show/sheet.json']
     """
     wanted = set(paths)
-    groups = [g for g in document_groups(show) if not wanted.isdisjoint(g.paths)]
+    groups = document_groups(show, only=wanted)
     return {path: raw for path, raw in encode_groups(groups).items() if path in wanted}
 
 
@@ -383,6 +384,23 @@ class MigratedView(Mapping[str, bytes]):
 
     def __len__(self) -> int:
         return sum(1 for _ in self)
+
+    @property
+    def digests(self) -> Mapping[str, str]:
+        """Returns each path's blob digest as the view reads it, reading only written documents.
+
+        Paths the migration leaves alone keep the stored tree's digest when it has them, so no
+        unchanged blob is read.
+        """
+        listed = getattr(self._docs, "digests", None)
+        stored = listed if isinstance(listed, Mapping) else None
+        digests: dict[str, str] = {}
+        for path in self:
+            if path not in self.changes and stored is not None:
+                digests[path] = stored[path]
+            else:
+                digests[path] = blob_digest(self[path])
+        return digests
 
 
 def migrated_view(

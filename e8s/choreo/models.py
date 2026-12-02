@@ -34,6 +34,7 @@ from pydantic import (
 
 from e8s.core.errors import LockedError, SchemaError, UnknownRefError
 from e8s.core.extras import require_extra
+from e8s.core.identity_memo import IdentityMemo
 from e8s.core.ids import LEGACY_IDS_KEY, FormId, SetId, SpotId, check_id
 from e8s.core.selection import Selection, operand_ids
 from e8s.core.types import FrozenModel, Heading, Meters, Point, Points
@@ -198,6 +199,12 @@ class Set(FrozenModel):
     @cached_property
     def _index(self) -> dict[SpotId, int]:
         return {p.entity: i for i, p in enumerate(self.placements)}
+
+    # The show remembers here the cast it last found holding every spot the set places, so a
+    # show validated again with the same cast, as every commit check does, skips the walk.
+    @cached_property
+    def _cast_checked(self) -> IdentityMemo:
+        return IdentityMemo()
 
     def table(self) -> "pd.DataFrame":
         """Returns placements as a DataFrame, one row per spot; needs the `tables` extra."""

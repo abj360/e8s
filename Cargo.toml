@@ -5,7 +5,7 @@ members = ["crates/e8s-core", "crates/e8s-py", "crates/e8s-wasm"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 license = "PolyForm-Noncommercial-1.0.0"
 rust-version = "1.100"
@@ -13,7 +13,7 @@ publish = false
 
 [workspace.dependencies]
 libm = "=0.2.16"
-sha2 = { version = "=0.11.2", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
 
 # Core functions return errors instead of panicking, and no crate of ours holds unsafe code.
 [workspace.lints.rust]

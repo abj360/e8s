@@ -124,7 +124,8 @@ def revert(ws: Workspace, revision_id: str, at: datetime) -> Revision:
 
     Hosts build undo on it: only the host knows which revisions its user made. The restored
     documents come back as they were, pinned and locked items included, and no `force` is asked:
-    the host decides who may revert.
+    the host decides who may revert. A revision stored in an older format comes back as the
+    migration stores it, the same documents `show_at` loads.
 
     Args:
         ws: Workspace; it moves to the head first.
@@ -149,7 +150,7 @@ def revert(ws: Workspace, revision_id: str, at: datetime) -> Revision:
     """
     target = ws.repo.get_revision(ws.show_id, revision_id)
     ws.refresh()
-    old, head = ws.tree_at(target.id), ws.tree_at(ws.revision)
+    old, head = ws._view_at(target.id), ws.tree_at(ws.revision)
     restored = changed_paths(old, head)
     for path in restored:
         if path in old:

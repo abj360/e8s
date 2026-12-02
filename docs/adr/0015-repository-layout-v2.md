@@ -944,3 +944,76 @@ commit check decoded the whole new tree: the new repository's decode cache was c
   was rejected: rules across documents (forms against their set, placements against the cast,
   paths against both sets) need the unchanged documents decoded, and an incremental model check
   would need its own equivalence proof.
+
+### Addendum 2026-11-29: a one-spot save looks up what it did not change instead of rebuilding it
+
+After the digest cache and the seeded commit check, a one-spot save at 300 x 1,000 still took
+80 to 94 ms on files: work that grew with the number of sets, spread over the encode diff,
+the canonical check, the commit check's whole-show validation and the file commit. Every check
+still runs on every save; what changed is how much of the show each one walks again.
+
+- **The canonical check builds only the groups it names.** `document_groups(show, only=)` and
+  `encode_documents` build just the groups that name one of the paths (sets by folder,
+  transitions and show-level documents by path), exactly the groups the whole list keeps for
+  those paths. The check built 3,002 groups at 300 x 1,000; it builds at most 2 now, and none
+  when the base show was seeded.
+- **A group is looked up before it is built.** Document groups moved to
+  `document_grouping.py`. A group's cache key now names its kind, folder and source identities
+  (`("set", folder, id(set))`, `("forms", folder, ids)`, `("paths", folders, id(spec))`), so
+  `group_probes()` lists each key and its sources cheaply and the cache builds a group (paths,
+  encoder) only on a miss. Entries keep their paths for the digest comparison. The identity
+  check on every source is unchanged, and the paths follow from the kind and folder.
+- **Checks cached on the frozen object they read.** Pydantic runs a nested model's
+  after-validators again each time a show is validated, and the commit check validates the
+  whole show. A form's repeated-member answer is a `cached_property` on the form, as the
+  transition key check already was. The cast check is cached per set by identity: a set keeps
+  an `IdentityMemo`, a weak reference to the cast object it last passed against, and skips its
+  walk for that very cast; another cast object, equal or not, walks it again. Sets and casts
+  are frozen, so the answer cannot go stale. The memo keeps nothing alive. A deep copy, a
+  pickle, `replace()` and the library's `model_copy()` start with an empty memo; a plain
+  `copy.copy` of a set, and pydantic's `BaseModel.model_copy` called past the library's
+  override, share the memo object with the original, which is harmless, since their fields
+  are the original's.
+- **A transaction diffs only the paths it names.** A path the changes do not name keeps its
+  digest, so the changed paths are the named paths whose digest differs; the transaction
+  lists those and passes them to `require_valid_digests`, which diffs whole trees only when no
+  caller names them.
+- **A file commit reuses the parent tree its backend just read.** `FileBackend` remembers the
+  digests of the last tree it read, per show (`RememberedTrees`, four shows), and reads the
+  parent's record for the unsent-blob check only when the parent is not that revision. A
+  landing is not remembered. A landed record never changes and is verified when read. Every
+  blob outside those digests is still freshened and verified. Damage to the parent's record
+  that lands after the backend last read that tree is now found by `fsck` and the next read,
+  not by the commit: through a repository, that read is the transaction's own, moments before
+  its commit; a direct `FileBackend` caller that read the tree earlier widens the window to
+  that read. The new revision's record holds its whole tree and needs nothing of the parent's.
+- **Constant factors.** `ReadOnlyMap` answers `in`, `get`, `keys`, `items`, `values` and `==`
+  from its dict instead of `Mapping`'s per-key `__getitem__`; the stale-form check reads the
+  form a member stands on from the set's spot index; a commit's 6,000 blob digests are matched
+  against the ID pattern through `map()`, walked one by one only to name the first bad one.
+- **Left as they were.** `require_storable` (three calls of about 1 ms each at 300 x 1,000,
+  spread over regex checks, the orphan scan and two counters; a memo per show would save only
+  the base show's call), `require_placed_forms` (about 1.3 ms, per listed form), the folder
+  checks over the whole tree (about 3 ms together) and the decode cache lookups of the commit
+  check (one per document, about 3 ms) still walk the whole show. Checking only the changed
+  documents in the commit check stays rejected: a stored tree is not guaranteed to have passed
+  every rule, so an incremental check would trade a rule for speed.
+- **Memory.** Per set, an `IdentityMemo` of one slot (40 bytes) and, once checked, one weak
+  reference (80 bytes); per form, one cached bool; per file backend, one frozenset of digests
+  for each of four shows: 0.5 MB for the 6,000 digests at 300 x 1,000, plus 0.6 MB of digest
+  strings once no tree shares them. A cache entry gains a tuple of its paths, which its key
+  held before.
+- **Numbers** (X2 bench, `one_spot_save` rows, cap shows rebuilt untimed for each head's
+  library digest; min of rounds (median), Apple M4, 1-minute load beside each). At 300 x 1,000,
+  files: session 66.8 ms (70.3) and reopened 61.2 ms (61.5) at load 3.1 to 3.8, against 93.6 ms
+  (100.5) and 97.7 ms (99.4) at the base at load 4.4 to 5.0; memory 38.5 ms (41.6) against
+  67.4 ms (68.6). At 5,000 x 60, files: session 53.0 ms (59.9) and reopened 64.0 ms (66.5)
+  against 66.6 ms (77.6) and 105.2 ms (140.8); memory 42.4 ms (55.7) against 65.1 ms (65.3).
+  At 300 x 60, files: session 12.7 ms, reopened 14.8 ms. With four busy processes beside the
+  bench (load 5.5 to 7.9) the cap rows measured 56.2 to 89.1 ms. What is left at 300 x 1,000,
+  files (unprofiled timers per phase, load 5): the commit check 20 ms, of which the decode 14
+  (whole-show validation 4, one cache lookup per document the rest); the encode diff 14, of
+  which `require_storable` and the 3,002 lookups most; the stale-form check 6; the file commit
+  13 (six full flushes about 10 of it); the tree read 4. At 5,000 x 60 the floor is the
+  changed set itself: encoding its 5,000 placements takes 19 ms and decoding them again in
+  the commit check 22 ms, beside the 13 ms file commit.

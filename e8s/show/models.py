@@ -296,7 +296,8 @@ class Show(FrozenModel):
         cast_ids = frozenset(self.cast.ids())
         for owner in self.sets:
             # the set's cached spot index keeps this check under 40 ms at MAX_SETS by MAX_SPOTS
-            if cast_ids.issuperset(owner._index):
+            if owner._cast_checked.holds(self.cast) or cast_ids.issuperset(owner._index):
+                owner._cast_checked.remember(self.cast)
                 continue
             stray = [e for e in owner.entity_ids() if e not in cast_ids]
             raise SchemaError(
