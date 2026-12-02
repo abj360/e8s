@@ -9,19 +9,23 @@
 
 use e8s_core::geo::font_strokes::{self, SAMPLES_PER_PIECE};
 use e8s_core::geo::fonts::{self, MAX_FONT_BYTES, MAX_GLYPH_PIECES, MAX_STROKE_PIECES};
-use e8s_core::geo::numeric::Point;
 use e8s_core::geo::svg::Subpath;
 use numpy::{AllowTypeChange, PyArrayLike2};
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString};
 
-use super::convert::svg_piece;
+use super::convert::{items_of, svg_piece};
 use super::svg::{parsed, point_array, text_of, texts_of};
 use crate::base::host::run;
+use crate::errors::to_py_err;
+
+const SUBPATHS_WHAT: &str = "subpaths";
+const PIECES_WHAT: &str = "SVG pieces";
 
 fn sampled<'py>(py: Python<'py>, subpaths: &[Subpath]) -> PyResult<Bound<'py, PyList>> {
-    let arrays = font_strokes::sample_subpaths(subpaths)
-        .iter()
+    let samples = font_strokes::sample_subpaths(subpaths).map_err(|err| to_py_err(py, &err))?;
+    let arrays = samples
+        .into_iter()
         .map(|points| point_array(py, points))
         .collect::<PyResult<Vec<_>>>()?;
     PyList::new(py, arrays)
@@ -57,22 +61,17 @@ fn sample_stroke<'py>(d: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyList>> 
 /// [9]
 #[pyfunction]
 fn sample_subpaths<'py>(subpaths: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyList>> {
-    let mut core = Vec::new();
-    for subpath in subpaths.try_iter()? {
-        let subpath = subpath?;
+    let core = items_of(subpaths, SUBPATHS_WHAT, |subpath| {
         let (x, y): (f64, f64) = subpath.getattr("start")?.extract()?;
-        let pieces = subpath
-            .getattr("pieces")?
-            .try_iter()?
-            .map(|piece| svg_piece(&piece?))
-            .collect::<PyResult<Vec<_>>>()?;
-        let closed = subpath.getattr("closed")?.is_truthy()?;
-        core.push(Subpath {
+        let pieces = items_of(&subpath.getattr("pieces")?, PIECES_WHAT, |piece| {
+            svg_piece(&piece)
+        })?;
+        Ok(Subpath {
             start: [x, y],
             pieces,
-            closed,
-        });
-    }
+            closed: subpath.getattr("closed")?.is_truthy()?,
+        })
+    })?;
     sampled(subpaths.py(), &core)
 }
 
@@ -89,13 +88,9 @@ fn sample_subpaths<'py>(subpaths: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyL
 /// 5.0
 #[pyfunction]
 fn stroke_length(points: PyArrayLike2<'_, f64, AllowTypeChange>) -> f64 {
-    let rows: Vec<Point> = points
-        .as_array()
-        .rows()
-        .into_iter()
-        .map(|row| [row.get(0).copied(), row.get(1).copied()].map(|v| v.unwrap_or(f64::NAN)))
-        .collect();
-    font_strokes::stroke_length(&rows)
+    let view = points.as_array();
+    let cell = |row: usize, column: usize| view.get((row, column)).copied().unwrap_or(f64::NAN);
+    font_strokes::stroke_length_by(view.nrows(), &|row| [cell(row, 0), cell(row, 1)])
 }
 
 /// Checks every stroke of every glyph of a font, glyph by glyph: each stroke parses as SVG

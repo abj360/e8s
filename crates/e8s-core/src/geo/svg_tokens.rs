@@ -11,6 +11,7 @@
 //!     tokenize(): splits path data, reading each arc flag as one digit
 //!     bad_path_data(): reports path data that cannot be read near a position
 
+use super::alloc::push;
 use crate::base::text::{TextHost, str_repr, strip};
 use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 
@@ -27,6 +28,7 @@ const ARC_FLAG_SLOTS: [usize; 2] = [3, 4];
 const ARC_ARITY: usize = 7;
 /// The characters an error shows from where reading stopped.
 const SHOWN_CHARS: usize = 8;
+const TOKENS_WHAT: &str = "path data tokens";
 
 /// One command letter, number or arc flag of path data, as a range of characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,7 +183,7 @@ pub fn tokenize(host: &dyn TextHost, chars: &[char]) -> CoreResult<Vec<Token>> {
         if token.command.is_none() {
             slot = (slot + 1) % ARC_ARITY;
         }
-        tokens.push(token);
+        push(&mut tokens, token, TOKENS_WHAT)?;
         position = skip_separators(chars, token.end);
     }
     Ok(tokens)

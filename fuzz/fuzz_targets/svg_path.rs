@@ -47,7 +47,10 @@ fuzz_target!(|data: &[u8]| {
     for subpath in &subpaths {
         assert_connected(subpath);
     }
-    for points in sample_subpaths(&subpaths) {
+    let Ok(samples) = sample_subpaths(&subpaths) else {
+        return;
+    };
+    for points in samples {
         let _ = stroke_length(&points);
     }
 });

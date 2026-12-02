@@ -3,6 +3,7 @@
 //! Contains:
 //!     KNOWN_KINDS: lists the curve classes the core evaluates
 //!     curve_of(): returns the core curve of a curve model, converting it on a cache miss
+//!     items_of(): reads a sequence into a vector reserved fallibly for its length
 
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
@@ -121,7 +122,7 @@ fn point(curve: &Bound<'_, PyAny>, field: &str) -> PyResult<Point> {
 /// Reads every item of a sequence into a vector reserved fallibly for the sequence's length, so
 /// a sequence too long to copy raises MemoryError instead of aborting; one without a length
 /// grows fallibly as it is read.
-fn items_of<'py, T>(
+pub(super) fn items_of<'py, T>(
     sequence: &Bound<'py, PyAny>,
     what: &str,
     mut read: impl FnMut(Bound<'py, PyAny>) -> PyResult<T>,

@@ -1,7 +1,7 @@
 //! svg --- bindings of SVG path data parsing and piece evaluation, which fill `e8s._core.geo`
 //!
 //! Contains:
-//!     point_array(): builds an (N, 2) array of points
+//!     point_array(): hands points to numpy as an (N, 2) array without copying them
 //!     chars_of(): reads a Python string's characters, a lone surrogate as one U+FFFD
 //!     text_of(): reads a Python string as text, a lone surrogate as one U+FFFD
 //!     texts_of(): reads Python strings as texts
@@ -12,6 +12,7 @@
 
 use e8s_core::base::caps::{MAX_TEXT_CHARS, require_size};
 use e8s_core::base::{CoreError, ErrorCode, ErrorKind};
+use e8s_core::geo::alloc::collect;
 use e8s_core::geo::native::SvgPiece;
 use e8s_core::geo::numeric::Point;
 use e8s_core::geo::svg::{Subpath, parse_path};
@@ -29,12 +30,13 @@ const QUAD: u8 = 1;
 const CUBIC: u8 = 2;
 const ARC: u8 = 3;
 
-pub(super) fn point_array<'py>(
-    py: Python<'py>,
-    points: &[Point],
-) -> PyResult<Bound<'py, PyArray2<f64>>> {
-    let flat: Vec<f64> = points.iter().flatten().copied().collect();
-    PyArray1::from_vec(py, flat).reshape([points.len(), 2])
+/// Hands points to numpy as an (N, 2) array without copying them.
+pub(super) fn point_array(
+    py: Python<'_>,
+    points: Vec<Point>,
+) -> PyResult<Bound<'_, PyArray2<f64>>> {
+    let rows = points.len();
+    PyArray1::from_vec(py, points.into_flattened()).reshape([rows, 2])
 }
 
 /// Reads a Python string's characters, a lone surrogate as one U+FFFD, so every position
@@ -181,12 +183,13 @@ fn svg_piece_points<'py>(
     u: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
     let core = svg_piece(piece)?;
-    let points: Vec<Point> = parameters(u)?
-        .as_array()
-        .iter()
-        .map(|t| core.evaluate(*t))
-        .collect();
-    point_array(piece.py(), &points)
+    let u = parameters(u)?;
+    let points = collect(
+        u.as_array().iter().map(|t| core.evaluate(*t)),
+        "piece points",
+    )
+    .map_err(|err| to_py_err(piece.py(), &err))?;
+    point_array(piece.py(), points)
 }
 
 /// Adds the SVG parsing and piece functions, and the arc fit tolerance, to `e8s._core.geo`.

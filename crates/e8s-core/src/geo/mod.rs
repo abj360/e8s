@@ -26,6 +26,8 @@
 
 pub mod affine;
 pub mod alloc;
+#[cfg(test)]
+mod alloc_sites;
 pub mod arc_length;
 pub mod breaks;
 pub mod build;

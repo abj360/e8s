@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 """
-test_curve_allocations.py --- tests that curve evaluation and conversion never ask Rust for a
+test_geo_allocations.py --- tests that curve, SVG and stroke bindings never ask Rust for a
 buffer that may not fit without a way to refuse it
 
 Contains:
@@ -11,6 +11,10 @@ Contains:
     test_regression_a_model_sequence_too_long_to_copy_raises_memory_error: a polyline's points,
         a spline's points, a join's parts and an SVG curve's pieces claiming 2**62 items are
         reserved fallibly and raise MemoryError instead of a panic
+    test_regression_piece_points_past_isize_max_raise_memory_error: an SVG piece's points at
+        2**59 parameters reserve their output fallibly and raise MemoryError
+    test_regression_subpaths_too_long_to_copy_raise_memory_error: sampling subpaths, or a
+        subpath's pieces, claiming 2**62 items reserves the copy fallibly and raises MemoryError
 """
 
 from collections.abc import Callable, Iterator, Sequence
@@ -24,6 +28,8 @@ from e8s._core import geo
 from e8s.core.errors import E8sError
 from e8s.geo.curve_base import CurveBase
 from e8s.geo.curves import Segment
+from e8s.geo.svg import LinePiece
+from e8s.geo.svg import Subpath as ParsedSubpath
 
 # One more arc length than an (N, 2) float64 output within isize::MAX bytes holds, so reserving
 # the output overflows on every platform; a broadcast array of this size holds one float.
@@ -62,6 +68,14 @@ class Subpath(NamedTuple):
     """Holds an SVG curve's pieces, as the parsed subpath does."""
 
     pieces: LongSequence
+
+
+class SampledSubpath(NamedTuple):
+    """Holds a parsed subpath's fields, as `sample_subpaths` reads them."""
+
+    start: tuple[float, float]
+    pieces: Sequence[object]
+    closed: bool
 
 
 class DuckCurve:
@@ -104,3 +118,25 @@ def test_regression_a_model_sequence_too_long_to_copy_raises_memory_error(kind: 
     """Raises MemoryError; a point list used to panic with a capacity overflow."""
     with pytest.raises(MemoryError):
         geo.curve_length(cast("CurveBase", MODELS[kind]()))
+
+
+def test_regression_piece_points_past_isize_max_raise_memory_error() -> None:
+    """Raises MemoryError; the output used to panic with a capacity overflow."""
+    u = np.broadcast_to(np.float64(0.5), (PAST_ISIZE_MAX_POINTS,))
+    with pytest.raises(MemoryError) as raised:
+        geo.svg_piece_points(LinePiece((0.0, 0.0), (1.0, 0.0)), u)
+    assert not isinstance(raised.value, E8sError)
+
+
+LINE = LinePiece((0.0, 0.0), (1.0, 0.0))
+SUBPATHS: dict[str, Callable[[], object]] = {
+    "subpaths": lambda: LongSequence((SampledSubpath((0.0, 0.0), (LINE,), closed=False),)),
+    "pieces": lambda: [SampledSubpath((0.0, 0.0), LongSequence((LINE,)), closed=False)],
+}
+
+
+@pytest.mark.parametrize("claimed", SUBPATHS)
+def test_regression_subpaths_too_long_to_copy_raise_memory_error(claimed: str) -> None:
+    """Raises MemoryError; both copies used to grow as read, with no way to refuse."""
+    with pytest.raises(MemoryError):
+        geo.sample_subpaths(cast("Sequence[ParsedSubpath]", SUBPATHS[claimed]()))
