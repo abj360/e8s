@@ -6,8 +6,10 @@ test_svg_text.py --- tests SVG path import and the built-in stroke font
 Contains:
     test_regression_parse_path_accepts_packed_arc_flags: parses packed arc flags the same as spaced
         ones
-    test_regression_parse_path_scales_linearly_with_arc_count: parses twice the arcs in under 3x the
-        time; a quadratic parser takes about 4x
+    test_regression_parse_path_scales_linearly_with_arc_count: parses one piece per arc, in under
+        3x the CPU time per doubling of the arcs; a quadratic parser takes about 4x
+    test_scaling_check_fails_on_a_quadratic_parser: proves the scaling check refuses a parser
+        whose work grows with the square of the arcs
     test_regression_svg_outline_stretches_a_degenerate_span: fits a flat line across the full 20 m
         box width instead of leaving it 5 m
     test_regression_svg_outline_ignores_data_d_attributes: reads only the d attribute, not data-d,
@@ -58,9 +60,9 @@ Contains:
 """
 
 import math
-import statistics
 import sys
 import time
+from collections.abc import Callable
 
 import numpy as np
 import pytest
@@ -79,9 +81,14 @@ BOX = Box2(min=(0.0, 0.0), max=(10.0, 10.0))
 WIDE_BOX = Box2(min=(0.0, 0.0), max=(20.0, 2.0))
 SCALED_BOX = Box2(min=(0.0, 0.0), max=(8.0, 8.0))
 SIGNAL_TIMEOUT_S = 5
-# 5 500 arcs take about 0.25 s today, so scheduler noise cannot swing one sample's ratio.
+# 5 500 arcs parse in about 10 ms (measured 2026-12-01). The scaling check times them and
+# 2**DOUBLINGS times as many, and keeps the fastest of TIMING_RUNS runs of each.
 ARC_COUNT = 5_500
-TIMING_RUNS = 5
+DOUBLINGS = 2
+TIMING_RUNS = 9
+# The quadratic stand-in parses every prefix in steps of this many arcs: 4 times the arcs is
+# 22 times the work, about 4.7 per doubling.
+QUADRATIC_STEP_ARCS = 2_000
 SCALING_TIMEOUT_S = 10
 MAX_SCALING_RATIO = 3.0
 FIT_TOL_M = 1e-6
@@ -170,21 +177,25 @@ def _bounds(curves: list[SvgCurve]) -> tuple[float, float, float, float]:
     )
 
 
-def _median_parse_times(arc_count: int) -> tuple[float, float]:
-    """Times parse_path on `arc_count` and twice as many arcs, interleaved, median of each.
+def _arc_path(arc_count: int) -> str:
+    return "M0 0 " + "a1 1 0 011 1 " * arc_count
 
-    Interleaving puts both sizes under the same background load.
+
+def _scaling_per_doubling(parse: Callable[[int], object], arc_count: int) -> float:
+    """Returns how many times longer `parse` takes per doubling of the arcs, from `arc_count`
+    to `arc_count * 2**DOUBLINGS`: the geometric mean over the doublings.
+
+    Each size keeps the fastest of TIMING_RUNS runs, the sizes interleaved, in this thread's CPU
+    time, so other processes' load and waits for a core add nothing to a run.
     """
-    small_path = "M0 0 " + "a1 1 0 011 1 " * arc_count
-    large_path = "M0 0 " + "a1 1 0 011 1 " * (2 * arc_count)
-    small_times: list[float] = []
-    large_times: list[float] = []
+    sizes = (arc_count, arc_count * 2**DOUBLINGS)
+    fastest = dict.fromkeys(sizes, math.inf)
     for _ in range(TIMING_RUNS):
-        for path, times in ((small_path, small_times), (large_path, large_times)):
-            started = time.perf_counter()
-            parse_path(path)
-            times.append(time.perf_counter() - started)
-    return statistics.median(small_times), statistics.median(large_times)
+        for count in sizes:
+            started = time.thread_time()
+            parse(count)
+            fastest[count] = min(fastest[count], time.thread_time() - started)
+    return float((fastest[sizes[1]] / fastest[sizes[0]]) ** (1 / DOUBLINGS))
 
 
 @pytest.mark.slow
@@ -192,9 +203,37 @@ def _median_parse_times(arc_count: int) -> tuple[float, float]:
 @fails_after(SCALING_TIMEOUT_S)
 @pytest.mark.skipif(sys.platform == "win32", reason="signal timeout")
 def test_regression_parse_path_scales_linearly_with_arc_count() -> None:
-    """Parses twice the arcs in under 3x the time; a quadratic parser takes about 4x (P0 #8)."""
-    small, large = _median_parse_times(ARC_COUNT)
-    assert large / small < MAX_SCALING_RATIO
+    """Parses exactly one piece per arc and takes under 3x the time per doubling (P0 #8).
+
+    The piece counts check the work exactly; the timing guard compares the fastest CPU time of
+    each size, and a quadratic parser takes about 4x per doubling.
+    """
+    sizes = (ARC_COUNT, ARC_COUNT * 2**DOUBLINGS)
+    paths = {count: _arc_path(count) for count in sizes}
+    pieces = {count: [len(sub.pieces) for sub in parse_path(path)] for count, path in paths.items()}
+    assert pieces == {count: [count] for count in sizes}
+    per_doubling = _scaling_per_doubling(lambda count: parse_path(paths[count]), ARC_COUNT)
+    assert per_doubling < MAX_SCALING_RATIO
+
+
+@pytest.mark.slow
+@pytest.mark.timing
+@fails_after(SCALING_TIMEOUT_S)
+@pytest.mark.skipif(sys.platform == "win32", reason="signal timeout")
+def test_scaling_check_fails_on_a_quadratic_parser() -> None:
+    """Measures 3x or more per doubling for a parser that re-reads every prefix of the arcs."""
+    prefixes = {
+        count: [
+            _arc_path(arcs) for arcs in range(QUADRATIC_STEP_ARCS, count + 1, QUADRATIC_STEP_ARCS)
+        ]
+        for count in (ARC_COUNT, ARC_COUNT * 2**DOUBLINGS)
+    }
+
+    def quadratic_parse(count: int) -> None:
+        for prefix in prefixes[count]:
+            parse_path(prefix)
+
+    assert _scaling_per_doubling(quadratic_parse, ARC_COUNT) >= MAX_SCALING_RATIO
 
 
 @pytest.mark.defect("UP-9.1-37")
