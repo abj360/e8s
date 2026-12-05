@@ -341,6 +341,8 @@ def test_load_cases_reads_the_time_self_check() -> None:
     assert [case.name for case in cases] == [
         "clock_on_200_seeded_timelines",
         "clock_on_10000_seeded_timelines",
+        "clock_ramp_round_trips_on_10000_seeded_timelines",
+        "compiled_clock_objects",
         "count_to_seconds_timed",
     ]
     assert all(case.area == "time" for case in cases)

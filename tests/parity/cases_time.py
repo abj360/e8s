@@ -15,10 +15,13 @@ Contains:
     seeded_timelines(): builds the seeded timelines and their query counts, in draw order
     clock_on_200_seeded_timelines(): converts counts to seconds and back, and reads the tempo
     clock_on_10000_seeded_timelines(): the same on 10,000 timelines, round trips without ramps
+    clock_ramp_round_trips_on_10000_seeded_timelines(): pins the round trip through ramps
+    compiled_clock_objects(): records a clock's own methods on NaN and infinities, and equality
     count_to_seconds_timed(): converts the counts of a few timelines many times over
     CASES: the time area's cases
 """
 
+import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import ModuleType
@@ -26,6 +29,7 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
+from pydantic import JsonValue
 
 from tests.parity.cases import Case, Output
 from tests.parity.draws import power_of_ten, uniform
@@ -53,6 +57,9 @@ NUDGED_MARKS = 4
 MANY_TIMELINES = 10_000
 TIMED_TIMELINES = 20
 TIMED_ROUNDS = 100
+LITTLE_ENDIAN_F64 = "<f8"
+CLOCK_METHODS = ("tempo_at", "seconds_at", "count_at")
+NON_FINITE = (float("nan"), float("inf"), float("-inf"))
 
 
 def _extreme(rng: np.random.Generator, exponents: tuple[int, int]) -> float:
@@ -223,9 +230,12 @@ def clock_on_200_seeded_timelines(e8s: ModuleType) -> Mapping[str, Output]:
 def clock_on_10000_seeded_timelines(e8s: ModuleType) -> Mapping[str, Output]:
     """Converts counts to seconds, and back where no section ramps, on 10,000 timelines.
 
-    A ramp's inverse is steep where its tempo is high, so a last-bit difference in a ramp's
-    seconds grows on the way back to counts: the round trip is gated only on timelines without
-    a ramp, where it involves no logarithm or exponential.
+    The round trip is gated only on timelines without a ramp, where it involves no logarithm or
+    exponential. Through a ramp, a 1-ulp libm difference in the running seconds can move a
+    value across a piece boundary, so the inverse picks the neighbouring piece: fed identical
+    seconds, v0.4.0's own inverse lands up to 68,792 ulp from the core's on 3 of 240,102
+    queries. The steep inverse of a fast ramp adds a few ulp more. That round trip is pinned on
+    its own in clock_ramp_round_trips_on_10000_seeded_timelines.
 
     Args:
         e8s: The e8s module under test.
@@ -244,6 +254,63 @@ def clock_on_10000_seeded_timelines(e8s: ModuleType) -> Mapping[str, Output]:
         "queries": found.queries,
         "ramps": found.ramps,
     }
+
+
+def clock_ramp_round_trips_on_10000_seeded_timelines(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records the count round trip of the 10,000 timelines' queries in timelines with a ramp.
+
+    The round trip is ill-conditioned there, so the core's result is pinned instead of
+    compared with v0.4.0: a last-bit libm difference in the running seconds can move a value
+    across a piece boundary, so the inverse selects the neighbouring piece.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: How many queries fall in timelines with a ramp, the SHA-256 of their
+            round-tripped counts as little-endian float64, and `val:` the largest distance of a
+            round trip from its count.
+    """
+    found = _conversions(e8s, MANY_TIMELINES)
+    ramped = np.repeat(found.ramps, found.queries) == 1
+    counts = np.array(
+        [count for _, counts in seeded_timelines(e8s, MANY_TIMELINES) for count in counts],
+        dtype=np.float64,
+    )
+    back = found.counts_back[ramped]
+    return {
+        "ramp_queries": int(ramped.sum()),
+        "round_trip_sha256": hashlib.sha256(back.astype(LITTLE_ENDIAN_F64).tobytes()).hexdigest(),
+        "val:max_round_trip_error": np.array(
+            [float(np.max(np.abs(back - counts[ramped])))], dtype=np.float64
+        ),
+    }
+
+
+# Any: the clock comes from the e8s module under test, which has no static type here.
+def _attempt(clock: Any, method: str, value: float) -> JsonValue:
+    try:
+        return {"value": repr(float(getattr(clock, method)(value)))}
+    except Exception as error:
+        return {"error": type(error).__name__}
+
+
+def compiled_clock_objects(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records what a compiled clock's own methods give for NaN and infinities, and whether two
+    clocks of equal timelines compare equal.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: One record per method and input, a value or an error class, and whether the
+            clocks of a timeline and its equal copy compare equal.
+    """
+    ramp = e8s.TempoSection(at_count=0.0, counts_per_minute=60.0, ramp_to=120.0, ramp_counts=16.0)
+    timeline = e8s.Timeline(mode=e8s.TimelineMode.COUNTS, tempos=(ramp,))
+    clock = timeline.clock
+    records = [_attempt(clock, method, value) for method in CLOCK_METHODS for value in NON_FINITE]
+    return {"non_finite_inputs": records, "equal_by_value": timeline.replace().clock == clock}
 
 
 def count_to_seconds_timed(e8s: ModuleType) -> Mapping[str, Output]:
@@ -277,5 +344,11 @@ CASES = (
         timed=True,
     ),
     Case(area="time", name="clock_on_10000_seeded_timelines", run=clock_on_10000_seeded_timelines),
+    Case(
+        area="time",
+        name="clock_ramp_round_trips_on_10000_seeded_timelines",
+        run=clock_ramp_round_trips_on_10000_seeded_timelines,
+    ),
+    Case(area="time", name="compiled_clock_objects", run=compiled_clock_objects),
     Case(area="time", name="count_to_seconds_timed", run=count_to_seconds_timed, timed=True),
 )
