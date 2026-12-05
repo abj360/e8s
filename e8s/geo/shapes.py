@@ -31,7 +31,7 @@ import shapely
 from shapely.errors import GEOSException
 
 from e8s.core.errors import GeometryError, bounded_repr
-from e8s.core.types import Box2, Degrees, Meters, Point
+from e8s.core.types import Box2, Degrees, Meters, Point, Points
 from e8s.core.units import facing_vector
 from e8s.geo.checks import pick, require_positive
 from e8s.geo.curve_base import Curve
@@ -409,9 +409,9 @@ def offset(curve: Curve, distance: Meters, side: str = "left") -> Curve:
     return _offset_polyline(curve, signed)
 
 
-def _offset_polyline(curve: Curve, signed: Meters) -> Polyline:
+def _offset_line(points: Points, signed: Meters) -> list[tuple[float, float]]:
     try:
-        geometry = shapely.LineString(curve.to_polyline(OFFSET_TOL)).offset_curve(signed)
+        geometry = shapely.LineString(points).offset_curve(signed)
     except (GEOSException, ValueError) as exc:
         raise GeometryError(
             "offset could not be computed for this curve",
@@ -420,7 +420,26 @@ def _offset_polyline(curve: Curve, signed: Meters) -> Polyline:
         ) from exc
     if geometry.is_empty or not isinstance(geometry, shapely.LineString):
         raise GeometryError("offset collapses the curve", hint="use a smaller offset distance")
-    coords = [(float(x), float(y)) for x, y in geometry.coords]
-    if curve.closed and len(coords) > 2 and coords[0] == coords[-1]:
-        return Polyline(points=tuple(coords[:-1]), closed=True)
-    return Polyline(points=tuple(coords))
+    return [(float(x), float(y)) for x, y in geometry.coords]
+
+
+def _from_mid_edge(points: Points) -> Points:
+    """Restarts a closed point list at the middle of its first edge, closing it there."""
+    if not np.array_equal(points[0], points[-1]):
+        points = np.vstack((points, points[:1]))
+    middle = (points[0] + points[1]) / 2
+    return np.vstack((middle, points[1:], middle))
+
+
+def _offset_polyline(curve: Curve, signed: Meters) -> Polyline:
+    points = curve.to_polyline(OFFSET_TOL)
+    coords = _offset_line(points, signed)
+    if not curve.closed or len(coords) <= 2:
+        return Polyline(points=tuple(coords))
+    if coords[0] != coords[-1]:
+        # An open line gets no join at its ends, so the start corner of a ring offset
+        # outward is lost; started mid-edge, the ring's ends need none.
+        coords = _offset_line(_from_mid_edge(points), signed)
+    if coords[0] == coords[-1]:
+        coords = coords[:-1]
+    return Polyline(points=tuple(coords), closed=True)

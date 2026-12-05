@@ -187,8 +187,6 @@ def test_regression_offset_rejects_unknown_side() -> None:
         offset(line((0.0, 0.0), (1.0, 0.0)), OFFSET_M, "up")
 
 
-@pytest.mark.defect("UP-9.1-15")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-15")
 def test_regression_outward_offset_of_closed_curve_stays_closed() -> None:
     """Keeps the ring closed when offsetting a closed polyline outward (audit 9.1)."""
     outward = offset(rect((0.0, 0.0), SQUARE_SIDE_M, SQUARE_SIDE_M), OFFSET_M, "right")

@@ -30,3 +30,8 @@ expect = { similar = [false, false, false] }
 name = "geo.offset_clockwise_circle"
 ledger = "UP-9.1-13"
 expect = { kind = "CircleCurve", "pos:radius" = [3.0] }
+
+[[case]]
+name = "geo.offset_closed_ring_outward"
+ledger = "UP-9.1-15"
+expect = { closed = [true], points = [68] }

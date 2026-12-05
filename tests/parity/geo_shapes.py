@@ -2,10 +2,11 @@
 
 """
 geo_shapes.py --- parity cases for the shape constructors whose v0.4.0 output was a ledger
-defect: offsets of clockwise circles
+defect: offsets of clockwise circles and of closed rings
 
 Contains:
     offset_clockwise_circle(): records the offset of a clockwise circle to its left
+    offset_closed_ring_outward(): records whether a square offset outward stays closed
     SHAPE_CASES: the cases above
 """
 
@@ -18,6 +19,7 @@ from tests.parity.cases import Case, Output
 
 CIRCLE_RADIUS_M = 2.0
 OFFSET_M = 1.0
+SQUARE_SIDE_M = 4.0
 
 
 def offset_clockwise_circle(e8s: ModuleType) -> Mapping[str, Output]:
@@ -34,4 +36,21 @@ def offset_clockwise_circle(e8s: ModuleType) -> Mapping[str, Output]:
     return {"kind": type(result).__name__, "pos:radius": np.asarray([result.radius])}
 
 
-SHAPE_CASES = (Case(area="geo", name="offset_clockwise_circle", run=offset_clockwise_circle),)
+def offset_closed_ring_outward(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records a 4 m square offset 1 m outward: whether it is closed, and its point count.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: Whether the offset is closed, and how many points it keeps.
+    """
+    square = e8s.rect((0.0, 0.0), SQUARE_SIDE_M, SQUARE_SIDE_M)
+    outward = e8s.offset(square, OFFSET_M, "right")
+    return {"closed": [bool(outward.closed)], "points": [len(outward.points)]}
+
+
+SHAPE_CASES = (
+    Case(area="geo", name="offset_clockwise_circle", run=offset_clockwise_circle),
+    Case(area="geo", name="offset_closed_ring_outward", run=offset_closed_ring_outward),
+)
