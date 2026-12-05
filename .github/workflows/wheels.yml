@@ -1,7 +1,8 @@
 # Builds one cp313-abi3 wheel per platform target with maturin-action, the dist profile and the
 # locked Cargo.lock, plus the sdist. Each wheel is installed with its dependencies and the test
-# tools, at the versions uv.lock pins, and runs the ported packages' tests on CPython 3.13 and
-# 3.14 from a copy of the suite, so the installed wheel, not the source tree, is imported.
+# tools of the wheel-test group, from wheels only, each pinned to the hashes uv.lock records and
+# the wheel to its own sha256, and runs the ported packages' tests on CPython 3.13 and 3.14 from
+# a copy of the suite, so the installed wheel, not the source tree, is imported.
 #
 # The version job gates every build: on a tag it refuses one that differs from Cargo.toml.
 # Each job uploads its wheel before the tests run, so nothing the tests install can replace it.
@@ -33,8 +34,12 @@ env:
   MATURIN_VERSION: "1.16.0"
   UV_VERSION: "0.13.8"
   PYTHONHASHSEED: "0"
-  # The dev group's packages that the ported tests import beside the wheel's own dependencies.
-  WHEEL_TEST_TOOLS: hypothesis jsonschema pytest rfc8785
+  # Prints the requirement that pins the built wheel, with every extra, to its sha256.
+  WHEEL_REQUIREMENT: >-
+    import hashlib, pathlib, sys;
+    wheel = pathlib.Path(sys.argv[1]).resolve();
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest();
+    print(f"e8s[all] @ {wheel.as_uri()} --hash=sha256:{digest}")
   PORTED_TESTS: >-
     tests/unit/core tests/unit/geo tests/unit/time tests/unit/sheet tests/unit/cast
     tests/unit/choreo tests/golden
@@ -122,10 +127,10 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
-      - name: Export the locked test constraints
+      - name: Export the locked, hashed test requirements
         run: >-
-          uv export --locked --format requirements-txt --only-group dev --no-emit-project
-          --no-hashes --quiet --output-file constraints.txt
+          uv export --locked --format requirements-txt --only-group wheel-test --no-emit-project
+          --quiet --output-file wheel-test.txt
       - name: Copy the test suite away from the e8s source
         run: mkdir suite && cp -R tests pyproject.toml suite/
       - name: Test the wheel on 3.13 and 3.14
@@ -135,12 +140,13 @@ jobs:
         run: |
           for image in "$IMAGE_313" "$IMAGE_314"; do
             docker run --rm -v "$PWD:/w" -w /w/suite \
-              -e PYTHONHASHSEED -e WHEEL_TEST_TOOLS -e PORTED_TESTS -e WHEEL_CHECK \
+              -e PYTHONHASHSEED -e WHEEL_REQUIREMENT -e PORTED_TESTS -e WHEEL_CHECK \
               "$image" sh -euc '
                 wheel="$(ls /w/dist/*.whl)"
                 python -m venv /venv
-                /venv/bin/python -m pip install --quiet --constraint /w/constraints.txt \
-                  "$wheel[all]" $WHEEL_TEST_TOOLS
+                /venv/bin/python -c "$WHEEL_REQUIREMENT" "$wheel" > /tmp/wheel.txt
+                /venv/bin/python -m pip install --quiet --require-hashes --only-binary :all: \
+                  --requirement /w/wheel-test.txt --requirement /tmp/wheel.txt
                 /venv/bin/python -P -c "$WHEEL_CHECK"
                 /venv/bin/python -P -m pytest $PORTED_TESTS'
           done
@@ -197,10 +203,10 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
-      - name: Export the locked test constraints
+      - name: Export the locked, hashed test requirements
         run: >-
-          uv export --locked --format requirements-txt --only-group dev --no-emit-project
-          --no-hashes --quiet --output-file constraints.txt
+          uv export --locked --format requirements-txt --only-group wheel-test --no-emit-project
+          --quiet --output-file wheel-test.txt
       - name: Copy the test suite away from the e8s source
         run: mkdir suite && cp -R tests pyproject.toml suite/
       - name: Test the wheel on 3.13 and 3.14
@@ -209,11 +215,12 @@ jobs:
           PYTHON_314: ${{ steps.python314.outputs.python-path }}
         run: |
           wheel="$(ls dist/*.whl)"
+          "$PYTHON_313" -c "$WHEEL_REQUIREMENT" "$wheel" > wheel.txt
           for python in "$PYTHON_313" "$PYTHON_314"; do
             rm -rf venv
             "$python" -m venv venv
-            venv/Scripts/python -m pip install --quiet --constraint constraints.txt \
-              "$wheel[all]" $WHEEL_TEST_TOOLS
+            venv/Scripts/python -m pip install --quiet --require-hashes --only-binary :all: \
+              --requirement wheel-test.txt --requirement wheel.txt
             cd suite
             ../venv/Scripts/python -P -c "$WHEEL_CHECK"
             ../venv/Scripts/python -P -m pytest $PORTED_TESTS
@@ -266,10 +273,10 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
-      - name: Export the locked test constraints
+      - name: Export the locked, hashed test requirements
         run: >-
-          uv export --locked --format requirements-txt --only-group dev --no-emit-project
-          --no-hashes --quiet --output-file constraints.txt
+          uv export --locked --format requirements-txt --only-group wheel-test --no-emit-project
+          --quiet --output-file wheel-test.txt
       - name: Copy the test suite away from the e8s source
         run: mkdir suite && cp -R tests pyproject.toml suite/
       - name: Test the wheel on 3.13 and 3.14
@@ -278,11 +285,12 @@ jobs:
           PYTHON_314: ${{ steps.python314.outputs.python-path }}
         run: |
           wheel="$(ls dist/*.whl)"
+          "$PYTHON_313" -c "$WHEEL_REQUIREMENT" "$wheel" > wheel.txt
           for python in "$PYTHON_313" "$PYTHON_314"; do
             rm -rf venv
             "$python" -m venv venv
-            venv/bin/python -m pip install --quiet --constraint constraints.txt \
-              "$wheel[all]" $WHEEL_TEST_TOOLS
+            venv/bin/python -m pip install --quiet --require-hashes --only-binary :all: \
+              --requirement wheel-test.txt --requirement wheel.txt
             cd suite
             ../venv/bin/python -P -c "$WHEEL_CHECK"
             ../venv/bin/python -P -m pytest $PORTED_TESTS
