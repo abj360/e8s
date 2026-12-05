@@ -273,6 +273,7 @@ mod tests {
 
     /// A thread stack far smaller than a recursive walk of `MAX_CURVE_DEPTH` trims needs in an
     /// unoptimized build, yet ample for one walk that keeps one frame however deep the trims.
+    /// The chain is dropped on the test thread: dropping it recurses once per level.
     const SMALL_STACK_BYTES: usize = 32 * 1024;
 
     #[test]
@@ -282,9 +283,10 @@ mod tests {
             curve = Arc::new(Curve::trimmed(curve, 0.25, 3.0)?);
         }
         let expected = curve.breaks()?;
+        let walked = Arc::clone(&curve);
         let listed = std::thread::Builder::new()
             .stack_size(SMALL_STACK_BYTES)
-            .spawn(move || curve.breaks())
+            .spawn(move || walked.breaks())
             .map_err(|err| CoreError::out_of_memory(err.to_string()))?
             .join()
             .map_err(|_| CoreError::out_of_memory("the walk panicked"))??;
