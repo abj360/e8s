@@ -30,10 +30,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError as PydanticValidationError
 
-from e8s.core.caps import MIN_TEMPO
-from e8s.core.errors import E8sError, TimelineError, TimeRangeError
-from e8s.core.util import approx_equal
-from e8s.time.clock import (
+from e8s._core.time import (
     SECONDS_PER_MINUTE,
     count_to_seconds,
     describe_count,
@@ -41,6 +38,9 @@ from e8s.time.clock import (
     seconds_to_count,
     tempo_at,
 )
+from e8s.core.caps import MIN_TEMPO
+from e8s.core.errors import E8sError, TimelineError, TimeRangeError
+from e8s.core.util import approx_equal
 from e8s.time.models import Hold, MeasureSetting, TempoSection, Timeline, TimelineMode
 from e8s.time.timeline import add_hold, add_tempo, new_timeline, set_measures
 
@@ -218,7 +218,7 @@ def test_describe_count_rounds_ramp_tempo() -> None:
 
 def test_regression_describe_count_rounds_tenths_half_away_from_zero() -> None:
     """Rounds tenths of a second half away from zero, so 7.25 s prints as 0:07.3."""
-    from e8s.time.clock import describe_count
+    from e8s._core.time import describe_count
     from e8s.time.timeline import new_timeline
 
     timeline = new_timeline(TimelineMode.COUNTS, counts_per_minute=240.0)

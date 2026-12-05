@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from e8s._core.time import count_to_seconds, seconds_to_count
 from e8s.cast.select import select
 from e8s.choreo.engine import ALL, PathEngine
 from e8s.choreo.engine_batch import group_counts, track_facings, track_positions
@@ -37,7 +38,6 @@ from e8s.core.types import Count, Degrees, Point
 from e8s.core.units import DEFAULT_UNITS, UnitRegistry, convert, vector_facing
 from e8s.core.validation import require_finite
 from e8s.show.models import Show
-from e8s.time.clock import count_to_seconds, seconds_to_count
 from e8s.time.models import Timeline
 
 DEFAULT_FPS = 30.0

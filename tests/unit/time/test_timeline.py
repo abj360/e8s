@@ -29,6 +29,7 @@ from typing import cast
 import pytest
 from pydantic import ValidationError as PydanticValidationError
 
+from e8s._core.time import count_to_seconds
 from e8s.core.errors import (
     E8sError,
     SchemaError,
@@ -36,7 +37,6 @@ from e8s.core.errors import (
     TimeRangeError,
     UnknownRefError,
 )
-from e8s.time.clock import count_to_seconds
 from e8s.time.models import (
     AudioTrack,
     Cue,

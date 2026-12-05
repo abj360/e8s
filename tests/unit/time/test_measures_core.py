@@ -16,12 +16,10 @@ Contains:
 
 import pytest
 
+from e8s._core.time import count_to_measure, describe_count, measure_to_count, validate_timeline
 from e8s.core.errors import TimelineError
-from e8s.time.clock import describe_count
-from e8s.time.measures import count_to_measure, measure_to_count
 from e8s.time.models import MeasureLabel, MeasureSetting, Timeline, TimelineMode
 from e8s.time.timeline import new_timeline, set_measures
-from e8s.time.validate import validate_timeline
 
 HUGE_START = 2**70
 LAST_64_BIT = 2**63 - 1

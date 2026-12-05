@@ -29,18 +29,19 @@ import numpy as np
 import pytest
 
 from e8s._core import time as core_time
-from e8s.core.errors import E8sError, SchemaError, TimeRangeError
-from e8s.time.clock import (
+from e8s._core.time import (
+    count_to_measure,
     count_to_seconds,
     describe_count,
+    measure_to_count,
     seconds_per_count,
     seconds_to_count,
     tempo_at,
+    validate_timeline,
 )
-from e8s.time.measures import count_to_measure, measure_to_count
+from e8s.core.errors import E8sError, SchemaError, TimeRangeError
 from e8s.time.models import Hold, Marker, MeasureSetting, TempoSection, Timeline, TimelineMode
 from e8s.time.timeline import new_timeline, set_measures
-from e8s.time.validate import validate_timeline
 
 PAST_FLOAT = 10**400
 UNUSABLE = (PAST_FLOAT, -PAST_FLOAT, 2**70, True, "x", None, math.nan, math.inf, -math.inf, 1e308)
