@@ -17,6 +17,8 @@ Contains:
         the folder checks read in the commit of a one-spot save
     test_regression_consecutive_saves_without_a_reload_stay_proportional: counts each of three
         saves of a show loaded once and edited between saves
+    test_regression_repository_keeps_folder_indexes_of_a_bounded_number_of_shows: checks the
+        repository drops the least recently committed show's folder index past the bound
 """
 
 from collections import Counter
@@ -37,6 +39,7 @@ from e8s.show import (
     storable,
 )
 from e8s.show.decode_cache import DecodeCache
+from e8s.show.document_repository import FOLDER_INDEXES
 from e8s.show.memory_backend import InMemoryRepository
 from e8s.show.show_io import load_show, save_show
 from e8s.show.workspace import open_workspace
@@ -180,3 +183,10 @@ def test_regression_consecutive_saves_without_a_reload_stay_proportional(
         assert (
             counts["get_or_decode"] <= DECODES_PER_CHANGED_SET * counts["changed"] + EXTRA_DECODES
         )
+
+
+def test_regression_repository_keeps_folder_indexes_of_a_bounded_number_of_shows() -> None:
+    repo = InMemoryRepository()
+    for n in range(FOLDER_INDEXES + 2):
+        repo.transaction(f"show_{n}", {"/renders/a.txt": b"x"}, expected_revision="", at=AT)
+    assert len(repo._folder_indexes) == FOLDER_INDEXES

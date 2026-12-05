@@ -4,6 +4,7 @@ document_repository.py --- implements the Repository protocol over a storage bac
 Contains:
     SHOW_ID_PATTERN: matches the show IDs a repository can store
     REVISION_HASH_DOMAIN: names the hash domain every stored revision ID is computed under
+    FOLDER_INDEXES: bound on the shows whose head folder index a repository keeps
     revision_id(): computes a revision's ID from its parent, time and changed digests
     require_new_show_id(): refuses an ID no new show may take
     DocumentRepository: implements Repository over a backend of revisions, trees and blobs
@@ -14,6 +15,8 @@ Contains:
 
 import functools
 import re
+import threading
+from collections import OrderedDict
 from collections.abc import Collection, Mapping
 from datetime import datetime
 
@@ -52,6 +55,8 @@ from e8s.show.tree_parts import TreeParts
 SHOW_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
 # Frozen at the old library name: every stored revision ID is hashed under it.
 REVISION_HASH_DOMAIN = "showpy.revision"
+# Shows whose head folder index a repository keeps; each holds a few counters per set.
+FOLDER_INDEXES = 64
 
 
 def revision_id(parent: str, at: datetime, changes: Mapping[str, str | None]) -> str:
@@ -172,7 +177,8 @@ class DocumentRepository:
         self._decode_cache = DecodeCache()
         self._encode_cache = EncodeCache()
         self._decoded_bases = DecodedBases()
-        self._folder_indexes: dict[str, tuple[str, SetFolderIndex]] = {}
+        self._folder_indexes: OrderedDict[str, tuple[str, SetFolderIndex]] = OrderedDict()
+        self._index_lock = threading.Lock()
         self._heads: dict[str, Revision] = {}
 
     @property
@@ -369,7 +375,7 @@ class DocumentRepository:
         if checked is not None:
             self._decoded_bases.remember_checked(show_id, revision.id, checked)
         folders.apply()
-        self._folder_indexes[show_id] = (revision.id, index)
+        self._keep_folder_index(show_id, revision.id, index)
         return revision
 
     def _folder_index(self, show_id: str, revision: str, tree: Mapping[str, str]) -> SetFolderIndex:
@@ -378,10 +384,19 @@ class DocumentRepository:
         The index is taken out while a commit uses it, so a commit that fails leaves none and a
         commit running beside it builds its own; a landed commit puts back the moved index.
         """
-        kept = self._folder_indexes.pop(show_id, None)
+        with self._index_lock:
+            kept = self._folder_indexes.pop(show_id, None)
         if kept is not None and kept[0] == revision:
             return kept[1]
         return SetFolderIndex.of(tree)
+
+    def _keep_folder_index(self, show_id: str, revision: str, index: SetFolderIndex) -> None:
+        """Keeps a show's moved folder index; past FOLDER_INDEXES shows, the oldest leaves."""
+        with self._index_lock:
+            self._folder_indexes[show_id] = (revision, index)
+            self._folder_indexes.move_to_end(show_id)
+            while len(self._folder_indexes) > FOLDER_INDEXES:
+                self._folder_indexes.popitem(last=False)
 
     def get_show(self, show_id: str, revision: str | None = None) -> Show:
         """Returns the whole show at a revision (default head)."""
