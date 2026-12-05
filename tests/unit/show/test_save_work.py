@@ -154,7 +154,7 @@ def test_regression_one_spot_save_lists_set_ids_a_few_times(
     ws, edited = _saved_and_edited(backend, sized_show, tmp_path)
     monkeypatch.setattr(Show, "set_ids", counter.wrap("set_ids", Show.set_ids))
     save_show(ws, edited, AT + STEP)
-    assert counter.calls["set_ids"] <= MAX_SET_ID_LISTS
+    assert counter.calls.get("set_ids", 0) <= MAX_SET_ID_LISTS
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -235,7 +235,7 @@ def test_regression_canonical_check_builds_only_the_groups_of_replaced_documents
     for name in GROUP_BUILDERS:
         monkeypatch.setattr(document_grouping, name, counting(getattr(document_grouping, name)))
     save_show(ws, edited, AT + STEP)
-    assert counter.calls.get("canonical checks", 0) == 1
+    assert counter.calls.get("canonical checks", 0) <= 1
     assert counter.calls.get("groups", 0) <= MAX_CANONICAL_GROUPS
 
 

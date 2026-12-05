@@ -11,6 +11,8 @@ sets: the counts follow the documents the save changes, not the show.
 Contains:
     test_regression_commit_check_decodes_only_the_changed_sets: counts decoded documents and
         whole-show checks in the commit check of a one-spot save
+    test_regression_save_encodes_and_checks_only_the_changed_sets: counts the whole-show
+        listings, document groups probed, tree migrations and form checks of a one-spot save
 """
 
 from collections import Counter
@@ -21,7 +23,7 @@ from functools import wraps
 
 import pytest
 
-from e8s.show import integrity
+from e8s.show import encode_cache, files, integrity, save_delta, show_io, storable
 from e8s.show.decode_cache import DecodeCache
 from e8s.show.memory_backend import InMemoryRepository
 from e8s.show.show_io import load_show, save_show
@@ -40,6 +42,8 @@ EDITED_SET = "7"
 # read once for the base's set keys.
 DECODES_PER_CHANGED_SET = 3
 EXTRA_DECODES = 2
+# A seeded show stores one form per group on a set, and has four groups.
+FORMS_PER_SET = 4
 
 
 @contextmanager
@@ -77,6 +81,11 @@ def _one_spot_save(spots: int, sets: int, monkeypatch: pytest.MonkeyPatch) -> Co
         "decode_show": (integrity, "decode_show"),
         "require_storable": (integrity, "require_storable"),
         "require_no_orphans": (integrity, "_require_no_orphans"),
+        "show_changes": (show_io, "show_changes"),
+        "group_probes": (encode_cache, "group_probes"),
+        "migration_changes": (files, "migration_changes"),
+        "form_faults": (storable, "_fault"),
+        "form_faults_from_base": (save_delta, "fault"),
     }
     with _counting(monkeypatch, targets) as counts:
         saved = save_show(ws, edited, AT + STEP)
@@ -94,3 +103,16 @@ def test_regression_commit_check_decodes_only_the_changed_sets(
     assert counts["require_storable"] == 0
     assert counts["require_no_orphans"] == 0
     assert counts["get_or_decode"] <= DECODES_PER_CHANGED_SET * counts["changed"] + EXTRA_DECODES
+
+
+@pytest.mark.parametrize(("spots", "sets"), SIZES)
+def test_regression_save_encodes_and_checks_only_the_changed_sets(
+    spots: int, sets: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counts = _one_spot_save(spots, sets, monkeypatch)
+    assert counts["changed"] == 1
+    assert counts["show_changes"] == 0
+    assert counts["group_probes"] == 0
+    assert counts["migration_changes"] == 0
+    checked = counts["form_faults"] + counts["form_faults_from_base"]
+    assert checked <= FORMS_PER_SET * counts["changed"]

@@ -118,6 +118,7 @@ class Workspace:
             WORKSPACE_DECODE_CACHE_SIZE, max_bytes=None, shared=decode_cache_of(repo)
         )
         self._canonical_revisions = RevisionCache[bool](WORKSPACE_CANONICAL_REVISIONS)
+        self._exact = RevisionCache[Show](WORKSPACE_SHOWS)
 
     @property
     def revision(self) -> str:
@@ -161,6 +162,21 @@ class Workspace:
         current format's ID context, so the repository's decode cache can be seeded with them.
         """
         return self._decoded_show(revision).entries
+
+    def _remember_exact(self, revision: str, show: Show) -> None:
+        """Remembers a loaded show whose stored documents are exactly its encoding.
+
+        Its sets list only forms they place, so the revision is canonical, and a save of a show
+        edited from it lists the changes from what the edit replaced.
+        """
+        self._exact[revision] = show
+        self._canonical_revisions[revision] = True
+
+    def _exact_base(self, revision: str) -> Show | None:
+        """Returns the remembered show stored exactly at a revision, or None."""
+        if revision not in self._exact:
+            return None
+        return self._exact[revision]
 
     def _decoded_show(self, revision: str) -> _DecodedShow:
         if revision not in self._shows:

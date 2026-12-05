@@ -10,7 +10,7 @@ Contains:
 
 from datetime import datetime
 
-from e8s.core.errors import StorageError
+from e8s.core.errors import ShowValidationError, StorageError
 from e8s.geo.fonts import FontRegistry
 from e8s.show.backend import SHORT_ID
 from e8s.show.document_repository import decode_cache_of, encode_cache_of
@@ -22,6 +22,8 @@ from e8s.show.font_documents import font_changes
 from e8s.show.history_models import Revision
 from e8s.show.integrity import LazyBlobs
 from e8s.show.models import Show
+from e8s.show.save_delta import changes_from_base
+from e8s.show.storable import ShowBase, require_placed_forms
 from e8s.show.workspace import Workspace
 
 
@@ -81,13 +83,26 @@ def _seed_encode_cache(ws: Workspace, show: Show, revision: str) -> None:
     The seed reads the tree of the revision the show was decoded at, never the workspace's
     head: digests of another revision would be recorded under the show's objects, and a later
     save of those objects would skip documents that differ. A show migrated from an older
-    format was not decoded from the stored bytes, so it is left out.
+    format was not decoded from the stored bytes, so it is left out. When the stored show
+    documents are exactly the show's encoding and its sets list only forms they place, the
+    workspace remembers the show, so a save of a show edited from it encodes and checks only
+    what the edit replaced, and the revision is known canonical.
     """
     cache = encode_cache_of(ws.repo)
     tree = ws.tree_at(revision)
     if cache is None or not isinstance(tree, LazyBlobs) or is_older_tree(tree):
         return
-    cache.seed(show, tree, tree.digests)
+    if cache.seed(show, tree, tree.digests) and _places_its_forms(show):
+        ws._remember_exact(revision, show)
+
+
+def _places_its_forms(show: Show) -> bool:
+    """Tells whether every set of a loaded show lists only forms it places."""
+    try:
+        require_placed_forms(show, ShowBase(None))
+    except ShowValidationError:
+        return False
+    return True
 
 
 def _seed_decode_cache(ws: Workspace, revision: str) -> None:
@@ -133,6 +148,12 @@ def save_show(
     tree = ws.tree_at(show.revision)
     base = ws.parts_at(show.revision)
     digests = tree.digests if isinstance(tree, LazyBlobs) else None
-    changes = show_changes(show, tree, base=base, cache=encode_cache_of(ws.repo), digests=digests)
+    cache = encode_cache_of(ws.repo)
+    exact = ws._exact_base(show.revision)
+    changes = None
+    if exact is not None and cache is not None and digests is not None:
+        changes = changes_from_base(show, exact, digests, base, cache)
+    if changes is None:
+        changes = show_changes(show, tree, base=base, cache=cache, digests=digests)
     changes |= font_changes(show, tree, font_registry)
     return ws._commit_normalizing(changes, at=at, expected_revision=show.revision, is_complete=True)
