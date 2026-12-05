@@ -40,7 +40,7 @@ impl Curve {
             push(&mut offsets, total, OFFSETS_WHAT)?;
         }
         let break_count = parts.iter().fold(offsets.len(), |count, part| {
-            count.saturating_add(part.break_count)
+            count.saturating_add(part.listed_count())
         });
         Ok(Self {
             kind: Kind::Composite,
@@ -62,7 +62,7 @@ impl Curve {
             kind: Kind::Trimmed,
             depth: nested_depth([base.depth])?,
             closed: false,
-            break_count: base.break_count.saturating_add(TRIM_ENDS),
+            break_count: base.listed_count().saturating_add(TRIM_ENDS),
             shape: Shape::Trimmed {
                 base,
                 s0: reject_nan("s0", s0)?,

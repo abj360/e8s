@@ -4,8 +4,8 @@
 geo_allocations.py --- parity cases for the curve inputs the core refuses before allocating:
 break lists past their cap, and sequences that claim more items than they hold
 
-The core measures how many arc lengths a curve's breaks gather when it builds the curve, and
-refuses one past MAX_CURVE_BREAKS with GeometryError before any list exists; v0.4.0 listed
+The core bounds the arc lengths a curve's breaks gather when it builds the curve, and refuses
+one whose bound passes MAX_CURVE_BREAKS with GeometryError before any list exists; v0.4.0 listed
 every use of a shared part, 2**63 for this diamond, and never finished. The core also reserves
 a curve's points and parts at the length the sequence claims, so one claiming 2**62 items
 raises MemoryError, where v0.4.0 read them as far as they went.

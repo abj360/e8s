@@ -1,11 +1,11 @@
 //! breaks --- the arc lengths where a curve's pieces meet
 //!
-//! Every list grows through the fallible helpers, so a join that reuses one part at every
-//! level, whose list doubles per level, gets the out-of-memory error once a list cannot grow,
-//! instead of aborting the process.
+//! Every list grows through the fallible helpers. Before any list is built, a curve's upper
+//! bound on the list it gathers is checked against MAX_CURVE_BREAKS, so a join that reuses one
+//! part at every level, whose list doubles per level, is refused at once.
 //!
 //! Contains:
-//!     MAX_CURVE_BREAKS: bounds the arc lengths one curve's breaks gather
+//!     MAX_CURVE_BREAKS: bounds the upper bound on the arc lengths one curve's breaks gather
 //!     BREAKS_HINT: the hint of the error for a curve past MAX_CURVE_BREAKS
 //!     Curve.breaks(): returns the arc lengths where the curve's pieces meet
 
@@ -16,16 +16,20 @@ use super::numeric::{linspace_value, unique_sorted};
 use crate::base::CoreResult;
 
 const BREAKS_WHAT: &str = "break arc lengths";
-/// Bounds the arc lengths one curve's breaks gather before repeats are dropped. A polyline of
-/// a million points has a million; this cap holds 16 of them joined. At the cap the list takes
-/// about 2 s and 170 MiB (measured 2026-12-04, macOS arm64), and a join that reuses one part
-/// at each of 22 levels reaches it.
+/// The values of each part's list that repeat an offset of its join: its start and its end.
+const ENDS_PER_PART: usize = 2;
+/// Bounds a curve's upper bound on the arc lengths its breaks gather in one list before
+/// repeats are dropped: 16,777,216 values, a 128 MiB list. A polyline of a million points
+/// gathers a million, so 16 of them joined fit. Measured 2026-12-04 on macOS arm64: 16 joined
+/// rings of a million points gather 16,000,033 in 0.3 s and 168 MiB of extra peak memory; a
+/// ring joined with itself at each of 22 levels gathers 12,582,917 in its outer list, in 3.2 s
+/// and 245 MiB for all its levels, and a 23rd level is refused.
 pub const MAX_CURVE_BREAKS: usize = 1 << 24;
 /// The hint of the error for a curve past `MAX_CURVE_BREAKS`.
 pub const BREAKS_HINT: &str =
     "join fewer or smaller curves, and stop reusing one join as several parts of the next";
 
-/// Refuses a curve whose breaks gather more than `MAX_CURVE_BREAKS` arc lengths.
+/// Refuses a curve whose upper bound on the arc lengths it gathers passes `MAX_CURVE_BREAKS`.
 fn require_break_count(count: usize) -> CoreResult<()> {
     let requested = i64::try_from(count).unwrap_or(i64::MAX);
     let cap = i64::try_from(MAX_CURVE_BREAKS).unwrap_or(i64::MAX);
@@ -33,12 +37,27 @@ fn require_break_count(count: usize) -> CoreResult<()> {
 }
 
 impl Curve {
+    /// Returns at least how many arc lengths `breaks` returns, saturating at `usize::MAX`.
+    ///
+    /// A join gathers its offsets and each part's list, then drops repeats. Each part's list
+    /// holds its start and its length, which land exactly on the offsets around it, so at least
+    /// two repeats per part drop out; a part of zero length lists only zeros, all repeats.
+    pub(super) fn listed_count(&self) -> usize {
+        match &self.shape {
+            Shape::Composite { parts, .. } if self.break_count < usize::MAX => self
+                .break_count
+                .saturating_sub(parts.len().saturating_mul(ENDS_PER_PART)),
+            _ => self.break_count,
+        }
+    }
+
     /// Returns the arc lengths where the curve's pieces meet, from 0 to the length.
     ///
     /// # Errors
     ///
-    /// Returns a GeometryError, before any list is built, when the curve gathers more than
-    /// `MAX_CURVE_BREAKS` arc lengths, and the out-of-memory error when a list cannot grow.
+    /// Returns a GeometryError, before any list is built, when the curve's upper bound on the
+    /// arc lengths it gathers passes `MAX_CURVE_BREAKS`, and the out-of-memory error when a
+    /// list cannot grow.
     pub fn breaks(&self) -> CoreResult<Vec<f64>> {
         require_break_count(self.break_count)?;
         match &self.shape {
@@ -160,15 +179,69 @@ mod tests {
         Ok(())
     }
 
+    /// Returns the size of the list `breaks` gathers before it drops repeats.
+    fn gathered(curve: &Curve) -> CoreResult<usize> {
+        let Shape::Composite { parts, offsets } = &curve.shape else {
+            return Ok(curve.breaks()?.len());
+        };
+        let mut size = offsets.len();
+        for part in parts {
+            size += part.breaks()?.len();
+        }
+        Ok(size)
+    }
+
     #[test]
-    fn break_counts_bound_every_shape_s_list() -> CoreResult<()> {
-        let trim = Curve::trimmed(ring()?, 2.5, 0.5)?;
-        for curve in [
-            doubling_join(3)?,
-            trim,
-            Curve::circle([0.0, 0.0], 1.0, 0.0, true)?,
-        ] {
-            assert!(curve.breaks()?.len() <= curve.break_count);
+    fn a_join_that_reuses_a_part_counts_its_lists_exactly() -> CoreResult<()> {
+        for levels in 0..=8 {
+            let join = doubling_join(levels)?;
+            assert_eq!(join.break_count, gathered(&join)?, "{levels} levels");
+            assert_eq!(join.listed_count(), join.breaks()?.len(), "{levels} levels");
+            assert_eq!(
+                join.listed_count(),
+                3 * (1 << levels) + 1,
+                "{levels} levels"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn counts_never_fall_below_the_gathered_and_listed_sizes() -> CoreResult<()> {
+        let segment = Arc::new(Curve::segment([0.0, 0.0], [1.0, 0.0])?);
+        let point = Arc::new(Curve::segment([1.0, 0.0], [1.0, 0.0])?);
+        let repeated = Arc::new(Curve::polyline(
+            &[[0.0, 0.0], [0.0, 0.0], [2.0, 0.0]],
+            false,
+        )?);
+        let circle = Arc::new(Curve::circle([0.0, 0.0], 1.0, 0.0, true)?);
+        let join = Arc::new(Curve::composite(
+            vec![
+                segment,
+                point.clone(),
+                repeated.clone(),
+                circle.clone(),
+                point,
+            ],
+            false,
+        )?);
+        let trims = [
+            Curve::trimmed(ring()?, 2.5, 0.5)?,
+            Curve::trimmed(join.clone(), -1.0, 20.0)?,
+            Curve::trimmed(join.clone(), 0.5, 3.5)?,
+        ];
+        let outer = Curve::composite(
+            vec![
+                join.clone(),
+                Arc::new(Curve::trimmed(join, 3.0, 1.0)?),
+                repeated,
+                circle,
+            ],
+            true,
+        )?;
+        for curve in trims.into_iter().chain([outer, doubling_join(3)?]) {
+            assert!(gathered(&curve)? <= curve.break_count, "{curve:?}");
+            assert!(curve.breaks()?.len() <= curve.listed_count(), "{curve:?}");
         }
         Ok(())
     }

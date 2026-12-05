@@ -1083,10 +1083,11 @@ distinct = 128
 [[case]]
 name = "geo.break_count_cap"
 reason = """\
-  a curve's breaks (which to_polyline and path compiling read) gather at most \
-  MAX_CURVE_BREAKS = 16,777,216 arc lengths, counted from the parts when the curve is built; \
-  past that, GeometryError is raised before any list is built. A join that reuses one part at \
-  each level doubles its count per level: v0.4.0 listed every use, 2**63 for this 63-level \
+  a curve's breaks (which to_polyline, path compiling, make_route and the readers read) are \
+  refused with GeometryError, before any list is built, when an upper bound on the list they \
+  gather passes MAX_CURVE_BREAKS = 16,777,216; the bound comes from the parts' bounds when the \
+  curve is built and is exact for a ring joined with itself. A join that reuses one part at \
+  each level doubles its list per level: v0.4.0 listed every use, 2**63 for this 63-level \
   join, and never finished"""
 
 [[case.expect.refused]]

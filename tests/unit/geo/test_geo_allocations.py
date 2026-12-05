@@ -21,7 +21,7 @@ Contains:
     test_argument_lists_refuse_text_as_a_list: a str passed where one of those lists belongs
         raises TypeError
     test_regression_a_join_past_the_break_cap_raises_geometry_error: a join that reuses one part
-        at each of 22 levels is refused before its break list is built
+        at each of 23 levels is refused before its break list is built
 """
 
 from collections.abc import Callable, Iterator, Sequence
@@ -213,14 +213,14 @@ def test_argument_lists_refuse_text_as_a_list(argument: str) -> None:
         TEXT_ARGUMENTS[argument]()
 
 
-BREAK_CAP_DOUBLINGS = 22
+BREAK_CAP_DOUBLINGS = 23
 
 
 def test_regression_a_join_past_the_break_cap_raises_geometry_error() -> None:
-    """Refuses at once a join whose breaks would gather 29,360,125 arc lengths, over the cap.
+    """Refuses at once a join whose breaks would gather 25,165,829 arc lengths, over the cap.
 
-    It reuses one ring at each of 22 levels. Before the cap, the list took 3.4 s and 240 MiB,
-    and then the stations failed the polyline point cap.
+    It reuses one ring at each of 23 levels; the count is exact for it. Before the cap, 22
+    levels took 3.4 s and 240 MiB, and then the stations failed the polyline point cap.
     """
     ring = Polyline(points=((0, 0), (1, 0), (1, 1)), closed=True)
     root: Polyline | CompositeCurve = ring
