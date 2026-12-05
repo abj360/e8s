@@ -1,6 +1,7 @@
 //! svg_path.rs --- fuzz target for the SVG path data parser and the stroke sampling after it:
 //! any text parses or fails with an error, parsed pieces connect end to start, a closed subpath
-//! ends where it starts, and every subpath samples without a panic
+//! ends where it starts, and every subpath samples without a panic or any error but running out
+//! of memory
 
 #![no_main]
 
@@ -47,8 +48,12 @@ fuzz_target!(|data: &[u8]| {
     for subpath in &subpaths {
         assert_connected(subpath);
     }
-    let Ok(samples) = sample_subpaths(&subpaths) else {
-        return;
+    let samples = match sample_subpaths(&subpaths) {
+        Ok(samples) => samples,
+        Err(err) => {
+            assert!(err.is_out_of_memory(), "sampling failed with {err}");
+            return;
+        }
     };
     for points in samples {
         let _ = stroke_length(&points);
