@@ -1037,11 +1037,14 @@ tree through its own empty cache. Measured with the loading workspace dropped (r
   migrated view, so neither reads a seed.
 - **What it does not do.** The workspace never writes to the repository's cache and never takes
   the documents that cache decoded itself (commit-check decodes). History walks through
-  `show_at` and `parts_at` therefore add nothing to the repository's cache, each workspace keeps
-  its bound of 512 entries, and the decode counts tests pin per workspace stay as they were.
-  This answers the three reasons the addendum of 2026-11-29 gave for rejecting a cache shared
-  outright. Seeds stay weak: the workspace holds strongly only what it would have decoded and
-  held anyway.
+  `show_at` and `parts_at` therefore add nothing to the repository's cache, and each workspace
+  keeps its bound of 512 entries. A workspace's decode count changes only by the documents a
+  live load seeded: it decodes those no more. A test that counts every changed document
+  (`events_since`) reads through a repository object of its own; on the designer's repository
+  object the same walk decodes 1 of the 4 changed documents. This answers the three reasons the
+  addendum of 2026-11-29 gave for rejecting a cache shared outright. Seeds stay weak: the
+  workspace holds strongly only what it would have decoded and held anyway, and once both
+  workspaces and every show are dropped the repository's cache keeps no seed.
 - **Work.** At 6 x 8, 40 x 12 and 6 x 80 (spots x sets) a one-spot save through a new workspace
   decodes 3 documents instead of 28, 40 and 244: the base version of the changed set (the
   edited show replaced its objects, so its seed was freed), the new version in the commit check,
