@@ -14,6 +14,7 @@ use e8s_core::geo::curve::Curve;
 use e8s_core::geo::errors::require_depth;
 use e8s_core::geo::native::SvgPiece;
 use e8s_core::geo::numeric::Point;
+use pyo3::exceptions::PyTypeError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyString;
@@ -28,6 +29,7 @@ const AFFINE_ROWS: usize = 2;
 const PARTS_WHAT: &str = "curve parts";
 const POINTS_WHAT: &str = "curve points";
 const PIECES_WHAT: &str = "SVG pieces";
+const ROWS_WHAT: &str = "transform rows";
 
 static CURVES: LazyLock<PartCache<Curve>> = LazyLock::new(PartCache::new);
 
@@ -121,13 +123,19 @@ fn point(curve: &Bound<'_, PyAny>, field: &str) -> PyResult<Point> {
 
 /// Reads every item of a sequence into a vector reserved fallibly for the sequence's length, so
 /// a sequence too long to copy raises MemoryError instead of aborting; one without a length
-/// grows fallibly as it is read.
+/// grows fallibly as it is read. Text is refused with TypeError, as pyo3's list extraction
+/// refuses it, so a string is never read as a list of characters.
 pub(super) fn items_of<'py, T>(
     sequence: &Bound<'py, PyAny>,
     what: &str,
     mut read: impl FnMut(Bound<'py, PyAny>) -> PyResult<T>,
 ) -> PyResult<Vec<T>> {
     let py = sequence.py();
+    if sequence.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(format!(
+            "{what} must be a sequence, not a str"
+        )));
+    }
     let refused = |err: CoreError| to_py_err(py, &err);
     let room = sequence.len().unwrap_or_default();
     let mut items = vec_for(room, what).map_err(refused)?;
@@ -257,7 +265,9 @@ fn convert_svg(curve: &Bound<'_, PyAny>) -> PyResult<Curve> {
     let pieces = items_of(&subpath.getattr("pieces")?, PIECES_WHAT, |piece| {
         svg_piece(&piece)
     })?;
-    let rows: Vec<(f64, f64, f64)> = curve.getattr("transform")?.extract()?;
+    let rows = items_of(&curve.getattr("transform")?, ROWS_WHAT, |row| {
+        row.extract::<(f64, f64, f64)>()
+    })?;
     let mut transform = [[0.0; 3]; AFFINE_ROWS];
     for (row, (a, b, c)) in transform.iter_mut().zip(rows) {
         *row = [a, b, c];

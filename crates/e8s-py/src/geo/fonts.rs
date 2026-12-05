@@ -5,6 +5,7 @@
 //!     sample_subpaths(): samples parsed subpaths into arrays of points
 //!     stroke_length(): measures the polyline length of sampled points
 //!     check_font_strokes(): checks every stroke of every glyph of a font
+//!     stroke_texts(): reads a list of stroke path data into texts reserved fallibly
 //!     add_all(): adds the functions and constants above to a module
 
 use e8s_core::geo::font_strokes::{self, SAMPLES_PER_PIECE};
@@ -15,12 +16,21 @@ use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString};
 
 use super::convert::{items_of, svg_piece};
-use super::svg::{parsed, point_array, text_of, texts_of};
+use super::svg::{parsed, point_array, text_of};
 use crate::base::host::run;
 use crate::errors::to_py_err;
 
 const SUBPATHS_WHAT: &str = "subpaths";
 const PIECES_WHAT: &str = "SVG pieces";
+const GLYPHS_WHAT: &str = "glyphs";
+const STROKES_WHAT: &str = "strokes";
+
+/// Reads a list of stroke path data, each a str, into texts reserved fallibly.
+pub(super) fn stroke_texts(strokes: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+    items_of(strokes, STROKES_WHAT, |stroke| {
+        text_of(stroke.cast::<PyString>()?)
+    })
+}
 
 fn sampled<'py>(py: Python<'py>, subpaths: &[Subpath]) -> PyResult<Bound<'py, PyList>> {
     let samples = font_strokes::sample_subpaths(subpaths).map_err(|err| to_py_err(py, &err))?;
@@ -101,15 +111,12 @@ fn stroke_length(points: PyArrayLike2<'_, f64, AllowTypeChange>) -> f64 {
 /// >>> check_font_strokes("demo", [("I", ["M0 0 L0 6"])]) is None
 /// True
 #[pyfunction]
-fn check_font_strokes(
-    font: &Bound<'_, PyString>,
-    glyphs: Vec<(Bound<'_, PyString>, Vec<Bound<'_, PyString>>)>,
-) -> PyResult<()> {
+fn check_font_strokes(font: &Bound<'_, PyString>, glyphs: &Bound<'_, PyAny>) -> PyResult<()> {
     let name = text_of(font)?;
-    let glyphs = glyphs
-        .iter()
-        .map(|(char, strokes)| Ok((text_of(char)?, texts_of(strokes)?)))
-        .collect::<PyResult<Vec<_>>>()?;
+    let glyphs = items_of(glyphs, GLYPHS_WHAT, |glyph| {
+        let (char, strokes): (Bound<'_, PyString>, Bound<'_, PyAny>) = glyph.extract()?;
+        Ok((text_of(&char)?, stroke_texts(&strokes)?))
+    })?;
     run(font.py(), "check_font_strokes", |host| {
         fonts::check_font_strokes(host, &name, &glyphs)
     })

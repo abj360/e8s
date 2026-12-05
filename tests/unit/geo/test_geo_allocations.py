@@ -15,6 +15,11 @@ Contains:
         2**59 parameters reserve their output fallibly and raise MemoryError
     test_regression_subpaths_too_long_to_copy_raise_memory_error: sampling subpaths, or a
         subpath's pieces, claiming 2**62 items reserves the copy fallibly and raises MemoryError
+    test_regression_argument_lists_too_long_to_copy_raise_memory_error: an SVG curve's transform
+        rows and the glyph, stroke, placement and origin lists of the font check and of text
+        layout, claiming 2**62 items, are read fallibly and raise MemoryError
+    test_argument_lists_refuse_text_as_a_list: a str passed where one of those lists belongs
+        raises TypeError
 """
 
 from collections.abc import Callable, Iterator, Sequence
@@ -67,7 +72,7 @@ class LongSequence(Sequence[object]):
 class Subpath(NamedTuple):
     """Holds an SVG curve's pieces, as the parsed subpath does."""
 
-    pieces: LongSequence
+    pieces: Sequence[object]
 
 
 class SampledSubpath(NamedTuple):
@@ -140,3 +145,67 @@ def test_regression_subpaths_too_long_to_copy_raise_memory_error(claimed: str) -
     """Raises MemoryError; both copies used to grow as read, with no way to refuse."""
     with pytest.raises(MemoryError):
         geo.sample_subpaths(cast("Sequence[ParsedSubpath]", SUBPATHS[claimed]()))
+
+
+def _layout(
+    glyphs: object = (("I", "f", 2.0, ("M0 0 L0 1",)),),
+    placed: object = ((0, 0, 0.0),),
+    origins: object = ((0.0, 0.0),),
+) -> object:
+    return LAY_OUT_STROKES(
+        glyphs,
+        placed,
+        origins,
+        (0.0, 0.0),
+        0.0,
+        height=2.0,
+        letter_spacing=0.0,
+        line_spacing=1.2,
+    )
+
+
+# The bindings are called with duck lists their stubs do not describe.
+LAY_OUT_STROKES = cast("Callable[..., object]", geo.lay_out_strokes)
+CHECK_FONT_STROKES = cast("Callable[..., object]", geo.check_font_strokes)
+LINE_RECORD = LinePiece((0.0, 0.0), (1.0, 0.0))
+ARGUMENT_LISTS: dict[str, Callable[[], object]] = {
+    "svg_transform": lambda: geo.curve_length(
+        cast(
+            "CurveBase",
+            DuckCurve(
+                "svg",
+                _subpath=Subpath((LINE_RECORD,)),
+                transform=LongSequence(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0))),
+                closed=False,
+            ),
+        )
+    ),
+    "font_glyphs": lambda: CHECK_FONT_STROKES("demo", LongSequence((("I", ["M0 0 L0 6"]),))),
+    "font_strokes": lambda: CHECK_FONT_STROKES("demo", [("I", LongSequence(("M0 0 L0 6",)))]),
+    "layout_glyphs": lambda: _layout(glyphs=LongSequence((("I", "f", 2.0, ("M0 0 L0 1",)),))),
+    "layout_strokes": lambda: _layout(glyphs=(("I", "f", 2.0, LongSequence(("M0 0 L0 1",))),)),
+    "layout_placed": lambda: _layout(placed=LongSequence(((0, 0, 0.0),))),
+    "layout_origins": lambda: _layout(origins=LongSequence(((0.0, 0.0),))),
+}
+
+
+@pytest.mark.parametrize("argument", ARGUMENT_LISTS)
+def test_regression_argument_lists_too_long_to_copy_raise_memory_error(argument: str) -> None:
+    """Raises MemoryError; pyo3's list extraction reserved the claimed length and panicked."""
+    with pytest.raises(MemoryError) as raised:
+        ARGUMENT_LISTS[argument]()
+    assert not isinstance(raised.value, E8sError)
+
+
+TEXT_ARGUMENTS: dict[str, Callable[[], object]] = {
+    "font_glyphs": lambda: CHECK_FONT_STROKES("demo", "I"),
+    "font_strokes": lambda: CHECK_FONT_STROKES("demo", [("I", "M0 0 L0 6")]),
+    "layout_placed": lambda: _layout(placed="0"),
+}
+
+
+@pytest.mark.parametrize("argument", TEXT_ARGUMENTS)
+def test_argument_lists_refuse_text_as_a_list(argument: str) -> None:
+    """Refuses a str where a list belongs with TypeError, as the extraction before did."""
+    with pytest.raises(TypeError, match="str"):
+        TEXT_ARGUMENTS[argument]()

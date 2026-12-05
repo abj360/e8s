@@ -12,7 +12,9 @@ use e8s_core::geo::text_layout::{
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple};
 
-use super::svg::{text_of, texts_of};
+use super::convert::items_of;
+use super::fonts::stroke_texts;
+use super::svg::text_of;
 use crate::base::host::run;
 
 /// One distinct glyph as Python passes it: character, font URI, scale and strokes.
@@ -20,8 +22,11 @@ type GlyphArguments<'py> = (
     Bound<'py, PyString>,
     Bound<'py, PyString>,
     f64,
-    Vec<Bound<'py, PyString>>,
+    Bound<'py, PyAny>,
 );
+const GLYPHS_WHAT: &str = "glyphs";
+const PLACED_WHAT: &str = "placed glyphs";
+const ORIGINS_WHAT: &str = "line origins";
 
 const STRAIGHT: u8 = 0;
 const CURVED: u8 = 1;
@@ -66,30 +71,33 @@ fn stroke_record<'py>(py: Python<'py>, stroke: &LaidStroke) -> PyResult<Bound<'p
 )]
 fn lay_out_strokes<'py>(
     py: Python<'py>,
-    glyphs: Vec<GlyphArguments<'py>>,
-    placed: Vec<Placed>,
-    origins: Vec<(f64, f64)>,
+    glyphs: &Bound<'py, PyAny>,
+    placed: &Bound<'py, PyAny>,
+    origins: &Bound<'py, PyAny>,
     at: (f64, f64),
     rotation: f64,
     height: f64,
     letter_spacing: f64,
     line_spacing: f64,
 ) -> PyResult<Bound<'py, PyList>> {
-    let glyphs = glyphs
-        .iter()
-        .map(|(char, font, scale, strokes)| {
-            Ok(LayoutGlyph {
-                char: text_of(char)?,
-                font: text_of(font)?,
-                scale: *scale,
-                strokes: texts_of(strokes)?,
-            })
+    let glyphs = items_of(glyphs, GLYPHS_WHAT, |glyph| {
+        let (char, font, scale, strokes): GlyphArguments<'py> = glyph.extract()?;
+        Ok(LayoutGlyph {
+            char: text_of(&char)?,
+            font: text_of(&font)?,
+            scale,
+            strokes: stroke_texts(&strokes)?,
         })
-        .collect::<PyResult<Vec<_>>>()?;
+    })?;
+    let placed = items_of(placed, PLACED_WHAT, |item| item.extract::<Placed>())?;
+    let origins = items_of(origins, ORIGINS_WHAT, |item| {
+        let (x, y): (f64, f64) = item.extract()?;
+        Ok([x, y])
+    })?;
     let frame = LayoutFrame {
         at: [at.0, at.1],
         rotation,
-        origins: origins.into_iter().map(|(x, y)| [x, y]).collect(),
+        origins,
         height,
         letter_spacing,
         line_spacing,
