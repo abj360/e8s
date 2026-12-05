@@ -271,6 +271,11 @@ def _apply(show: Show, docs: Docs, kind: str, position: int, other: int) -> Docs
 
 @st.composite
 def _edited(draw: st.DrawFn) -> tuple[Docs, Docs]:
+    """Draws a base tree and the tree after one to three edits.
+
+    Seeded shows key their sets by digits, so no edit here makes two set keys differ only by
+    case; test_set_folder_index covers case collisions of set folders.
+    """
     show = seeded_show(draw(st.integers(0, 50)), draw(st.integers(4, 8)), draw(st.integers(2, 5)))
     positions = st.integers(0, len(show.sets) - 1)
     raw_kinds = [k for k in EDIT_KINDS if k not in ("move", "counts", "form_edit")]
