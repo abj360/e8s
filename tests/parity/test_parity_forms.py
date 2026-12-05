@@ -10,6 +10,8 @@ Contains:
         pairs and on float distances, as fast or faster
     test_bottleneck_threshold_matches_v040: finds the same plain and order-preserving
         thresholds, feasibility and bottleneck values, as fast or faster
+    test_regression_mixed_zero_threshold_is_positive: a zero threshold over zero costs of both
+        signs is positive zero, where v0.4.0's sign followed numpy's sort
     test_solver_refuses_an_infeasible_matrix_like_v040: refuses exactly the matrices SciPy
         refused, with MatchError for an infeasible one and SchemaError for NaN or -inf costs
     test_ordered_solver_crossings_and_swaps_match_v040: solves increasing-column assignments,
@@ -36,7 +38,8 @@ DENSE_CASES = (
     "dense_solver_with_forbidden_pairs",
     "dense_solver_timed",
 )
-THRESHOLD_CASES = ("bottleneck_thresholds", "bottleneck_timed")
+THRESHOLD_CASES = ("bottleneck_thresholds", "bottleneck_timed", "bottleneck_signed_zeros")
+MIXED_ZEROS = "bottleneck_mixed_zeros"
 MOVE_CASES = (
     "ordered_solver",
     "ordered_timed",
@@ -87,6 +90,17 @@ def test_bottleneck_threshold_matches_v040(parity_area: Callable[[str], AreaRun]
     run = parity_area("forms")
     for case in THRESHOLD_CASES:
         _passed(run, case)
+
+
+def test_regression_mixed_zero_threshold_is_positive(
+    parity_area: Callable[[str], AreaRun],
+) -> None:
+    run = parity_area("forms")
+    _passed(run, MIXED_ZEROS)
+    found = run.core[f"{PREFIX}{MIXED_ZEROS}"]["thresholds"]
+    assert isinstance(found, list)
+    assert found
+    assert all(text == "0.0" for text in found)
 
 
 def test_solver_refuses_an_infeasible_matrix_like_v040(

@@ -1140,3 +1140,11 @@ expect = { solve_ordered = [
   { error = "SchemaError", code = "SCHEMA" },
   { error = "SchemaError", code = "SCHEMA" },
 ] }
+
+[[case]]
+name = "forms.bottleneck_mixed_zeros"
+reason = """\
+  when the zero costs have both signs, a zero threshold (min_max_threshold, bottleneck_value) \
+  is positive zero; v0.4.0 kept the zero np.unique's sort put first, which depends on numpy's \
+  sort path and platform (negative zero on macOS arm64)"""
+expect = { thresholds = ["0.0", "0.0", "0.0", "0.0", "0.0", "0.0"] }

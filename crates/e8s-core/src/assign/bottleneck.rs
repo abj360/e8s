@@ -137,8 +137,8 @@ fn feasible_under(cost: CostMatrix<'_>, threshold: f64, ordered: bool) -> bool {
 
 /// Writes the distinct finite costs into `values`, sorted ascending, and returns how many.
 ///
-/// Equal costs keep one entry; of a negative and a positive zero, the negative one, which
-/// sorts first.
+/// Equal costs keep one entry, the last in total order, so a zero is positive when any zero
+/// cost is and negative only when every zero cost is.
 fn sorted_unique(cost: &CostMatrix<'_>, values: &mut [f64]) -> CoreResult<usize> {
     let mut count = 0;
     for &value in cost.values().iter().filter(|value| value.is_finite()) {
@@ -160,10 +160,11 @@ fn sorted_unique(cost: &CostMatrix<'_>, values: &mut [f64]) -> CoreResult<usize>
     found.sort_unstable_by(f64::total_cmp);
     let mut kept = 0;
     for at in 0..count {
-        if kept == 0 || found[at].partial_cmp(&found[kept - 1]) != Some(Ordering::Equal) {
-            found[kept] = found[at];
+        let repeats = kept > 0 && found[at].partial_cmp(&found[kept - 1]) == Some(Ordering::Equal);
+        if !repeats {
             kept += 1;
         }
+        found[kept - 1] = found[at];
     }
     Ok(kept)
 }
@@ -242,9 +243,13 @@ mod tests {
     }
 
     #[test]
-    fn negative_zero_is_kept_over_positive_zero() {
-        let found = threshold(&[0.0, -0.0, 0.0, 2.0], 2, 2, false);
-        assert!(found == 0.0 && found.is_sign_negative());
+    fn a_zero_threshold_is_positive_unless_every_zero_is_negative() {
+        let mixed = threshold(&[0.0, -0.0, -0.0, 2.0], 2, 2, false);
+        assert!(mixed == 0.0 && mixed.is_sign_positive());
+        let negative = threshold(&[-0.0, 1.0, 2.0, -0.0], 2, 2, false);
+        assert!(negative == 0.0 && negative.is_sign_negative());
+        let positive = threshold(&[0.0, 1.0, 2.0, 0.0], 2, 2, false);
+        assert!(positive == 0.0 && positive.is_sign_positive());
     }
 
     #[test]

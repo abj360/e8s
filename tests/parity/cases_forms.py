@@ -24,6 +24,8 @@ Contains:
     nan_inputs_raise_schema_errors(): records how every solver meets a NaN input
     ordered_without_columns(): records an ordered solve of rows with no columns
     ordered_combine_names(): records an ordered solve under valid and unknown combine names
+    bottleneck_signed_zeros(): finds zero thresholds where every zero cost has one sign
+    bottleneck_mixed_zeros(): finds zero thresholds where the zero costs have both signs
     CASES: the forms area's cases, with the crossing and swap repair cases of forms_moves
 """
 
@@ -363,6 +365,37 @@ def ordered_combine_names(e8s: ModuleType) -> Mapping[str, Output]:
     return {"solve_ordered": [outcome(solve_ordered, cost, name) for name in COMBINE_NAMES]}
 
 
+ZERO_SIGNS = ((0.0, 0.0), (-0.0, -0.0), (0.0, -0.0), (-0.0, 0.0))
+
+
+def _zero_thresholds(e8s: ModuleType, signs: tuple[tuple[float, float], ...]) -> list[JsonValue]:
+    min_max_threshold = solver(e8s, "min_max_threshold")
+    found: list[JsonValue] = []
+    for first, second in signs:
+        cost = np.array([[first, 1.0, 3.0], [2.0, second, 3.0]])
+        found.extend(repr(float(min_max_threshold(cost, ordered=flag))) for flag in (False, True))
+        found.append(repr(float(e8s.bottleneck_value(cost))))
+    return found
+
+
+def bottleneck_signed_zeros(e8s: ModuleType) -> Mapping[str, Output]:
+    """Finds zero thresholds where every zero cost has the same sign.
+
+    Returns:
+        outputs: Each threshold's text, so the sign of zero is compared.
+    """
+    return {"thresholds": _zero_thresholds(e8s, ZERO_SIGNS[:2])}
+
+
+def bottleneck_mixed_zeros(e8s: ModuleType) -> Mapping[str, Output]:
+    """Finds zero thresholds where the zero costs have both signs.
+
+    Returns:
+        outputs: Each threshold's text, so the sign of zero is compared.
+    """
+    return {"thresholds": _zero_thresholds(e8s, ZERO_SIGNS[2:])}
+
+
 CASES = (
     Case(
         area="forms",
@@ -388,4 +421,6 @@ CASES = (
     ),
     Case(area="forms", name="ordered_without_columns", run=ordered_without_columns),
     Case(area="forms", name="ordered_combine_names", run=ordered_combine_names),
+    Case(area="forms", name="bottleneck_signed_zeros", run=bottleneck_signed_zeros),
+    Case(area="forms", name="bottleneck_mixed_zeros", run=bottleneck_mixed_zeros),
 )
