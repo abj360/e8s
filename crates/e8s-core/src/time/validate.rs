@@ -1,4 +1,4 @@
-//! validate --- reports structural problems in a timeline without raising
+//! validate --- reports structural problems in a timeline as issues, not errors
 //!
 //! Contains:
 //!     Level: whether an issue blocks (`error`) or only informs (`warning`)
@@ -441,7 +441,10 @@ fn measure_issues(measures: Option<&MeasureLengths>) -> Vec<Issue> {
     issues
 }
 
-/// Checks a timeline and reports every structural problem as an issue, never raising.
+/// Checks a timeline and reports every structural problem as an issue.
+///
+/// A timeline read from a checked Timeline model gets a report, never an error; the binding
+/// raises SchemaError before this runs for a field it cannot read.
 ///
 /// ```text
 /// >>> from e8s.time.models import TimelineMode

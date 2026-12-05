@@ -1,5 +1,5 @@
 """
-validate.py --- reports structural problems in a timeline without raising
+validate.py --- reports structural problems in a timeline as issues, not errors
 
 The checks run in the compiled core; this module names their function.
 

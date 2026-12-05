@@ -107,7 +107,12 @@ fn findings(part: &Bound<'_, PyAny>) -> PyResult<Vec<Issue>> {
     })
 }
 
-/// Checks a timeline and reports every structural problem as an issue, never raising.
+/// Checks a timeline and reports every structural problem as an issue.
+///
+/// A Timeline that passed its model's checks gets a report, never an error. A `tl` that is not a
+/// Timeline, or one built without its checks (`Timeline.model_construct`) whose fields hold a
+/// type the checks cannot read, such as a label that is not text or a mode outside
+/// TimelineMode, raises SchemaError.
 ///
 /// >>> from e8s._core.time import validate_timeline
 /// >>> from e8s.time.models import TimelineMode
