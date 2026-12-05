@@ -36,6 +36,17 @@ pub struct Segment {
     pub b: Point,
 }
 
+/// Returns segment `index` of the ring numbered `number`.
+fn segment_of(ring: &Ring, number: usize, index: usize) -> Segment {
+    let (a, b) = ring.segment(index);
+    Segment {
+        ring: number,
+        index,
+        a,
+        b,
+    }
+}
+
 /// A run of segments `start..end` of one ring that all head the same way in x and in y (each
 /// rising, falling or still), so the run is monotone in both and no two of its segments meet
 /// except neighbours at their common vertex.
@@ -205,7 +216,8 @@ fn overlap(c: &Envelope, d: &Envelope) -> Envelope {
 
 /// Pairs the segments of two chains whose boxes meet: those inside the overlap of the chains'
 /// boxes, walked together along an axis both chains move along, or all paired when none is or
-/// the chains are short.
+/// the chains are short. Two chains of one segment each are the two segments, whose boxes, the
+/// chains' boxes, the caller found meeting.
 pub fn walk(
     rings: &[Ring],
     c: &Chain,
@@ -216,6 +228,13 @@ pub fn walk(
     let (Some(ring_c), Some(ring_d)) = (rings.get(c.ring), rings.get(d.ring)) else {
         return Ok(false);
     };
+    if c.end - c.start == 1 && d.end - d.start == 1 {
+        budget.spend()?;
+        return visit(
+            &segment_of(ring_c, c.ring, c.start),
+            &segment_of(ring_d, d.ring, d.start),
+        );
+    }
     let short = (c.end - c.start).saturating_mul(d.end - d.start) <= SHORT_PAIRS;
     let ((c0, c1), (d0, d1)) = if short {
         ((c.start, c.end), (d.start, d.end))

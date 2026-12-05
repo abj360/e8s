@@ -22,6 +22,8 @@ use super::numeric::Point;
 
 /// Shewchuk's bound on the relative error of the double determinant, `(3 + 16 eps) eps`.
 const ORIENTATION_ERROR_BOUND: f64 = (3.0 + 16.0 * f64::EPSILON / 2.0) * (f64::EPSILON / 2.0);
+/// The smallest error bound the one-side shortcut trusts, far above the products that underflow.
+const SURE_SIDE_FLOOR: f64 = 1e-250;
 /// The 64-bit words that hold the widest exact sum of six coordinate products: the products'
 /// exponents span at most 4,090 bits, plus 106 bits of mantissa and room for carries.
 const EXACT_WORDS: usize = 72;
@@ -238,10 +240,32 @@ pub fn meet(p1: Point, p2: Point, q1: Point, q2: Point) -> SegmentMeet {
     meet_in_boxes(p1, p2, q1, q2)
 }
 
+/// Tells whether `q1` and `q2` surely lie strictly on one side of the line from `p1` to `p2`:
+/// both determinants `(p2 - p1) x (q - p1)` pass the filter's error bound with one sign. A
+/// sure answer is the exact one. Bounds under `SURE_SIDE_FLOOR` say nothing, so products near
+/// underflow are left to `orientation()`, which decides them as GEOS does.
+#[inline]
+fn surely_one_side(p1: Point, p2: Point, q1: Point, q2: Point) -> bool {
+    let (dx, dy) = (p2[0] - p1[0], p2[1] - p1[1]);
+    let side = |q: Point| {
+        let (left, right) = (dx * (q[1] - p1[1]), dy * (q[0] - p1[0]));
+        (
+            left - right,
+            ORIENTATION_ERROR_BOUND * (left.abs() + right.abs()),
+        )
+    };
+    let ((d1, b1), (d2, b2)) = (side(q1), side(q2));
+    let sure = b1 >= SURE_SIDE_FLOOR && b2 >= SURE_SIDE_FLOOR && b1.is_finite() && b2.is_finite();
+    sure && ((d1 > b1 && d2 > b2) || (d1 < -b1 && d2 < -b2))
+}
+
 /// Classifies how two segments whose bounding boxes meet meet, as `meet()` does.
 #[must_use]
 #[inline]
 pub fn meet_in_boxes(p1: Point, p2: Point, q1: Point, q2: Point) -> SegmentMeet {
+    if surely_one_side(p1, p2, q1, q2) || surely_one_side(q1, q2, p1, p2) {
+        return SegmentMeet::Apart;
+    }
     let pq1 = orientation(p1, p2, q1).sign();
     let pq2 = orientation(p1, p2, q2).sign();
     if pq1 * pq2 > 0 {
@@ -408,6 +432,38 @@ mod tests {
             meet(o, [1.0, 1.0], [2.0, 0.0], [3.0, 1.0]),
             SegmentMeet::Apart
         );
+    }
+
+    #[test]
+    fn one_side_shortcut_agrees_with_exact_orientations() {
+        let mut seed = 7_u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            f64::from(u32::try_from(seed >> 40).unwrap_or(0)) / f64::from(1_u32 << 24)
+        };
+        let mut sure = 0;
+        for round in 0..20_000 {
+            let (p1, p2, q1) = ([next(), next()], [next(), next()], [next(), next()]);
+            let q2 = if round % 2 == 0 {
+                [next(), next()]
+            } else {
+                let along = next();
+                [
+                    p1[0] + along * (p2[0] - p1[0]),
+                    p1[1] + along * (p2[1] - p1[1]),
+                ]
+            };
+            if surely_one_side(p1, p2, q1, q2) {
+                sure += 1;
+                let (a, b) = (orientation(p1, p2, q1), orientation(p1, p2, q2));
+                assert!(a == b && a != Turn::Collinear);
+            }
+        }
+        assert!(sure > 4_000);
+        let tiny = [[0.0, 0.0], [1e-300, 0.0], [0.0, 1e-300], [1e-300, 1e-300]];
+        assert!(!surely_one_side(tiny[0], tiny[1], tiny[2], tiny[3]));
     }
 
     #[test]
