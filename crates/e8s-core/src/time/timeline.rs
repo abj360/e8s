@@ -16,7 +16,8 @@ pub const FLAT_SECONDS: f64 = 1.0;
 /// The flat code of a cue-mode timeline.
 pub const FLAT_CUES: f64 = 2.0;
 const FLAT_HINT: &str = "encode mode (0 counts, 1 seconds, 2 cues), the section count, four \
-     numbers per section with NaN for a missing ramp, the hold count and two numbers per hold";
+     numbers per section, NaN only for a missing ramp_to or ramp_counts, the hold count and two \
+     numbers per hold";
 
 /// Names how a show is timed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,13 +89,13 @@ pub struct Timeline {
 impl Timeline {
     /// Reads a timeline from its flat encoding: the mode code (0 counts, 1 seconds, 2 cues), the
     /// section count, then `at_count`, `counts_per_minute`, `ramp_to` and `ramp_counts` of each
-    /// section (NaN for a missing ramp value), then the hold count and `at_count` and `seconds`
-    /// of each hold.
+    /// section (NaN for a missing ramp value, and only there), then the hold count and
+    /// `at_count` and `seconds` of each hold.
     ///
     /// # Errors
     ///
     /// Returns a SchemaError for an unknown mode code, a count that is not a whole number at
-    /// least 0, too few numbers, or numbers left over.
+    /// least 0, a NaN outside a ramp value, too few numbers, or numbers left over.
     pub fn from_flat(flat: &[f64]) -> CoreResult<Self> {
         let mut numbers = flat.iter().copied();
         let mode = match numbers.next() {
@@ -106,8 +107,8 @@ impl Timeline {
         let sections = flat_count(numbers.next(), flat.len())?;
         let mut tempos = Vec::with_capacity(sections);
         for _ in 0..sections {
-            let at_count = flat_number(numbers.next())?;
-            let counts_per_minute = flat_number(numbers.next())?;
+            let at_count = flat_value(numbers.next())?;
+            let counts_per_minute = flat_value(numbers.next())?;
             let ramp_to = flat_number(numbers.next())?;
             let ramp_counts = flat_number(numbers.next())?;
             tempos.push(TempoSection {
@@ -120,8 +121,8 @@ impl Timeline {
         let held = flat_count(numbers.next(), flat.len())?;
         let mut holds = Vec::with_capacity(held);
         for _ in 0..held {
-            let at_count = flat_number(numbers.next())?;
-            let seconds = flat_number(numbers.next())?;
+            let at_count = flat_value(numbers.next())?;
+            let seconds = flat_value(numbers.next())?;
             holds.push(Hold { at_count, seconds });
         }
         if numbers.next().is_some() {
@@ -146,6 +147,17 @@ fn flat_error(problem: &str) -> CoreError {
 
 fn flat_number(number: Option<f64>) -> CoreResult<f64> {
     number.ok_or_else(|| flat_error("it ends early"))
+}
+
+/// Reads a number that NaN cannot stand for, as it stands only for a missing ramp value.
+fn flat_value(number: Option<f64>) -> CoreResult<f64> {
+    let value = flat_number(number)?;
+    if value.is_nan() {
+        return Err(flat_error(
+            "a NaN stands where only a ramp value may be missing",
+        ));
+    }
+    Ok(value)
 }
 
 /// Reads a section or hold count, refusing one larger than the encoding could hold.
@@ -218,6 +230,10 @@ mod tests {
             &[0.0, 1e300, 0.0][..],
             &[0.0, -1.0, 0.0][..],
             &[0.0, 1.0, 0.0, 120.0, f64::NAN, f64::NAN][..],
+            &[0.0, 1.0, f64::NAN, 120.0, f64::NAN, f64::NAN, 0.0][..],
+            &[0.0, 1.0, 0.0, f64::NAN, f64::NAN, f64::NAN, 0.0][..],
+            &[0.0, 0.0, 1.0, f64::NAN, 1.0][..],
+            &[0.0, 0.0, 1.0, 4.0, f64::NAN][..],
         ] {
             let refused = Timeline::from_flat(flat).map_err(|err| err.code());
             assert_eq!(refused, Err(ErrorCode::Schema), "{flat:?}");
