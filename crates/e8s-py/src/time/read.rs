@@ -6,6 +6,7 @@
 //!
 //! Contains:
 //!     wrong_kind(): builds the SchemaError for a value that is not of the kind expected
+//!     timeline(): reads a `tl` argument, refusing anything but a Timeline model
 //!     number(): reads an int or a float as a float
 //!     optional_number(): reads None, or an int or a float
 //!     field_number(): reads a model field that holds an int or a float
@@ -19,12 +20,17 @@
 use e8s_core::time::timeline::wrong_type;
 use numpy::{AllowTypeChange, PyArrayLike1};
 use pyo3::prelude::*;
-use pyo3::types::{PyInt, PyIterator, PyString};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyInt, PyIterator, PyString, PyType};
 
 use crate::base::host::read_text;
 use crate::errors::to_py_err;
 
 const A_NUMBER: &str = "an int or a float";
+const MODELS_MODULE: &str = "e8s.time.models";
+const TIMELINE_CLASS: &str = "Timeline";
+
+static TIMELINE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
 
 /// Builds the SchemaError for `value`, named `what`, which is not `expected`.
 pub fn wrong_kind(value: &Bound<'_, PyAny>, what: &str, expected: &str) -> PyErr {
@@ -33,6 +39,20 @@ pub fn wrong_kind(value: &Bound<'_, PyAny>, what: &str, expected: &str) -> PyErr
         .name()
         .map_or_else(|_| "?".to_owned(), |name| name.to_string());
     to_py_err(value.py(), &wrong_type(what, expected, &found))
+}
+
+/// Reads a `tl` argument: a Timeline model, checked or built without its checks.
+///
+/// # Errors
+///
+/// Returns a SchemaError naming `tl` for anything else, so a wrong object never reaches a field
+/// read or the part cache.
+pub fn timeline<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let class = TIMELINE.import(value.py(), MODELS_MODULE, TIMELINE_CLASS)?;
+    if value.is_instance(class)? {
+        return Ok(value.clone());
+    }
+    Err(wrong_kind(value, "tl", "a Timeline"))
 }
 
 /// Reads an int or a float as a float; an int too large for a float reads as an infinity of its

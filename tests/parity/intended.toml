@@ -1176,7 +1176,8 @@ reason = """\
   the conversions, SchemaError for a compiled clock's methods, TimelineError for a measure \
   label past 64 bits (v0.4.0: OverflowError, except for count_to_measure with measures off, \
   which returned None, a negative count, a TimeRangeError, and measure_to_count, a \
-  TimeRangeError, all three as here)"""
+  TimeRangeError, all three as here). A `tl` that is not a Timeline raises SchemaError \
+  "tl must be a Timeline" (v0.4.0: AttributeError for the first field it read)"""
 expect = { calls = [
   { error = "TimeRangeError", code = "TIME_RANGE" },
   { error = "TimeRangeError", code = "TIME_RANGE" },
@@ -1242,5 +1243,14 @@ expect = { calls = [
   { error = "SchemaError", code = "SCHEMA" },
   { value = "ValidationReport(issues=())" },
   { value = "0.5" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
   { error = "SchemaError", code = "SCHEMA" },
 ] }

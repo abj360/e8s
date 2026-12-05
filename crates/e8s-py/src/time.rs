@@ -132,9 +132,11 @@ fn in_range(name: &'static str, value: f64, what: &'static str) -> PyResult<f64>
 /// >>> compile_clock(new_timeline(TimelineMode.COUNTS, 120.0)).count_at(4.0)
 /// 8.0
 #[pyfunction]
-fn compile_clock(tl: &Bound<'_, PyAny>) -> PyResult<PyCompiledClock> {
+fn compile_clock(
+    #[pyo3(from_py_with = read::timeline)] tl: Bound<'_, PyAny>,
+) -> PyResult<PyCompiledClock> {
     Ok(PyCompiledClock {
-        clock: clock_of(tl)?,
+        clock: clock_of(&tl)?,
     })
 }
 
@@ -146,9 +148,12 @@ fn compile_clock(tl: &Bound<'_, PyAny>) -> PyResult<PyCompiledClock> {
 /// >>> tempo_at(Timeline(mode=TimelineMode.COUNTS, tempos=(ramp,)), 15.0)
 /// 75.0
 #[pyfunction]
-fn tempo_at(tl: &Bound<'_, PyAny>, #[pyo3(from_py_with = read::count)] c: f64) -> PyResult<f64> {
+fn tempo_at(
+    #[pyo3(from_py_with = read::timeline)] tl: Bound<'_, PyAny>,
+    #[pyo3(from_py_with = read::count)] c: f64,
+) -> PyResult<f64> {
     let c = in_range("tempo_at", c, COUNTS)?;
-    let clock = clock_of(tl)?;
+    let clock = clock_of(&tl)?;
     guard("tempo_at", || Ok(clock.tempo_at(c)))
 }
 
@@ -163,11 +168,11 @@ fn tempo_at(tl: &Bound<'_, PyAny>, #[pyo3(from_py_with = read::count)] c: f64) -
 /// 4.0
 #[pyfunction]
 fn count_to_seconds(
-    tl: &Bound<'_, PyAny>,
+    #[pyo3(from_py_with = read::timeline)] tl: Bound<'_, PyAny>,
     #[pyo3(from_py_with = read::count)] c: f64,
 ) -> PyResult<f64> {
     let c = in_range("count_to_seconds", c, COUNTS)?;
-    let clock = clock_of(tl)?;
+    let clock = clock_of(&tl)?;
     guard("count_to_seconds", || Ok(clock.seconds_at(c)))
 }
 
@@ -180,11 +185,11 @@ fn count_to_seconds(
 /// 8.0
 #[pyfunction]
 fn seconds_to_count(
-    tl: &Bound<'_, PyAny>,
+    #[pyo3(from_py_with = read::timeline)] tl: Bound<'_, PyAny>,
     #[pyo3(from_py_with = read::seconds)] s: f64,
 ) -> PyResult<f64> {
     let s = in_range("seconds_to_count", s, SECONDS)?;
-    let clock = clock_of(tl)?;
+    let clock = clock_of(&tl)?;
     guard("seconds_to_count", || Ok(clock.count_at(s)))
 }
 
@@ -197,11 +202,11 @@ fn seconds_to_count(
 /// 0.5
 #[pyfunction]
 fn seconds_per_count(
-    tl: &Bound<'_, PyAny>,
+    #[pyo3(from_py_with = read::timeline)] tl: Bound<'_, PyAny>,
     #[pyo3(from_py_with = read::count)] c: f64,
 ) -> PyResult<f64> {
     let c = in_range("seconds_per_count", c, COUNTS)?;
-    let clock = clock_of(tl)?;
+    let clock = clock_of(&tl)?;
     guard("seconds_per_count", || {
         core_clock::seconds_per_count(&clock, c)
     })
@@ -216,15 +221,15 @@ fn seconds_per_count(
 /// 'count 130, 1:05.0, 120 cpm'
 #[pyfunction]
 fn describe_count(
-    tl: &Bound<'_, PyAny>,
+    #[pyo3(from_py_with = read::timeline)] tl: Bound<'_, PyAny>,
     #[pyo3(from_py_with = read::count)] c: f64,
 ) -> PyResult<String> {
     if c.is_nan() {
         guard("describe_count", || require_finite(COUNTS, c))?;
     }
-    let measure = measures::label_at(tl, c)?.map(|label| label.measure.to_string());
+    let measure = measures::label_at(&tl, c)?.map(|label| label.measure.to_string());
     let c = in_range("describe_count", c, COUNTS)?;
-    let clock = clock_of(tl)?;
+    let clock = clock_of(&tl)?;
     guard("describe_count", || {
         core_describe::describe_count(&clock, c, measure.as_deref())
     })
@@ -258,13 +263,13 @@ fn batch<'py>(
 /// [1.0, 4.0]
 #[pyfunction]
 fn count_to_seconds_batch<'py>(
-    tl: &Bound<'py, PyAny>,
+    #[pyo3(from_py_with = read::timeline)] tl: Bound<'py, PyAny>,
     counts: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     read::with_numbers(counts, COUNTS, |counts| {
         batch(
             "count_to_seconds_batch",
-            tl,
+            &tl,
             counts,
             COUNTS,
             core_clock::count_to_seconds_batch,
@@ -282,13 +287,13 @@ fn count_to_seconds_batch<'py>(
 /// [2.0, 8.0]
 #[pyfunction]
 fn seconds_to_count_batch<'py>(
-    tl: &Bound<'py, PyAny>,
+    #[pyo3(from_py_with = read::timeline)] tl: Bound<'py, PyAny>,
     seconds: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     read::with_numbers(seconds, SECONDS, |seconds| {
         batch(
             "seconds_to_count_batch",
-            tl,
+            &tl,
             seconds,
             SECONDS,
             core_clock::seconds_to_count_batch,

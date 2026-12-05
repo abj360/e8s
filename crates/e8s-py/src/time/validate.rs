@@ -104,9 +104,11 @@ fn findings(part: &Bound<'_, PyAny>) -> PyResult<Vec<Issue>> {
 /// >>> validate_timeline(new_timeline(TimelineMode.COUNTS, 120.0)).ok
 /// True
 #[pyfunction]
-fn validate_timeline<'py>(tl: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+fn validate_timeline<'py>(
+    #[pyo3(from_py_with = read::timeline)] tl: Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
     let py = tl.py();
-    let issues = FINDINGS.get_or_insert_with(tl, findings)?;
+    let issues = FINDINGS.get_or_insert_with(&tl, findings)?;
     let validation = loaded(py, VALIDATION_MODULE)?;
     let issue_class = validation.getattr(intern!(py, "ValidationIssue"))?;
     let mut built = Vec::with_capacity(issues.len());

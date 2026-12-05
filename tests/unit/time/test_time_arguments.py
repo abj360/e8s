@@ -12,10 +12,13 @@ Contains:
         built without its model's checks whose fields have the wrong types with SchemaError
     test_regression_unchecked_mode_hint_names_the_modes: a mode that is not text gets the hint
         that names counts, seconds and cues, as an unknown text mode does
+    test_regression_time_functions_refuse_a_non_timeline: refuses a `tl` that is not a Timeline
+        with one SchemaError, never AttributeError or the part cache's message
 """
 
 import math
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -137,3 +140,35 @@ def test_regression_unchecked_mode_hint_names_the_modes(
         read(_unchecked(mode=mode))
     assert raised.value.hint == "use a TimelineMode: counts, seconds or cues"
     assert raised.value.message == f"timeline mode {mode!r} is not counts, seconds or cues"
+
+
+class _Plain:
+    """Stands in for an object that has none of a Timeline's fields."""
+
+
+NON_TIMELINES = (5, None, "counts", {"mode": "counts"}, _Plain(), SimpleNamespace(mode="counts"))
+# Any: each call passes a deliberately mistyped timeline.
+TIMELINE_CALLS: dict[str, Callable[[Any], object]] = {
+    "compile_clock": core_time.compile_clock,
+    "tempo_at": lambda tl: tempo_at(tl, 1.0),
+    "count_to_seconds": lambda tl: count_to_seconds(tl, 1.0),
+    "seconds_to_count": lambda tl: seconds_to_count(tl, 1.0),
+    "seconds_per_count": lambda tl: seconds_per_count(tl, 1.0),
+    "describe_count": lambda tl: describe_count(tl, 1.0),
+    "count_to_seconds_batch": lambda tl: core_time.count_to_seconds_batch(tl, [1.0]),
+    "seconds_to_count_batch": lambda tl: core_time.seconds_to_count_batch(tl, [1.0]),
+    "count_to_measure": lambda tl: count_to_measure(tl, 1.0),
+    "measure_to_count": lambda tl: measure_to_count(tl, 2),
+    "validate_timeline": validate_timeline,
+}
+
+
+@pytest.mark.parametrize("name", sorted(TIMELINE_CALLS))
+def test_regression_time_functions_refuse_a_non_timeline(name: str) -> None:
+    for value in NON_TIMELINES:
+        with pytest.raises(SchemaError) as raised:
+            TIMELINE_CALLS[name](value)
+        found = type(value).__name__
+        assert raised.value.message == f"tl must be a Timeline, got {found}", value
+        assert raised.value.hint == "pass a Timeline"
+        assert raised.value.context == {"field": "tl", "type": found}
