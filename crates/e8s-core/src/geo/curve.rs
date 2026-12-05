@@ -138,6 +138,10 @@ pub struct Curve {
     pub(super) kind: Kind,
     pub(super) depth: u32,
     pub(super) closed: bool,
+    /// How many arc lengths `breaks` gathers before it drops repeats, saturating at
+    /// `usize::MAX`: computed from the parts' counts when the curve is built, so a join that
+    /// reuses one part at every level is measured without walking its uses.
+    pub(super) break_count: usize,
     pub(super) shape: Shape,
 }
 

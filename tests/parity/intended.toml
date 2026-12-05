@@ -1079,3 +1079,18 @@ code = "GEOMETRY"
 hint = "stop reusing one join as several parts of the next, or join copies"
 cap = 100000
 distinct = 128
+
+[[case]]
+name = "geo.break_count_cap"
+reason = """\
+  a curve's breaks (which to_polyline and path compiling read) gather at most \
+  MAX_CURVE_BREAKS = 16,777,216 arc lengths, counted from the parts when the curve is built; \
+  past that, GeometryError is raised before any list is built. A join that reuses one part at \
+  each level doubles its count per level: v0.4.0 listed every use, 2**63 for this 63-level \
+  join, and never finished"""
+
+[[case.expect.refused]]
+error = "GeometryError"
+code = "GEOMETRY"
+hint = "join fewer or smaller curves, and stop reusing one join as several parts of the next"
+cap = 16777216

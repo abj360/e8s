@@ -5,22 +5,42 @@
 //! instead of aborting the process.
 //!
 //! Contains:
+//!     MAX_CURVE_BREAKS: bounds the arc lengths one curve's breaks gather
+//!     BREAKS_HINT: the hint of the error for a curve past MAX_CURVE_BREAKS
 //!     Curve.breaks(): returns the arc lengths where the curve's pieces meet
 
 use super::alloc::{collect, extend, reserve};
 use super::curve::{BREAK_MERGE_TOL_M, Curve, Shape};
+use super::errors::require_geometry_size;
 use super::numeric::{linspace_value, unique_sorted};
 use crate::base::CoreResult;
 
 const BREAKS_WHAT: &str = "break arc lengths";
+/// Bounds the arc lengths one curve's breaks gather before repeats are dropped. A polyline of
+/// a million points has a million; this cap holds 16 of them joined. At the cap the list takes
+/// about 2 s and 170 MiB (measured 2026-12-04, macOS arm64), and a join that reuses one part
+/// at each of 22 levels reaches it.
+pub const MAX_CURVE_BREAKS: usize = 1 << 24;
+/// The hint of the error for a curve past `MAX_CURVE_BREAKS`.
+pub const BREAKS_HINT: &str =
+    "join fewer or smaller curves, and stop reusing one join as several parts of the next";
+
+/// Refuses a curve whose breaks gather more than `MAX_CURVE_BREAKS` arc lengths.
+fn require_break_count(count: usize) -> CoreResult<()> {
+    let requested = i64::try_from(count).unwrap_or(i64::MAX);
+    let cap = i64::try_from(MAX_CURVE_BREAKS).unwrap_or(i64::MAX);
+    require_geometry_size(requested, cap, BREAKS_WHAT, Some(BREAKS_HINT))
+}
 
 impl Curve {
     /// Returns the arc lengths where the curve's pieces meet, from 0 to the length.
     ///
     /// # Errors
     ///
-    /// Returns the out-of-memory error when a list of arc lengths cannot grow.
+    /// Returns a GeometryError, before any list is built, when the curve gathers more than
+    /// `MAX_CURVE_BREAKS` arc lengths, and the out-of-memory error when a list cannot grow.
     pub fn breaks(&self) -> CoreResult<Vec<f64>> {
+        require_break_count(self.break_count)?;
         match &self.shape {
             Shape::Polyline { cumulative, .. } => collect(cumulative.iter().copied(), BREAKS_WHAT),
             Shape::Sampled { table, pieces, .. } if *pieces > 0 => {
@@ -105,6 +125,51 @@ mod tests {
             unreachable!("a break list over the test limit was built");
         };
         assert!(err.is_out_of_memory());
+        Ok(())
+    }
+
+    #[test]
+    fn a_join_past_the_break_cap_is_refused_before_any_list_is_built() -> CoreResult<()> {
+        let join = doubling_join(63)?;
+        assert_eq!(join.break_count, usize::MAX);
+        let Err(err) = join.breaks() else {
+            unreachable!("a join past the break cap listed its breaks");
+        };
+        assert!(!err.is_out_of_memory(), "{err}");
+        assert_eq!(err.kind(), crate::base::ErrorKind::Geometry);
+        assert_eq!(err.hint(), BREAKS_HINT);
+        Ok(())
+    }
+
+    #[test]
+    fn a_count_at_the_cap_is_listed_and_one_past_it_is_refused() -> CoreResult<()> {
+        let segment = Curve::segment([0.0, 0.0], [1.0, 0.0])?;
+        let at_cap = Curve {
+            break_count: MAX_CURVE_BREAKS,
+            ..segment.clone()
+        };
+        assert_eq!(at_cap.breaks()?, [0.0, 1.0]);
+        let past = Curve {
+            break_count: MAX_CURVE_BREAKS + 1,
+            ..segment
+        };
+        assert!(
+            past.breaks()
+                .is_err_and(|err| err.kind() == crate::base::ErrorKind::Geometry)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn break_counts_bound_every_shape_s_list() -> CoreResult<()> {
+        let trim = Curve::trimmed(ring()?, 2.5, 0.5)?;
+        for curve in [
+            doubling_join(3)?,
+            trim,
+            Curve::circle([0.0, 0.0], 1.0, 0.0, true)?,
+        ] {
+            assert!(curve.breaks()?.len() <= curve.break_count);
+        }
         Ok(())
     }
 

@@ -19,6 +19,7 @@ Contains:
     MAX_BEZIER_DEGREE: bounds the degree of one Bézier curve
     BREAK_MERGE_TOL_M: how close to a trim end an inner break is merged away
     MAX_CURVE_DEPTH: bounds how deep joins and trims of curves nest
+    MAX_CURVE_BREAKS: bounds the arc lengths one curve's breaks gather
     svg_subpaths(): parses SVG path data into subpath records
     svg_piece_points(): returns a parsed piece's points at parameters 0..1
     sample_stroke(): samples each subpath of one stroke into an array of points
@@ -75,6 +76,7 @@ __all__ = [
     "INITIAL_SPLITS",
     "KNOT_FLOOR",
     "MAX_BEZIER_DEGREE",
+    "MAX_CURVE_BREAKS",
     "MAX_CURVE_DEPTH",
     "MAX_FONT_BYTES",
     "MAX_GLYPH_PIECES",
@@ -147,6 +149,7 @@ DERIVATIVE_STEP: float
 KNOT_FLOOR: float
 BREAK_MERGE_TOL_M: float
 MAX_CURVE_DEPTH: int
+MAX_CURVE_BREAKS: int
 MAX_LAYOUT_CHARS: int
 MAX_LAYOUT_EXTENT_M: float
 MAX_LAYOUT_PIECES: int

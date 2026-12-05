@@ -31,6 +31,10 @@ use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 
 const FULL_TURN_RAD: f64 = 2.0 * std::f64::consts::PI;
 const MIN_POINTS: usize = 2;
+/// The breaks of a curve of one piece: its start and its length.
+const ONE_PIECE_BREAKS: usize = 2;
+/// The two ends a trim adds to its base's breaks.
+const TRIM_ENDS: usize = 2;
 const VERTICES_WHAT: &str = "polyline vertices";
 const OFFSETS_WHAT: &str = "part offsets";
 
@@ -74,10 +78,16 @@ fn sampled(
     pieces: usize,
 ) -> CoreResult<Curve> {
     let table = Table::build(&native, samples)?;
+    let break_count = if pieces > 0 {
+        pieces.saturating_add(1)
+    } else {
+        ONE_PIECE_BREAKS
+    };
     Ok(Curve {
         kind,
         depth: 0,
         closed,
+        break_count,
         shape: Shape::Sampled {
             native,
             table,
@@ -98,6 +108,7 @@ impl Curve {
             kind: Kind::Segment,
             depth: 0,
             closed: false,
+            break_count: ONE_PIECE_BREAKS,
             shape: Shape::Segment {
                 a,
                 b,
@@ -130,6 +141,7 @@ impl Curve {
             kind: Kind::Polyline,
             depth: 0,
             closed,
+            break_count: cumulative.len(),
             shape: Shape::Polyline {
                 xs,
                 ys,
@@ -151,6 +163,7 @@ impl Curve {
             kind: Kind::Arc,
             depth: 0,
             closed: false,
+            break_count: ONE_PIECE_BREAKS,
             shape: Shape::CircularArc {
                 center: point("center", center)?,
                 radius,
@@ -172,6 +185,7 @@ impl Curve {
             kind: Kind::Circle,
             depth: 0,
             closed: true,
+            break_count: ONE_PIECE_BREAKS,
             shape: Shape::Circle {
                 center: point("center", center)?,
                 radius,
@@ -334,10 +348,14 @@ impl Curve {
             total += part.length()?;
             push(&mut offsets, total, OFFSETS_WHAT)?;
         }
+        let break_count = parts.iter().fold(offsets.len(), |count, part| {
+            count.saturating_add(part.break_count)
+        });
         Ok(Self {
             kind: Kind::Composite,
             depth,
             closed,
+            break_count,
             shape: Shape::Composite { parts, offsets },
         })
     }
@@ -353,6 +371,7 @@ impl Curve {
             kind: Kind::Trimmed,
             depth: nested_depth([base.depth])?,
             closed: false,
+            break_count: base.break_count.saturating_add(TRIM_ENDS),
             shape: Shape::Trimmed {
                 base,
                 s0: reject_nan("s0", s0)?,

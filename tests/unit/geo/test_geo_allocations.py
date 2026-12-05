@@ -20,6 +20,8 @@ Contains:
         layout, claiming 2**62 items, are read fallibly and raise MemoryError
     test_argument_lists_refuse_text_as_a_list: a str passed where one of those lists belongs
         raises TypeError
+    test_regression_a_join_past_the_break_cap_raises_geometry_error: a join that reuses one part
+        at each of 22 levels is refused before its break list is built
 """
 
 from collections.abc import Callable, Iterator, Sequence
@@ -30,9 +32,9 @@ import numpy.typing as npt
 import pytest
 
 from e8s._core import geo
-from e8s.core.errors import E8sError
+from e8s.core.errors import E8sError, GeometryError
 from e8s.geo.curve_base import CurveBase
-from e8s.geo.curves import Segment
+from e8s.geo.curves import CompositeCurve, Polyline, Segment
 from e8s.geo.svg import LinePiece
 from e8s.geo.svg import Subpath as ParsedSubpath
 
@@ -209,3 +211,22 @@ def test_argument_lists_refuse_text_as_a_list(argument: str) -> None:
     """Refuses a str where a list belongs with TypeError, as the extraction before did."""
     with pytest.raises(TypeError, match="str"):
         TEXT_ARGUMENTS[argument]()
+
+
+BREAK_CAP_DOUBLINGS = 22
+
+
+def test_regression_a_join_past_the_break_cap_raises_geometry_error() -> None:
+    """Refuses at once a join whose breaks would gather 29,360,125 arc lengths, over the cap.
+
+    It reuses one ring at each of 22 levels. Before the cap, the list took 3.4 s and 240 MiB,
+    and then the stations failed the polyline point cap.
+    """
+    ring = Polyline(points=((0, 0), (1, 0), (1, 1)), closed=True)
+    root: Polyline | CompositeCurve = ring
+    for _ in range(BREAK_CAP_DOUBLINGS):
+        root = CompositeCurve.model_construct(parts=(root, root), closed=False)
+    with pytest.raises(GeometryError) as raised:
+        root.to_polyline(0.01)
+    assert raised.value.context["what"] == "break arc lengths"
+    assert raised.value.context["cap"] == geo.MAX_CURVE_BREAKS
