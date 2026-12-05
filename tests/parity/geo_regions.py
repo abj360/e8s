@@ -22,6 +22,8 @@ Contains:
     region_validity_step_cap(): records region() on a star whose check passes the step cap
     region_validity_timed(), region_model_timed(), region_area_timed(), region_covers_timed():
         the same work at sizes where speed shows
+    region_spiky_stars_timed(): builds regions from random stars of 1,024 to 10,000 spikes, whose
+        spikes' boxes overlap near the centre
     REGION_CASES: the cases above
 """
 
@@ -46,6 +48,7 @@ TIMED_SIZES = (4, 16, 64, 256, 1024, 10_000)
 TIMED_REPEATS = 20
 COVER_POINTS = 4_000
 CAPPED_SPIKES = 40_000
+SPIKY_SIZES = (1_024, 4_096, 10_000)
 
 type Ring = list[tuple[float, float]]
 type Polygon = tuple[Ring, list[Ring]]
@@ -452,6 +455,23 @@ def region_covers_timed(e8s: ModuleType) -> Mapping[str, Output]:
     return {"locations": np.concatenate(found)}
 
 
+def region_spiky_stars_timed(e8s: ModuleType) -> Mapping[str, Output]:
+    """Builds regions from random stars of 1,024, 4,096 and 10,000 spikes, radii 1 to 6 m.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The vertex count of each region built.
+    """
+    rng = random.Random(SEED)
+    shells = [
+        np.asarray(_star(rng, n, (0.0, 0.0), (1.0, 6.0)), dtype=np.float64) for n in SPIKY_SIZES
+    ]
+    counts: list[JsonValue] = [len(e8s.region(shell).exterior.coords) for shell in shells]
+    return {"counts": counts}
+
+
 REGION_CASES = (
     Case(area="geo", name="region_verdicts", run=region_verdicts),
     Case(area="geo", name="region_model_verdicts", run=region_model_verdicts),
@@ -469,4 +489,5 @@ REGION_CASES = (
     Case(area="geo", name="region_model_timed", run=region_model_timed, timed=True),
     Case(area="geo", name="region_area_timed", run=region_area_timed, timed=True),
     Case(area="geo", name="region_covers_timed", run=region_covers_timed, timed=True),
+    Case(area="geo", name="region_spiky_stars_timed", run=region_spiky_stars_timed, timed=True),
 )

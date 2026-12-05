@@ -225,7 +225,12 @@ def test_region_validity_matches_v040(parity_area: Callable[[str], AreaRun]) -> 
     assert vars(regions)["polygon_defect"] is geo.polygon_defect
     run = parity_area("geo")
     _passed(run, "region_verdicts")
-    for case in ("region_model_verdicts", "region_validity_timed", "region_model_timed"):
+    for case in (
+        "region_model_verdicts",
+        "region_validity_timed",
+        "region_model_timed",
+        "region_spiky_stars_timed",
+    ):
         _matched(run, case)
 
 
