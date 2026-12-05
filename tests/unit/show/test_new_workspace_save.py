@@ -24,8 +24,7 @@ Contains:
 
 import gc
 import json
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -38,17 +37,15 @@ from e8s.show.changes import apply_change
 from e8s.show.collab_models import PlacementOp
 from e8s.show.decode_cache import DecodeCache
 from e8s.show.documents import encode_show
-from e8s.show.file_backend import OBJECT_DIR, FileBackend
 from e8s.show.file_repository import FileRepository
 from e8s.show.fsck import fsck
-from e8s.show.integrity import LazyBlobs
 from e8s.show.models import Show
 from e8s.show.show_io import load_show, save_show
 from e8s.show.workspace import open_workspace
-from tests.fixtures.fsck_repos import show_path
 from tests.fixtures.generators import seeded_show
 from tests.fixtures.layout1 import layout1_documents, upgraded_copy
 from tests.fixtures.legacy_v020 import V020_FIXTURE, v020_expected
+from tests.fixtures.reopened_saves import blob_reads, damage_blob, moved_spot
 
 AT = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
 STEP = timedelta(minutes=1)
@@ -90,29 +87,6 @@ def _one_spot_edit(show: Show) -> Show:
         set_id=SetId(edited_set.id), placement=stored.replace(x=stored.x + MOVED_BY_M)
     )
     return apply_change(show, [moved], force=True)
-
-
-def _edited_set_seven(show: Show) -> Show:
-    """Moves the first spot of EDITED_SET, so the save changes EDITED_DOC alone."""
-    spot = show.cast.ids()[0]
-    stored = next(p for p in show.set(EDITED_SET).placements if p.entity == spot)
-    moved = PlacementOp(set_id=SetId(EDITED_SET), placement=stored.replace(x=-42.0))
-    return apply_change(show, [moved], force=True)
-
-
-@contextmanager
-def _blob_reads(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
-    """Records each blob digest a FileBackend reads."""
-    digests: list[str] = []
-    blob = FileBackend.blob
-
-    def counting_blob(self: FileBackend, show_id: str, digest: str) -> bytes:
-        digests.append(digest)
-        return blob(self, show_id, digest)
-
-    with monkeypatch.context() as patched:
-        patched.setattr(FileBackend, "blob", counting_blob)
-        yield digests
 
 
 def _store_seeded(root: Path, spots: int = SPOTS, sets: int = SETS) -> str:
@@ -191,12 +165,12 @@ def test_regression_new_workspace_save_decodes_only_changed_documents(
     reopened = FileRepository(tmp_path)
     loading = open_workspace(reopened, SHOW_ID)
     loaded = load_show(loading)
-    edited = _edited_set_seven(loaded)
+    edited = moved_spot(loaded, EDITED_SET)
     del loaded, loading
     gc.collect()
     saving = open_workspace(reopened, SHOW_ID)
     before = reopened._decode_cache.misses
-    with _blob_reads(monkeypatch) as reads:
+    with blob_reads(monkeypatch) as reads:
         saved = save_show(saving, edited, AT + STEP)
     decoded = reopened._decode_cache.misses - before + saving._decode_cache.misses
     assert saved.changed == (EDITED_DOC,)
@@ -242,25 +216,16 @@ def test_regression_new_workspace_save_after_every_show_is_dropped_decodes_cold(
     assert cache.seeded_nbytes == 0
 
 
-def _damage(root: Path, repo: FileRepository, revision: str, path: str) -> None:
-    """Overwrites the stored blob of one document with bytes that do not hash to its digest."""
-    stored = repo.documents(SHOW_ID, revision)
-    assert isinstance(stored, LazyBlobs)
-    damaged = show_path(root, SHOW_ID) / OBJECT_DIR / stored.digests[path]
-    damaged.chmod(0o600)
-    damaged.write_bytes(b"{}")
-
-
 def test_new_workspace_save_after_load_does_not_read_unchanged_documents_again(
     tmp_path: Path,
 ) -> None:
     head = _store_seeded(tmp_path)
     repo = FileRepository(tmp_path)
     loading = open_workspace(repo, SHOW_ID)
-    edited = _edited_set_seven(load_show(loading))
+    edited = moved_spot(load_show(loading), EDITED_SET)
     del loading
     gc.collect()
-    _damage(tmp_path, repo, head, UNCHANGED_DOC)
+    damage_blob(tmp_path, repo, SHOW_ID, head, UNCHANGED_DOC)
     saved = save_show(open_workspace(repo, SHOW_ID), edited, AT + STEP)
     assert saved.changed == (EDITED_DOC,)
     assert not fsck(tmp_path, at=AT + 2 * STEP).ok
