@@ -5,27 +5,91 @@ test_regions_core.py --- tests the region validity, area and point location the 
 computes
 
 Contains:
+    test_regression_invalid_region_is_refused_without_shapely: refuses a bow-tie Region and
+        region() with v0.4.0's errors while Shapely's validity check is unavailable
+    test_regression_region_rejects_nan_with_schema_error: refuses a NaN outline coordinate with
+        SchemaError, where v0.4.0 raised GeometryError
+    test_region_keeps_infinite_coordinates_as_geometry_error: refuses an infinite coordinate
+        with v0.4.0's GeometryError and message
+    test_regression_region_decides_overflowing_orientations_exactly: accepts and refuses
+        outlines past 1e154 m, or 32 orders of magnitude wide, by their exact geometry, where
+        v0.4.0's rounded orientations did not, and names the defect when GEOS finds none
     test_polygon_defect_names_each_rule_as_geos: names every defect class as GEOS does
+    test_regression_holes_of_one_or_two_points_keep_shapely_message: refuses a hole of one or
+        two points with the message Shapely's ring constructor gave
     test_locate_points_puts_edges_vertices_and_holes_as_geos: puts vertices and edges on the
         boundary and hole interiors outside, as GEOS covers and contains do
     test_area_matches_shapely: measures polygons with holes and signed rings as Shapely does
+    test_region_validity_comes_from_the_core: serves region()'s check and its step cap from the
+        core
+    test_regression_validity_refuses_past_its_step_cap_with_geometry_error: refuses a random
+        star of 40,000 spikes, which GEOS checked in about 4 s, naming the cap
 """
 
 import math
 from collections.abc import Sequence
 
 import numpy as np
+import pytest
 import shapely
 import shapely.validation
 
 from e8s._core import geo
+from e8s.core.errors import GeometryError, SchemaError
+from e8s.core.types import Region
+from e8s.geo import regions
+from e8s.geo.regions import region
 
 BOW_TIE = ((0.0, 0.0), (2.0, 2.0), (2.0, 0.0), (0.0, 2.0))
 SQUARE = ((0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0))
 HOLE = ((1.0, 1.0), (2.0, 1.0), (2.0, 2.0), (1.0, 2.0))
+REGION_MESSAGE = "a region must be a simple ring: no self-crossing, holes inside"
+LINEARRING_MESSAGE = "A linearring requires at least 4 coordinates."
+CAPPED_SPIKES = 40_000
+CAPPED_SEED = 7
+OVERFLOWING_TRIANGLE = ((4e300, 3e300), (2e300, 1e300), (0.0, 0.0))
+WIDE_SPIKE = ((1.0, 4e150), (4e150, 1.0), (2e150, 2e150), (1e150, 1e150))
+OVERFLOWING_CROSSING = ((1e300, 2e300), (1.0, 1e300), (4e300, 1e300), (3e300, 1.0))
 
 type Ring = Sequence[tuple[float, float]]
 type Polygon = tuple[Ring, list[Ring]]
+
+
+def test_regression_invalid_region_is_refused_without_shapely(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unavailable(*_: object, **__: object) -> bool:
+        raise AssertionError("shapely validity was called")
+
+    monkeypatch.setattr(shapely, "is_valid", unavailable)
+    monkeypatch.setattr(shapely.Polygon, "is_valid", property(unavailable))
+    with pytest.raises(SchemaError) as refused:
+        Region(exterior=BOW_TIE)
+    assert refused.value.code.value == "SCHEMA"
+    assert REGION_MESSAGE in str(refused.value)
+    assert Region(exterior=SQUARE, holes=(HOLE,)).holes == (HOLE,)
+    assert region(SQUARE).area == 16.0
+    with pytest.raises(GeometryError, match=r"^GEOMETRY: Self-intersection\[1 1\]"):
+        region(BOW_TIE)
+
+
+def test_regression_region_rejects_nan_with_schema_error() -> None:
+    with pytest.raises(SchemaError, match="nan"):
+        region([(0.0, 0.0), (math.nan, 0.0), (1.0, 1.0)])
+
+
+def test_region_keeps_infinite_coordinates_as_geometry_error() -> None:
+    with pytest.raises(GeometryError, match=r"Invalid Coordinate\[inf 0\]"):
+        region([(0.0, 0.0), (math.inf, 0.0), (1.0, 1.0)])
+
+
+def test_regression_region_decides_overflowing_orientations_exactly() -> None:
+    for valid in (OVERFLOWING_TRIANGLE, WIDE_SPIKE):
+        assert not shapely.Polygon(valid).is_valid
+        assert region(valid).exterior.coords[0] == valid[0]
+    assert shapely.Polygon(OVERFLOWING_CROSSING).is_valid
+    with pytest.raises(GeometryError, match=r"^GEOMETRY: Self-intersection \(hint"):
+        region(OVERFLOWING_CROSSING)
 
 
 def test_polygon_defect_names_each_rule_as_geos() -> None:
@@ -43,6 +107,15 @@ def test_polygon_defect_names_each_rule_as_geos() -> None:
         assert geo.polygon_defect(shell, holes) == defect
         reason = shapely.validation.explain_validity(shapely.Polygon(shell, holes))
         assert reason.startswith(defect or "Valid Geometry")
+
+
+def test_regression_holes_of_one_or_two_points_keep_shapely_message() -> None:
+    for hole in (((1.0, 1.0),), ((1.0, 1.0), (2.0, 2.0))):
+        with pytest.raises(SchemaError, match=LINEARRING_MESSAGE):
+            Region(exterior=SQUARE, holes=(hole,))
+    assert Region(exterior=SQUARE, holes=((),)).holes == ((),)
+    with pytest.raises(SchemaError, match=REGION_MESSAGE):
+        Region(exterior=SQUARE, holes=(((1.0, 1.0), (2.0, 2.0), (1.0, 1.0)),))
 
 
 def test_locate_points_puts_edges_vertices_and_holes_as_geos() -> None:
@@ -64,3 +137,19 @@ def test_area_matches_shapely() -> None:
         assert geo.polygon_area(shell, holes) == shapely.Polygon(shell, holes).area
     assert geo.ring_signed_area(SQUARE) == 16.0
     assert geo.ring_signed_area(SQUARE[::-1]) == -16.0
+
+
+def test_region_validity_comes_from_the_core() -> None:
+    assert geo.MAX_VALIDITY_STEPS == 2**28
+    assert vars(regions)["polygon_defect"] is geo.polygon_defect
+
+
+@pytest.mark.slow
+def test_regression_validity_refuses_past_its_step_cap_with_geometry_error() -> None:
+    rng = np.random.default_rng(CAPPED_SEED)
+    angles = np.sort(rng.uniform(0.0, 2 * math.pi, CAPPED_SPIKES))
+    radii = rng.uniform(1.0, 6.0, CAPPED_SPIKES)
+    star = np.column_stack((radii * np.cos(angles), radii * np.sin(angles)))
+    with pytest.raises(GeometryError, match="steps") as refused:
+        region(star)
+    assert refused.value.context == {"cap": geo.MAX_VALIDITY_STEPS}

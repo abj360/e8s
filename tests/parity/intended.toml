@@ -1118,3 +1118,38 @@ reason = """\
 [case.expect.breaks]
 error = "GeometryError"
 code = "GEOMETRY"
+
+[[case]]
+name = "geo.region_non_finite"
+reason = """\
+  region() refuses an outline with a NaN coordinate with SchemaError at the core boundary, \
+  as every core function refuses NaN; v0.4.0 built the polygon and raised GeometryError \
+  'Invalid Coordinate[nan 0]'. An infinite coordinate still raises v0.4.0's GeometryError and \
+  message"""
+[case.expect]
+nan = "SchemaError:SCHEMA"
+inf = "GeometryError:GEOMETRY"
+nan_and_crossing = "SchemaError:SCHEMA"
+
+[[case]]
+name = "geo.region_orientation_overflow"
+reason = """\
+  region() and Region decide validity with exact orientations. v0.4.0 asked GEOS, whose \
+  double-double orientations overflow for coordinates past about 1e154 m and round when one \
+  orientation mixes coordinates more than about 32 orders of magnitude apart: it refused these \
+  valid triangles and this spike as self-intersecting and accepted this crossing outline. Where \
+  GEOS finds nothing wrong, the GeometryError message is the core's name of the defect, \
+  'Self-intersection', with no location. Outlines within 1e154 m and 32 orders of magnitude \
+  get v0.4.0's verdicts, messages included, and GEOS's underflow (sides under about 1e-154 m \
+  count as collinear) is kept"""
+expect = { verdicts = ["ok", "ok", "ok", "ok", "ok", "GeometryError:GEOMETRY"] }
+
+[[case]]
+name = "geo.region_validity_step_cap"
+reason = """\
+  checking an outline's validity spends at most MAX_VALIDITY_STEPS = 268,435,456 box tests \
+  and segment pairs, so input built to need quadratic work ends in about 2 s with \
+  GeometryError instead of running unbounded: this random star of 40,000 spikes, whose \
+  spikes' boxes all overlap near its centre, is refused; v0.4.0 accepted it after about 4 s \
+  in GEOS. Regular polygons, spirals and combs spend a few steps per point"""
+expect = { refused = ["GeometryError:GEOMETRY", 268435456] }

@@ -27,6 +27,12 @@ Contains:
         points, curves and sets to the same places, as fast or faster, with the same errors
     test_snap_reports_match_v040: snaps, aligns and distributes to the same points with the same
         snap reports, as fast or faster
+    test_region_validity_matches_v040: accepts and refuses the seeded outlines as region() and
+        Region did, with the same messages, as fast or faster
+    test_region_rings_keep_v040_orientation_and_start: keeps the caller's start vertex and
+        direction in every ring region() returns and Region stores
+    test_region_area_and_covers_match_v040: measures areas within the value gate and locates
+        points on edges, vertices and in holes as Shapely does, as fast or faster
 """
 
 from collections.abc import Callable
@@ -41,6 +47,7 @@ from e8s.geo import (
     curve_base,
     font_strokes,
     fonts,
+    regions,
     snapping,
     svg,
     text,
@@ -212,3 +219,25 @@ def test_snap_reports_match_v040(parity_area: Callable[[str], AreaRun]) -> None:
     run = parity_area("geo")
     for case in SNAP_CASES:
         _passed(run, case)
+
+
+def test_region_validity_matches_v040(parity_area: Callable[[str], AreaRun]) -> None:
+    assert vars(regions)["polygon_defect"] is geo.polygon_defect
+    run = parity_area("geo")
+    _passed(run, "region_verdicts")
+    for case in ("region_model_verdicts", "region_validity_timed", "region_model_timed"):
+        _matched(run, case)
+
+
+def test_region_rings_keep_v040_orientation_and_start(
+    parity_area: Callable[[str], AreaRun],
+) -> None:
+    _passed(parity_area("geo"), "region_rings_keep_v040_orientation_and_start")
+
+
+def test_region_area_and_covers_match_v040(parity_area: Callable[[str], AreaRun]) -> None:
+    run = parity_area("geo")
+    for case in ("region_area", "region_area_timed"):
+        _passed(run, case)
+    for case in ("region_covers", "region_covers_timed"):
+        _matched(run, case)
