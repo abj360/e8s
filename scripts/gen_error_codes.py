@@ -217,7 +217,8 @@ def rust_raisers() -> dict[str, list[str]]:
     as reported by ValidationIssue, the class the binding builds from it.
 
     Returns:
-        raisers: Member name to the sorted names of the classes the core raises it with.
+        raisers: Member name to the sorted names of the classes the core raises or reports it
+            with.
     """
     codes = {code_variant(code): code for code in code_meanings()}
     kinds = {kind_variant(name): name for name in error_kinds()}
