@@ -45,6 +45,7 @@ from e8s.show.integrity import (
     require_valid_digests,
 )
 from e8s.show.models import Show
+from e8s.show.set_folder_checks import FolderChange, SetFolderIndex
 from e8s.show.storage import ROOT_REVISION
 from e8s.show.tree_parts import TreeParts
 
@@ -171,6 +172,7 @@ class DocumentRepository:
         self._decode_cache = DecodeCache()
         self._encode_cache = EncodeCache()
         self._decoded_bases = DecodedBases()
+        self._folder_indexes: dict[str, tuple[str, SetFolderIndex]] = {}
         self._heads: dict[str, Revision] = {}
 
     @property
@@ -277,6 +279,7 @@ class DocumentRepository:
         added: Mapping[str, bytes],
         changed: Collection[str] | None = None,
         base_revision: str | None = None,
+        folders: FolderChange | None = None,
     ) -> bool:
         """Checks a commit's trees; True when it decoded and checked the show it leaves."""
 
@@ -288,10 +291,10 @@ class DocumentRepository:
             )
 
         base = None if base_revision is None else self._decoded_bases.get(show_id, base_revision)
-        return (
-            require_valid_digests(old, new, blob, self._decode_cache, changed=changed, base=base)
-            is not None
+        checked = require_valid_digests(
+            old, new, blob, self._decode_cache, changed=changed, base=base, folders=folders
         )
+        return checked is not None
 
     def transaction(
         self,
@@ -349,13 +352,34 @@ class DocumentRepository:
             at=at,
             changed=changed,
         )
+        index = self._folder_index(show_id, expected_revision, old)
+        folders = index.change(old, new, changed)
         checked = self._require_valid_tree(
-            show_id, old, new, blobs, changed=changed, base_revision=expected_revision
+            show_id,
+            old,
+            new,
+            blobs,
+            changed=changed,
+            base_revision=expected_revision,
+            folders=folders,
         )
         self._backend.commit(show_id, revision, new, blobs)
         self._heads[show_id] = revision
         self._decoded_bases.carry(show_id, expected_revision, revision.id, is_checked=checked)
+        folders.apply()
+        self._folder_indexes[show_id] = (revision.id, index)
         return revision
+
+    def _folder_index(self, show_id: str, revision: str, tree: Mapping[str, str]) -> SetFolderIndex:
+        """Takes the set folder index of a show's tree at a revision, building it when absent.
+
+        The index is taken out while a commit uses it, so a commit that fails leaves none and a
+        commit running beside it builds its own; a landed commit puts back the moved index.
+        """
+        kept = self._folder_indexes.pop(show_id, None)
+        if kept is not None and kept[0] == revision:
+            return kept[1]
+        return SetFolderIndex.of(tree)
 
     def get_show(self, show_id: str, revision: str | None = None) -> Show:
         """Returns the whole show at a revision (default head)."""

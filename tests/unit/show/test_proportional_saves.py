@@ -13,6 +13,8 @@ Contains:
         whole-show checks in the commit check of a one-spot save
     test_regression_save_encodes_and_checks_only_the_changed_sets: counts the whole-show
         listings, document groups probed, tree migrations and form checks of a one-spot save
+    test_regression_commit_check_reads_only_the_changed_folders: counts the paths whose set keys
+        the folder checks read in the commit of a one-spot save
 """
 
 from collections import Counter
@@ -23,7 +25,15 @@ from functools import wraps
 
 import pytest
 
-from e8s.show import encode_cache, files, integrity, save_delta, show_io, storable
+from e8s.show import (
+    encode_cache,
+    files,
+    integrity,
+    save_delta,
+    set_folder_checks,
+    show_io,
+    storable,
+)
 from e8s.show.decode_cache import DecodeCache
 from e8s.show.memory_backend import InMemoryRepository
 from e8s.show.show_io import load_show, save_show
@@ -44,6 +54,8 @@ DECODES_PER_CHANGED_SET = 3
 EXTRA_DECODES = 2
 # A seeded show stores one form per group on a set, and has four groups.
 FORMS_PER_SET = 4
+# Each written, added or removed path names at most two set keys, read at most twice.
+KEY_READS_PER_CHANGED = 4
 
 
 @contextmanager
@@ -86,6 +98,7 @@ def _one_spot_save(spots: int, sets: int, monkeypatch: pytest.MonkeyPatch) -> Co
         "migration_changes": (files, "migration_changes"),
         "form_faults": (storable, "_fault"),
         "form_faults_from_base": (save_delta, "fault"),
+        "set_keys_in": (set_folder_checks, "set_keys_in"),
     }
     with _counting(monkeypatch, targets) as counts:
         saved = save_show(ws, edited, AT + STEP)
@@ -116,3 +129,12 @@ def test_regression_save_encodes_and_checks_only_the_changed_sets(
     assert counts["migration_changes"] == 0
     checked = counts["form_faults"] + counts["form_faults_from_base"]
     assert checked <= FORMS_PER_SET * counts["changed"]
+
+
+@pytest.mark.parametrize(("spots", "sets"), SIZES)
+def test_regression_commit_check_reads_only_the_changed_folders(
+    spots: int, sets: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counts = _one_spot_save(spots, sets, monkeypatch)
+    assert counts["changed"] == 1
+    assert counts["set_keys_in"] <= KEY_READS_PER_CHANGED * counts["changed"]

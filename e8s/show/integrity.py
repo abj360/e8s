@@ -30,7 +30,7 @@ from typing import Self
 from e8s.core.error_codes import ErrorCode
 from e8s.core.error_context import bounded_repr
 from e8s.core.errors import SchemaError, StorageError
-from e8s.core.ids import WINDOWS_DEVICE_NAMES, check_id, is_device_name
+from e8s.core.ids import WINDOWS_DEVICE_NAMES, is_device_name
 from e8s.show.blob_digests import blob_digest as blob_digest
 from e8s.show.commit_decode import BaseShow, decode_from_base
 from e8s.show.decode_cache import DecodeCache
@@ -49,7 +49,10 @@ from e8s.show.font_paths import require_written_fonts
 from e8s.show.migrate import require_current_show_doc
 from e8s.show.models import Show
 from e8s.show.role_documents import CAST_ROOT, require_cast_beside_roles
-from e8s.show.set_keys import PAIR_SEPARATOR, SETS_ROOT, TRANSITIONS_ROOT
+from e8s.show.set_folder_checks import FolderChange
+from e8s.show.set_folder_checks import require_distinct_folders as require_distinct_folders
+from e8s.show.set_folder_checks import require_new_set_keys as require_new_set_keys
+from e8s.show.set_keys import SETS_ROOT, TRANSITIONS_ROOT
 from e8s.show.structured import TEXT_SUFFIXES, require_structured
 from e8s.show.workspace_caches import BlobCache
 
@@ -74,9 +77,7 @@ FORBIDDEN_CHARACTER = "\\"
 CONTROL_CATEGORY = "Cc"
 REQUIRED_DOCS = (SHOW_DOC, SHEET_DOC, TIMELINE_DOC)
 DOT_SEGMENTS = ("", ".", "..")
-FOLDER_DEPTH = 3
 FORMAT_CHECKED = "format-checked"
-PAIR_SIZE = 2
 FORMAT_CATEGORY = "Cf"
 
 
@@ -268,98 +269,6 @@ def _require_no_orphans(show: Show, written: list[str]) -> None:
         )
 
 
-def _set_keys_in(path: str) -> list[str]:
-    parts = path.split("/")
-    if len(parts) <= FOLDER_DEPTH:
-        return []
-    if parts[1] == SETS_ROOT:
-        return [parts[2]]
-    if parts[1] == TRANSITIONS_ROOT:
-        return parts[2].split(PAIR_SEPARATOR)
-    return []
-
-
-def _transition_folder(path: str) -> str | None:
-    parts = path.split("/")
-    if len(parts) <= FOLDER_DEPTH or parts[1] != TRANSITIONS_ROOT:
-        return None
-    return parts[2]
-
-
-def _require_pair_folders(before: Iterable[str], written: Iterable[str]) -> None:
-    """Refuses a transition folder new to the tree that does not name exactly two set keys."""
-    stored = {_transition_folder(path) for path in before}
-    new = {_transition_folder(path) for path in written} - stored
-    for folder in sorted(folder for folder in new if folder is not None):
-        keys = folder.split(PAIR_SEPARATOR)
-        if len(keys) != PAIR_SIZE or not all(keys):
-            raise SchemaError(
-                f"transition folder {bounded_repr(folder)} does not name two set keys",
-                hint=f"store a transition's files under /{TRANSITIONS_ROOT}/"
-                f"<key a>{PAIR_SEPARATOR}<key b>/",
-                context={"folder": folder},
-            )
-
-
-def require_new_set_keys(before: Iterable[str], written: Iterable[str]) -> None:
-    """Checks every set key and transition folder a commit stores in a folder the base lacks.
-
-    Folders already stored are grandfathered, so v0.1 and v0.2 set IDs keep saving until stored IDs
-    are migrated; a new folder, however the show was built, must pass check_id.
-
-    Args:
-        before: Paths of the base revision's tree.
-        written: Paths the commit writes.
-
-    >>> require_new_set_keys(["/sets/con/set.json"], ["/sets/con/set.py", "/sets/2/set.py"])
-    >>> try:
-    ...     require_new_set_keys([], ["/sets/con/set.json"])
-    ... except SchemaError as exc:
-    ...     print(exc.context["kind"])
-    set key
-    """
-    stored = {key for path in before for key in _set_keys_in(path)}
-    _require_pair_folders(before, written)
-    for key in sorted({key for path in written for key in _set_keys_in(path)} - stored):
-        if check_id(key, kind="set key") != key:
-            raise SchemaError(
-                f"set key {key!r} is not in NFC form",
-                hint="write set keys as plain ASCII letters, digits, _ and .",
-                context={"kind": "set key", "text": key},
-            )
-
-
-def require_distinct_folders(before: Iterable[str], after: Iterable[str]) -> None:
-    """Refuses a set folder new to the tree that matches another folder ignoring case.
-
-    Folders already stored are grandfathered, since v0.2 stored set IDs differing only by case.
-
-    Args:
-        before: Paths of the base revision's tree.
-        after: Paths of the tree the commit would leave.
-
-    >>> require_distinct_folders(["/sets/1a/set.json"], ["/sets/1a/set.json", "/sets/2/set.py"])
-    >>> try:
-    ...     require_distinct_folders(["/sets/1a/set.json"], ["/sets/1a/set.json", "/sets/1A/x"])
-    ... except SchemaError as exc:
-    ...     print(exc.context["folders"])
-    ['1A', '1a']
-    """
-    stored = {key for path in before for key in _set_keys_in(path)}
-    keys = {key for path in after for key in _set_keys_in(path)}
-    folded: dict[str, set[str]] = {}
-    for key in keys:
-        folded.setdefault(key.casefold(), set()).add(key)
-    groups = [folded[key.casefold()] for key in keys - stored]
-    clashes = sorted({key for group in groups if len(group) > 1 for key in group})
-    if clashes:
-        raise SchemaError(
-            f"set folders repeat ignoring case: {', '.join(clashes)}",
-            hint="give every set a key unique ignoring case; add_set() picks a free one",
-            context={"folders": clashes},
-        )
-
-
 def require_structured_files(
     changed: Iterable[str], after: Mapping[str, str], blob: Callable[[str], bytes]
 ) -> None:
@@ -421,6 +330,7 @@ def require_valid_digests(
     *,
     changed: Collection[str] | None = None,
     base: BaseShow | None = None,
+    folders: FolderChange | None = None,
 ) -> Show | None:
     """Checks every changed path and decodes the show when any show document changed.
 
@@ -443,6 +353,8 @@ def require_valid_digests(
         base: The show a whole decode of `before` returned, with each set key's position and
             whether it is storable; the show is then assembled from it and the changed
             documents where that gives the whole decode's result, and decoded whole otherwise.
+        folders: The commit's paths over an index of the `before` tree's set and transition
+            folders, which the folder checks then read instead of scanning both trees.
 
     Returns:
         show: The decoded `after` tree, or None when no show document changed.
@@ -457,8 +369,12 @@ def require_valid_digests(
         if path in after:
             require_writable(path)
     written = [p for p in changed if p in after]
-    require_new_set_keys(before, written)
-    require_distinct_folders(before, after)
+    if folders is None:
+        require_new_set_keys(before, written)
+        require_distinct_folders(before, after)
+    else:
+        folders.require_new_set_keys(written)
+        folders.require_distinct_folders()
     require_written_fonts(written, after, blob, cache)
     require_structured_files(changed, after, blob)
     if not any(is_show_doc(p) for p in changed):
