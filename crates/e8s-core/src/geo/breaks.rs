@@ -9,13 +9,14 @@
 //!     BREAKS_HINT: the hint of the error for a curve past MAX_CURVE_BREAKS
 //!     Curve.breaks(): returns the arc lengths where the curve's pieces meet
 
-use super::alloc::{collect, extend, reserve};
+use super::alloc::{collect, extend, push, reserve};
 use super::curve::{BREAK_MERGE_TOL_M, Curve, Shape};
 use super::errors::require_geometry_size;
 use super::numeric::{linspace_value, unique_sorted};
 use crate::base::CoreResult;
 
 const BREAKS_WHAT: &str = "break arc lengths";
+const TRIM_ENDS_WHAT: &str = "nested trim ends";
 /// The values of each part's list that repeat an offset of its join: its start and its end.
 const ENDS_PER_PART: usize = 2;
 /// Bounds a curve's upper bound on the arc lengths its breaks gather in one list before
@@ -75,25 +76,48 @@ impl Curve {
                 }
                 Ok(unique_sorted(values))
             }
-            Shape::Trimmed { base, s0, s1 } => trimmed_breaks(base, *s0, *s1),
+            Shape::Trimmed { .. } => self.trimmed_breaks(),
             _ => collect([0.0, self.raw_length()].into_iter(), BREAKS_WHAT),
         }
     }
 }
 
-/// Returns the breaks of the piece of `base` from `s0` to `s1`, measured from `s0`, dropping
-/// inner breaks within `BREAK_MERGE_TOL_M` of either end; the base's list is reused in place.
-fn trimmed_breaks(base: &Curve, s0: f64, s1: f64) -> CoreResult<Vec<f64>> {
+impl Curve {
+    /// Returns the breaks of a trim, walking a chain of trims in one frame: the first base
+    /// that is not a trim lists its breaks, then each trim, innermost first, cuts the list to
+    /// its piece. However deep the trims nest, they take no more stack than one.
+    fn trimmed_breaks(&self) -> CoreResult<Vec<f64>> {
+        let mut ends = Vec::new();
+        let mut base = self;
+        while let Shape::Trimmed {
+            base: inner,
+            s0,
+            s1,
+        } = &base.shape
+        {
+            push(&mut ends, (*s0, *s1), TRIM_ENDS_WHAT)?;
+            base = inner;
+        }
+        let mut values = base.breaks()?;
+        for &(s0, s1) in ends.iter().rev() {
+            cut_to_piece(&mut values, s0, s1)?;
+        }
+        Ok(values)
+    }
+}
+
+/// Cuts a base's breaks to the piece from `s0` to `s1`, measured from `s0`, dropping inner
+/// breaks within `BREAK_MERGE_TOL_M` of either end; the list is reused in place.
+fn cut_to_piece(values: &mut Vec<f64>, s0: f64, s1: f64) -> CoreResult<()> {
     let (lo, hi) = if s1 < s0 { (s1, s0) } else { (s0, s1) };
-    let mut values = base.breaks()?;
     values.retain(|value| *value > lo + BREAK_MERGE_TOL_M && *value < hi - BREAK_MERGE_TOL_M);
-    reserve(&mut values, 2, BREAKS_WHAT)?;
+    reserve(values, 2, BREAKS_WHAT)?;
     values.extend([s0, s1]);
-    for value in &mut values {
+    for value in values.iter_mut() {
         *value = (*value - s0).abs();
     }
     values.sort_unstable_by(f64::total_cmp);
-    Ok(values)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -101,6 +125,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::super::alloc::TEST_LIMIT_BYTES;
+    use super::super::errors::MAX_CURVE_DEPTH;
     use super::*;
     use crate::base::CoreError;
 
@@ -243,6 +268,27 @@ mod tests {
             assert!(gathered(&curve)? <= curve.break_count, "{curve:?}");
             assert!(curve.breaks()?.len() <= curve.listed_count(), "{curve:?}");
         }
+        Ok(())
+    }
+
+    /// A thread stack far smaller than a recursive walk of `MAX_CURVE_DEPTH` trims needs in an
+    /// unoptimized build, yet ample for one walk that keeps one frame however deep the trims.
+    const SMALL_STACK_BYTES: usize = 32 * 1024;
+
+    #[test]
+    fn trims_nested_to_the_depth_cap_list_their_breaks_on_a_small_stack() -> CoreResult<()> {
+        let mut curve = ring()?;
+        for _ in 0..MAX_CURVE_DEPTH {
+            curve = Arc::new(Curve::trimmed(curve, 0.25, 3.0)?);
+        }
+        let expected = curve.breaks()?;
+        let listed = std::thread::Builder::new()
+            .stack_size(SMALL_STACK_BYTES)
+            .spawn(move || curve.breaks())
+            .map_err(|err| CoreError::out_of_memory(err.to_string()))?
+            .join()
+            .map_err(|_| CoreError::out_of_memory("the walk panicked"))??;
+        assert_eq!(listed, expected);
         Ok(())
     }
 
