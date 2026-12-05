@@ -51,6 +51,7 @@ SPREAD_WEIGHTS = (0.0, 0.5, 1.0)
 CAP_SHARE = 0.85
 
 
+# Any: the solvers come from the e8s module under test, which has no static type here.
 def solver(e8s: ModuleType, name: str) -> Callable[..., Any]:
     """Returns one function of the match_solve module of the e8s under test."""
     module = importlib.import_module(f"{e8s.__name__}.{SOLVER_MODULE}")
@@ -160,6 +161,7 @@ def swap_repair(e8s: ModuleType) -> Mapping[str, Output]:
     return {"columns": np.concatenate(columns), "changes": np.array(changes, dtype=np.int64)}
 
 
+# Any: SwapScore comes from the e8s module under test, which has no static type here.
 @cache
 def _timed_swaps(e8s: ModuleType) -> tuple[np.ndarray, Any]:
     rng = e8s.seeded_rng(SEED + 3)
