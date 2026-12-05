@@ -40,6 +40,8 @@ Contains:
         generator
     test_rust_raiser_scan_reads_each_kind_and_code_pair: proves the core raise-site scan reads
         a pair split over lines and skips Rust tests
+    test_out_of_memory_error_is_no_raise_site: fails when the scan reads the out-of-memory
+        constructor's placeholder class and code as a raise of CORE_PANIC
     test_regression_code_raisers_name_the_class_an_imported_issue_builder_returns: names the
         class an issue builder from another module returns for the code it is given
     test_regression_code_raisers_name_validation_issue_for_placement_form_codes: lists
@@ -588,6 +590,23 @@ def test_rust_raiser_scan_reads_each_kind_and_code_pair(
     )
     monkeypatch.setattr(generator, "CRATES_ROOT", tmp_path)
     assert generator.rust_raisers() == {"NOT_FINITE": ["SchemaError"]}
+
+
+def test_out_of_memory_error_is_no_raise_site(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keeps the out-of-memory error's placeholder class and code out of the raise-site scan.
+
+    The binding raises MemoryError for that error, so docs/error-codes.md must not list it as a
+    raise of CORE_PANIC; the scan reads only the core's error module here.
+    """
+    generator = _load_code_generator()
+    base = tmp_path / "e8s-core" / "src" / "base"
+    base.mkdir(parents=True)
+    source = REPO_ROOT / "crates" / "e8s-core" / "src" / "base" / "error.rs"
+    (base / "error.rs").write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(generator, "CRATES_ROOT", tmp_path)
+    assert "CORE_PANIC" not in generator.rust_raisers()
 
 
 def test_regression_code_raisers_name_the_class_an_imported_issue_builder_returns(

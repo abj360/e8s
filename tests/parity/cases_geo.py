@@ -41,8 +41,8 @@ Contains:
     custom_curve_subclass(): records what a curve subclass outside the known kinds does
     non_finite_curves_raise_geometry_errors(): records the error of curves whose results overflow
     deep_curve_nesting(): records what deeply nested trims and joins do
-    CASES: the geo area's cases, with geo_text.py's TEXT_CASES and geo_transforms.py's
-        TRANSFORM_CASES
+    CASES: the geo area's cases, with geo_text.py's TEXT_CASES, geo_transforms.py's
+        TRANSFORM_CASES and geo_allocations.py's ALLOCATION_CASES
 """
 
 import math
@@ -54,6 +54,7 @@ import numpy as np
 from pydantic import JsonValue
 
 from tests.parity.cases import Case, Output
+from tests.parity.geo_allocations import ALLOCATION_CASES
 from tests.parity.geo_text import TEXT_CASES
 from tests.parity.geo_transforms import TRANSFORM_CASES
 
@@ -646,4 +647,5 @@ CASES = (
     Case(area="geo", name="deep_curve_nesting", run=deep_curve_nesting),
     *TEXT_CASES,
     *TRANSFORM_CASES,
+    *ALLOCATION_CASES,
 )

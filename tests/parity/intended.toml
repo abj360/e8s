@@ -1079,3 +1079,42 @@ code = "GEOMETRY"
 hint = "stop reusing one join as several parts of the next, or join copies"
 cap = 100000
 distinct = 128
+
+[[case]]
+name = "geo.break_count_cap"
+reason = """\
+  a curve's breaks (which to_polyline, path compiling, make_route and the readers read) are \
+  refused with GeometryError, before any list is built, when an upper bound on the list they \
+  gather passes MAX_CURVE_BREAKS = 16,777,216; the bound comes from the parts' bounds when the \
+  curve is built and is exact for a ring joined with itself. A join that reuses one part at \
+  each level doubles its list per level: v0.4.0 listed every use, 2**63 for this 63-level \
+  join, and never finished"""
+
+[[case.expect.refused]]
+error = "GeometryError"
+code = "GEOMETRY"
+hint = "join fewer or smaller curves, and stop reusing one join as several parts of the next"
+cap = 16777216
+
+[[case]]
+name = "geo.claimed_lengths"
+reason = """\
+  the core reserves a curve's points, parts and pieces at the length the sequence claims, so a \
+  sequence whose len() claims 2**62 items raises MemoryError instead of being copied as far as \
+  it goes; v0.4.0 read a polyline's points and a join's parts lazily and measured them"""
+
+[case.expect.lengths]
+polyline = { error = "MemoryError" }
+composite = { error = "MemoryError" }
+
+[[case]]
+name = "geo.flat_join_past_the_break_cap"
+reason = """\
+  the break cap also refuses a curve that shares nothing deep: 17 rings of a million points \
+  joined gather 17,000,035 arc lengths, over MAX_CURVE_BREAKS = 16,777,216, so the breaks that \
+  path compiling, make_route and the readers read raise GeometryError. v0.4.0 listed all \
+  17,000,001 in under a second; its to_polyline of this join ran over 6 minutes"""
+
+[case.expect.breaks]
+error = "GeometryError"
+code = "GEOMETRY"
