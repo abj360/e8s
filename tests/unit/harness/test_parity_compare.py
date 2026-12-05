@@ -70,10 +70,15 @@ INTENDED_FILE = Path(__file__).resolve().parents[2] / "parity" / "intended.toml"
 INTENDED_ENTRY = '[[case]]\nname = "geo.scale_check"\nreason = "x"\nexpect = {}\n'
 TINY = 5e-324
 CASE = "geo.scale_check"
-# Lane G lists its is_similarity cases under the two ledger IDs flipped before any case existed.
+# Lane G lists its is_similarity cases under the two ledger IDs flipped before any case existed,
+# and the shape constructor cases of the ledger IDs G4 flips.
 LANE_G_FLIPS = {
     "geo.is_similarity_scaled_rotation": "UP-9.1-17",
     "geo.is_similarity_small_anisotropy": "UP-9.1-18",
+    "geo.offset_clockwise_circle": "UP-9.1-13",
+    "geo.offset_closed_ring_outward": "UP-9.1-15",
+    "geo.svg_outline_degenerate_span": "UP-9.1-37",
+    "geo.svg_outline_data_d": "UP-9.1-38",
 }
 
 
