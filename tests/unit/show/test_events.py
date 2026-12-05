@@ -5,7 +5,8 @@ test_events.py --- tests that canvas events derive from changed documents and re
 
 Contains:
     test_events_since_decodes_no_whole_show: decodes one document per changed document, never the
-        unchanged rest of each show, and assembles no show
+        unchanged rest of each show, and assembles no show, through a repository object that
+        holds none of the designer's loaded documents
     test_events_since_assembles_no_show_for_set_form_and_path_edits: derives form, path, count
         and move events without assembling or validating a show
     test_events_since_decodes_no_revision_without_show_documents: skips the show decode of a
@@ -82,6 +83,7 @@ from e8s.show.collab_models import (
     PathsOp,
     PlacementOp,
 )
+from e8s.show.document_repository import DocumentRepository
 from e8s.show.documents import dump_json
 from e8s.show.events import apply_event, decode_event, delete_form, events_since
 from e8s.show.files import show_changes
@@ -158,7 +160,8 @@ def _whole_reads(monkeypatch: pytest.MonkeyPatch, ws: Workspace) -> tuple[list[s
 
 
 def test_events_since_decodes_no_whole_show(monkeypatch: pytest.MonkeyPatch) -> None:
-    _, agent, designer = open_session(_wide_show(), AT)
+    repo, _, designer = open_session(_wide_show(), AT)
+    agent = open_workspace(DocumentRepository(repo.backend), designer.show_id)
     base = designer.revision
     edited = [
         _save_edit(designer, _move("T1", -1.0 - n, set_id)) for n, set_id in enumerate("2593")

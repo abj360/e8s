@@ -14,6 +14,10 @@ measured for the document's kind), or UNSIZED_ENTRY_BYTES when the reader gives 
 heavier than the whole byte budget is never kept. Leaving only costs decode time: a document that
 left is decoded and checked again from its bytes.
 
+A cache may read through a shared cache of the same validation context: on a miss it takes the
+document the shared cache was seeded with, while its objects live, and keeps it as its own instead
+of decoding it. It never writes to the shared cache, so it adds nothing the shared cache keeps.
+
 A lookup returns strong references, taken under the cache's lock, so a document a caller holds
 cannot be freed mid-read. A freed document's weak reference callback may run in any thread,
 inside a garbage collection that interrupts code holding the lock; it only queues the entry's
@@ -32,6 +36,7 @@ Contains:
     DecodeCache.nbytes: returns the estimated bytes of the documents the cache keeps itself
     DecodeCache.seeded_nbytes: returns the estimated bytes of the live seeded documents
     DecodeCache.seed(): keeps documents another cache decoded for as long as they are alive
+    DecodeCache.seeded(): returns a live seeded document and its weight, or None
     DecodeRecording: reads through another cache and lists every document it returns
     DecodeRecording.entries: returns the documents read so far, keyed as the cache keys them
 """
@@ -146,14 +151,21 @@ class DecodeCache:
     Attributes:
         max_entries: Most documents the cache keeps itself.
         max_bytes: Most estimated bytes of those documents, or None for no byte bound.
+        shared: Cache of the same validation context whose live seeded documents a miss takes
+            before decoding, or None.
         misses: Documents decoded so far because they were not cached.
     """
 
     def __init__(
-        self, max_entries: int = DECODE_CACHE_SIZE, max_bytes: int | None = DECODE_CACHE_BYTES
+        self,
+        max_entries: int = DECODE_CACHE_SIZE,
+        max_bytes: int | None = DECODE_CACHE_BYTES,
+        *,
+        shared: "DecodeCache | None" = None,
     ) -> None:
         self.max_entries = max_entries
         self.max_bytes = max_bytes
+        self.shared = shared
         self.misses = 0
         self._entries: OrderedDict[_Key, _Entry] = OrderedDict()
         self._nbytes = 0
@@ -192,8 +204,9 @@ class DecodeCache:
     ) -> T:
         """Returns the document cached for (path, digest), decoding it on a miss.
 
-        A decode that raises stores nothing. Two threads may decode the same miss; the results
-        are equal, so the later store wins.
+        A miss first takes the document the shared cache was seeded with, if it lives, and
+        counts no miss. A decode that raises stores nothing. Two threads may decode the same
+        miss; the results are equal, so the later store wins.
 
         Args:
             path: Document path.
@@ -214,6 +227,11 @@ class DecodeCache:
             found = self._lookup(key)
             if found is not None:
                 return cast(T, found.document)
+        taken = None if self.shared is None else self.shared.seeded(path, digest)
+        if taken is not None:
+            with self._lock:
+                self._store(key, _Entry(*taken))
+            return cast(T, taken[0])
         document = decode()
         size = _weighed(weight)
         with self._lock:
@@ -275,6 +293,25 @@ class DecodeCache:
                 self._seeded_nbytes -= held.entry.weight
                 self._store(key, held.entry)
 
+    def seeded(self, path: str, digest: str) -> tuple[object, int] | None:
+        """Returns the document seeded for (path, digest) and its weight while it lives, else None.
+
+        Documents the cache decoded itself are not returned.
+
+        >>> from e8s.examples import two_set_show
+        >>> cache, sheet = DecodeCache(), two_set_show().sheet
+        >>> cache.seed([("/show/sheet.json", "d1", sheet, 600)])
+        >>> cache.seeded("/show/sheet.json", "d1") == (sheet, 600)
+        True
+        >>> _ = cache.get_or_decode("/a", "d2", lambda: 1)
+        >>> cache.seeded("/a", "d2") is None
+        True
+        """
+        with self._lock:
+            self._drop_freed()
+            found = self._live_seed((path, digest))
+        return None if found is None else (found.document, found.weight)
+
     def _holds(self, key: _Key, document: object) -> bool:
         """Tells whether a key is seeded with these very objects; holds the lock."""
         held = self._held.get(key)
@@ -306,9 +343,8 @@ class DecodeCache:
         self._seeded[key] = _WeakEntry(*refs, entry.weight, batch_id)
         batch.live += 1
 
-    def _lookup(self, key: _Key) -> _Entry | None:
-        """Returns the live entry for a key as strong references; holds the lock."""
-        self._drop_freed()
+    def _live_seed(self, key: _Key) -> _Entry | None:
+        """Returns the live seeded entry for a key as strong references; holds the lock."""
         seeded = self._seeded.get(key)
         if seeded is not None:
             document = seeded.document()
@@ -316,8 +352,14 @@ class DecodeCache:
                 return _Entry(document, seeded.weight)
             self._drop_seeded(key)
         held = self._held.get(key)
-        if held is not None:
-            return held.entry
+        return None if held is None else held.entry
+
+    def _lookup(self, key: _Key) -> _Entry | None:
+        """Returns the live entry for a key as strong references; holds the lock."""
+        self._drop_freed()
+        found = self._live_seed(key)
+        if found is not None:
+            return found
         entry = self._entries.get(key)
         if entry is not None:
             self._entries.move_to_end(key)
