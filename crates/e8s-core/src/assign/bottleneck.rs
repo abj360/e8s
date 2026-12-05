@@ -12,9 +12,9 @@ use super::dense::{CostMatrix, Costs, assignment};
 use super::ordered::has_ordered_assignment;
 use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 
-/// Reads an allowed-pair mask as costs: 0 where allowed, 1 where blocked.
+/// Reads an allowed-pair mask as costs: 0 where allowed (any nonzero byte), 1 where blocked.
 struct Blocked<'a> {
-    allowed: &'a [bool],
+    allowed: &'a [u8],
     rows: usize,
     cols: usize,
 }
@@ -30,7 +30,7 @@ impl Costs for Blocked<'_> {
 
     #[inline]
     fn at(&self, i: usize, j: usize) -> f64 {
-        if self.allowed[i * self.cols + j] {
+        if self.allowed[i * self.cols + j] != 0 {
             0.0
         } else {
             1.0
@@ -90,10 +90,13 @@ impl Costs for Within<'_> {
 
 /// Reports whether every row can take a distinct allowed column.
 ///
+/// `allowed` holds one byte per pair, row after row; any nonzero byte allows the pair, as numpy
+/// reads a bool byte.
+///
 /// # Errors
 ///
 /// Returns a SchemaError when `allowed` does not hold `rows` x `cols` flags.
-pub fn is_feasible(allowed: &[bool], rows: usize, cols: usize) -> CoreResult<bool> {
+pub fn is_feasible(allowed: &[u8], rows: usize, cols: usize) -> CoreResult<bool> {
     if rows.checked_mul(cols) != Some(allowed.len()) {
         return Err(CoreError::new(
             ErrorKind::Schema,
@@ -213,11 +216,17 @@ mod tests {
 
     #[test]
     fn feasibility_needs_a_distinct_allowed_column_per_row() {
-        assert_eq!(is_feasible(&[true, false, true, false], 2, 2), Ok(false));
-        assert_eq!(is_feasible(&[true, true, true, false], 2, 2), Ok(true));
+        assert_eq!(is_feasible(&[1, 0, 1, 0], 2, 2), Ok(false));
+        assert_eq!(is_feasible(&[1, 1, 1, 0], 2, 2), Ok(true));
         assert_eq!(is_feasible(&[], 0, 4), Ok(true));
-        assert_eq!(is_feasible(&[true, true], 2, 1), Ok(false));
-        assert!(is_feasible(&[true], 2, 1).is_err());
+        assert_eq!(is_feasible(&[1, 1], 2, 1), Ok(false));
+        assert!(is_feasible(&[1], 2, 1).is_err());
+    }
+
+    #[test]
+    fn any_nonzero_byte_allows_a_pair() {
+        assert_eq!(is_feasible(&[2, 0, 0, 254], 2, 2), Ok(true));
+        assert_eq!(is_feasible(&[255, 0, 128, 0], 2, 2), Ok(false));
     }
 
     #[test]

@@ -44,8 +44,8 @@ pub struct SwapScore<'a> {
     pub spread_weight: f64,
     /// Group index per row; negative means no group.
     pub row_groups: &'a [i64],
-    /// Rows the pass may not move (pins).
-    pub frozen: &'a [bool],
+    /// Rows the pass may not move (pins): one byte per row, nonzero for a pinned row.
+    pub frozen: &'a [u8],
 }
 
 fn schema(message: String, hint: &'static str) -> CoreError {
@@ -200,7 +200,7 @@ impl Repair<'_, '_> {
     }
 
     fn try_move(&mut self, rows: &[usize], new_cols: &[usize]) -> bool {
-        if rows.iter().any(|&r| self.score.frozen[r]) {
+        if rows.iter().any(|&r| self.score.frozen[r] != 0) {
             return false;
         }
         if !rows
@@ -297,7 +297,7 @@ mod tests {
         CostMatrix::new(values, rows, cols).unwrap_or_else(|_| unreachable!())
     }
 
-    fn crossing_score<'a>(groups: &'a [i64], frozen: &'a [bool]) -> SwapScore<'a> {
+    fn crossing_score<'a>(groups: &'a [i64], frozen: &'a [u8]) -> SwapScore<'a> {
         SwapScore {
             move_cost: matrix(&FLAT, 2, 2),
             raw_cost: matrix(&FLAT, 2, 2),
@@ -313,13 +313,13 @@ mod tests {
 
     #[test]
     fn swaps_two_crossing_moves_apart() {
-        let score = crossing_score(&[-1, -1], &[false, false]);
+        let score = crossing_score(&[-1, -1], &[0, 0]);
         assert_eq!(improve_by_swaps(&[1, 0], &score), Ok((vec![0, 1], 1)));
     }
 
     #[test]
     fn a_pinned_row_never_moves() {
-        let score = crossing_score(&[-1, -1], &[true, false]);
+        let score = crossing_score(&[-1, -1], &[7, 0]);
         assert_eq!(improve_by_swaps(&[1, 0], &score), Ok((vec![1, 0], 0)));
     }
 
@@ -336,7 +336,7 @@ mod tests {
             crossing_weight: 0.0,
             spread_weight: 0.0,
             row_groups: &[-1],
-            frozen: &[false],
+            frozen: &[0],
         };
         assert_eq!(improve_by_swaps(&[0], &score), Ok((vec![1], 1)));
     }
@@ -353,12 +353,12 @@ mod tests {
 
     #[test]
     fn refuses_mismatched_parts_nan_and_foreign_columns() {
-        let score = crossing_score(&[-1], &[false, false]);
+        let score = crossing_score(&[-1], &[0, 0]);
         assert!(improve_by_swaps(&[1, 0], &score).is_err());
-        let mut score = crossing_score(&[-1, -1], &[false, false]);
+        let mut score = crossing_score(&[-1, -1], &[0, 0]);
         score.cap = f64::NAN;
         assert!(improve_by_swaps(&[1, 0], &score).is_err());
-        let score = crossing_score(&[-1, -1], &[false, false]);
+        let score = crossing_score(&[-1, -1], &[0, 0]);
         assert!(improve_by_swaps(&[1, 2], &score).is_err());
     }
 }

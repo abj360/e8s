@@ -8,6 +8,7 @@
 //! Contains:
 //!     Read: a C-contiguous array read from an array-like, with its shape
 //!     read(): reads an array-like as a C-contiguous array of one dtype
+//!     mask(): reads an array-like of flags as its bool bytes, any nonzero byte meaning true
 //!     Read::matrix_shape(): checks that the array is 2-D and returns its rows and columns
 //!     Read::points_count(): checks that the array is (N, 2) and returns N
 //!     Read::point(): checks that the array holds exactly one point and returns it
@@ -62,6 +63,27 @@ pub fn read<'py, T: Element>(obj: &Bound<'py, PyAny>, dtype: &str) -> PyResult<R
     let array = numpy
         .call_method1(intern!(py, "ascontiguousarray"), (obj, kind))?
         .cast_into::<PyArrayDyn<T>>()?;
+    let shape = array.shape().to_vec();
+    Ok(Read { array, shape })
+}
+
+/// Reads an array-like of flags as `np.ascontiguousarray(obj, dtype=np.bool_)` does, viewed as
+/// its bytes: numpy lets a bool byte hold any value, and any nonzero byte means true, so the core
+/// reads bytes and never a Rust `bool` that might hold something other than 0 or 1.
+///
+/// # Errors
+///
+/// Returns numpy's error for an object it cannot convert.
+pub fn mask<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Read<'py, u8>> {
+    let py = obj.py();
+    let numpy = loaded(py, "numpy")?;
+    let flags = numpy.call_method1(
+        intern!(py, "ascontiguousarray"),
+        (obj, numpy.getattr(intern!(py, "bool_"))?),
+    )?;
+    let array = flags
+        .call_method1(intern!(py, "view"), (numpy.getattr(intern!(py, "uint8"))?,))?
+        .cast_into::<PyArrayDyn<u8>>()?;
     let shape = array.shape().to_vec();
     Ok(Read { array, shape })
 }

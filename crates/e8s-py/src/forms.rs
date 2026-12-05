@@ -27,10 +27,9 @@ use pyo3::intern;
 use pyo3::prelude::*;
 
 use crate::errors::guard;
-use arrays::{Read, index_array, read, schema_error, scratch};
+use arrays::{Read, index_array, mask, read, schema_error, scratch};
 
 const FLOAT: &str = "float64";
-const BOOL: &str = "bool_";
 const INTP: &str = "intp";
 const UINTP: &str = "uintp";
 
@@ -81,9 +80,9 @@ fn solve_sum<'py>(cost: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyArray1<isiz
 /// False
 #[pyfunction]
 fn is_feasible(allowed: &Bound<'_, PyAny>) -> PyResult<bool> {
-    let mask = read::<bool>(allowed, BOOL)?;
-    let (rows, cols) = mask.matrix_shape("the allowed-pair mask")?;
-    let view = mask.array.try_readonly()?;
+    let allowed = mask(allowed)?;
+    let (rows, cols) = allowed.matrix_shape("the allowed-pair mask")?;
+    let view = allowed.array.try_readonly()?;
     let flags = view.as_slice()?;
     guard("is_feasible", || bottleneck::is_feasible(flags, rows, cols))
 }
@@ -265,7 +264,7 @@ fn improve_by_swaps<'py>(
     let (starts, _) = points(&field("starts")?, "starts")?;
     let (slot_points, _) = points(&field("slots")?, "slots")?;
     let groups = read::<i64>(&field("row_groups")?, "int64")?;
-    let frozen = read::<bool>(&field("frozen")?, BOOL)?;
+    let frozen = mask(&field("frozen")?)?;
     let cap: f64 = field("cap")?.extract()?;
     let crossing_weight: f64 = field("crossing_weight")?.extract()?;
     let spread_weight: f64 = field("spread_weight")?.extract()?;
