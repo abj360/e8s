@@ -12,7 +12,8 @@ changes listed from the base must equal show_changes() exactly, in order, or be 
 refusal must always leave them None. Random sessions on canonical, non-canonical, layout-1 and
 stale-form bases then save through two repositories, one with the shortcuts switched off, and
 must land the same revisions, trees and refusals, whether each save reloads the show or carries
-the show loaded once from save to save.
+the show loaded once from save to save; after every save, each live show a commit check may build
+on must equal a decode of its revision's tree.
 
 Contains:
     test_changes_from_base_list_what_show_changes_lists: compares both listings on random edits
@@ -296,7 +297,18 @@ def _session(
         tree = repo.documents(SHOW_ID, head)
         assert isinstance(tree, LazyBlobs)
         outcomes.append(("saved", saved.id, head, dict(tree.digests)))
+        _require_bases_decode(repo)
     return outcomes
+
+
+def _require_bases_decode(repo: InMemoryRepository) -> None:
+    """Checks every live decoded base a commit check may build on equals a decode of its tree."""
+    for show_id, revision in list(repo._decoded_bases._entries):
+        found = repo._decoded_bases.get(show_id, revision)
+        if found is None:
+            continue
+        decoded = decode_show(repo.documents(show_id, revision), found.show.revision)
+        assert found.show == decoded, (show_id, revision)
 
 
 def _kept_session(
@@ -321,6 +333,7 @@ def _kept_session(
         tree = repo.documents(SHOW_ID, saved.id)
         assert isinstance(tree, LazyBlobs)
         outcomes.append(("saved", saved.id, dict(tree.digests)))
+        _require_bases_decode(repo)
         show = edited.replace(revision=saved.id)
     return outcomes
 
