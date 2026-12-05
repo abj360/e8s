@@ -15,10 +15,13 @@
 //!     pair(): reads two numbers, as a tuple or list of two
 //!     pairs(): reads a sequence of pairs
 //!     count(), seconds(), count_in_measure(): read the like-named arguments
-//!     with_numbers(): reads a float array or a sequence of numbers and hands them on
+//!     with_numbers(): reads a numeric array or a sequence of numbers and hands them on
 
 use e8s_core::time::timeline::wrong_type;
-use numpy::{PyArray1, PyArrayMethods};
+use numpy::{
+    PyArray1, PyArrayDescrMethods, PyArrayMethods, PyUntypedArray, PyUntypedArrayMethods, dtype,
+};
+use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyByteArray, PyBytes, PyInt, PyIterator, PyString, PyType};
@@ -28,6 +31,8 @@ use crate::errors::to_py_err;
 
 const A_NUMBER: &str = "an int or a float";
 const A_SEQUENCE: &str = "a sequence of numbers";
+/// numpy's dtype kinds for bool, signed and unsigned ints, and floats.
+const NUMERIC_KINDS: &[u8] = b"biuf";
 const MODELS_MODULE: &str = "e8s.time.models";
 const TIMELINE_CLASS: &str = "Timeline";
 
@@ -176,9 +181,25 @@ pub fn count_in_measure(value: &Bound<'_, PyAny>) -> PyResult<f64> {
     number(value, "count_in_measure")
 }
 
-/// Reads a float array, or a sequence of ints and floats, and hands the numbers to `use_them`;
-/// a contiguous float array is read in place, and anything else item by item, as `number`
-/// reads one value.
+/// Casts a 1-D numpy array of bools, ints, uints or floats to float64 in one step, as numpy's
+/// `astype` rounds each value; any other value, text, bytes and object arrays included, gives
+/// None.
+fn as_float_array<'py>(values: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let Ok(array) = values.cast::<PyUntypedArray>() else {
+        return Ok(None);
+    };
+    if array.ndim() != 1 || !NUMERIC_KINDS.contains(&array.dtype().kind()) {
+        return Ok(None);
+    }
+    let py = values.py();
+    let cast = values.call_method1(intern!(py, "astype"), (dtype::<f64>(py),))?;
+    Ok(Some(cast))
+}
+
+/// Reads a numeric array, or a sequence of ints and floats, and hands the numbers to
+/// `use_them`; a contiguous float64 array is read in place, any other 1-D bool, int, uint or
+/// float array is cast to float64 first, and anything else is read item by item, as `number`
+/// reads one value (in one pass where every item converts to a float).
 ///
 /// # Errors
 ///
@@ -195,6 +216,11 @@ pub fn with_numbers<T>(
     {
         return Err(wrong_kind(values, what, A_SEQUENCE));
     }
+    let cast = match values.cast::<PyArray1<f64>>() {
+        Ok(_) => None,
+        Err(_) => as_float_array(values)?,
+    };
+    let values = cast.as_ref().unwrap_or(values);
     if let Ok(array) = values.cast::<PyArray1<f64>>()
         && let Ok(array) = array.try_readonly()
     {
@@ -202,6 +228,9 @@ pub fn with_numbers<T>(
             Ok(slice) => use_them(slice),
             Err(_) => use_them(&array.as_array().iter().copied().collect::<Vec<f64>>()),
         };
+    }
+    if let Ok(read) = values.extract::<Vec<f64>>() {
+        return use_them(&read);
     }
     let Ok(items) = values.try_iter() else {
         return Err(wrong_kind(values, what, A_SEQUENCE));

@@ -18,6 +18,10 @@ Contains:
         bytes, alone or as items, never converting them
     test_batches_read_sequences_and_arrays_of_ints_and_floats: converts lists, tuples and
         numeric arrays, contiguous or not, as the one-value functions convert each item
+    test_regression_numeric_arrays_convert_as_float64_without_iterating: converts bool, int,
+        uint and float arrays as numpy casts them to float64, never item by item
+    test_regression_batches_refuse_nan_and_non_numeric_arrays: refuses NaN in a float32 array,
+        and text, bytes, object and 2-D arrays, with SchemaError
 """
 
 import math
@@ -199,3 +203,45 @@ def test_batches_read_sequences_and_arrays_of_ints_and_floats() -> None:
     for values in ([2, 8], (2.0, 8.0), np.array([2, 8]), np.array([2.0, 8.0]), every_other):
         found = core_time.count_to_seconds_batch(MEASURED, values)
         assert found.tolist() == [count_to_seconds(MEASURED, 2.0), count_to_seconds(MEASURED, 8.0)]
+
+
+class _NoIteration(np.ndarray):
+    """Stands in for an array that fails when read item by item."""
+
+    def __iter__(self) -> Any:
+        raise AssertionError("a numeric array is cast in one step, never iterated")
+
+
+NUMERIC_ARRAYS = (
+    np.arange(100_000, dtype=np.int64) * 7_919,
+    np.array([2**63 - 1, 2**53 + 1, 0], dtype=np.int64),
+    np.array([2**64 - 1, 2**53 + 1, 0], dtype=np.uint64),
+    np.array([3, 4, 127], dtype=np.int8),
+    np.array([1.5, 1e30, 0.25], dtype=np.float32),
+    np.array([True, False, True]),
+    np.arange(8, dtype=">i8"),
+    np.arange(12, dtype=np.int32)[::3],
+)
+
+
+@pytest.mark.parametrize("name", sorted(BATCHES))
+def test_regression_numeric_arrays_convert_as_float64_without_iterating(name: str) -> None:
+    for values in NUMERIC_ARRAYS:
+        expected = np.asarray(BATCHES[name](values.astype(np.float64)))
+        found = np.asarray(BATCHES[name](values.view(_NoIteration)))
+        assert np.array_equal(found.view(np.int64), expected.view(np.int64)), values.dtype
+
+
+@pytest.mark.parametrize("name", sorted(BATCHES))
+def test_regression_batches_refuse_nan_and_non_numeric_arrays(name: str) -> None:
+    refused = (
+        np.array([1.0, np.nan], dtype=np.float32),
+        np.array([1, "8"], dtype=object),
+        np.array(["8"]),
+        np.array([b"8"]),
+        np.ones((2, 2)),
+        np.ones((2, 2), dtype=np.int64),
+    )
+    for values in refused:
+        with pytest.raises(SchemaError):
+            BATCHES[name](values)
