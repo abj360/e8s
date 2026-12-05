@@ -7,6 +7,8 @@
 //!     breaks: the arc lengths where a curve's pieces meet
 //!     build: converts the fields of each curve model into a curve
 //!     build_join: builds joins and trims of curves, with their depth and break count
+//!     budget: the step budget that bounds one polygon validity check
+//!     chains: cuts a polygon's rings into monotone chains and pairs two chains' segments
 //!     checks: the input and result checks of transforms, and the unknown-option error
 //!     curve: the eleven curve kinds and their arc-length evaluation
 //!     errors: the GeometryError and ZeroLengthError values the curve core raises
@@ -15,15 +17,19 @@
 //!     fonts: checks the strokes of a stroke font
 //!     native: the native parameterizations of the sampled curve kinds
 //!     numeric: the array rules the curve port keeps from numpy and CPython
+//!     predicates: exact orientation of three points, and the segment and angle tests on it
 //!     project: finds the arc length of the point on a curve closest to a target
+//!     rings: the rings of a polygon: their cleaned vertices, area and where a point lies
 //!     snapping: snaps points to a grid, lines them up and evens them out
 //!     svg: parses SVG path data into line, quadratic, cubic and elliptical arc pieces
 //!     svg_arc: converts an SVG arc from endpoint to center parameterization
 //!     svg_tokens: splits SVG path data into command letters, numbers and arc flags
+//!     sweep: finds the segment pairs of a polygon's rings whose boxes meet, within a budget
 //!     text: the built-in single-stroke simplex font
 //!     text_layout: maps placed glyphs' strokes onto the stage plane, within the layout caps
 //!     text_matrix: the 3x3 affine products text layout builds, with numpy's error flags
 //!     transform: pushes points along rays, respaces them along a polyline and blends them
+//!     validity: decides whether a polygon is valid as `shapely.is_valid` decides it
 
 pub mod affine;
 pub mod alloc;
@@ -31,8 +37,10 @@ pub mod alloc;
 mod alloc_sites;
 pub mod arc_length;
 pub mod breaks;
+pub mod budget;
 pub mod build;
 pub mod build_join;
+pub mod chains;
 pub mod checks;
 pub mod curve;
 pub mod errors;
@@ -41,12 +49,16 @@ pub mod font_strokes;
 pub mod fonts;
 pub mod native;
 pub mod numeric;
+pub mod predicates;
 pub mod project;
+pub mod rings;
 pub mod snapping;
 pub mod svg;
 pub mod svg_arc;
 pub mod svg_tokens;
+pub mod sweep;
 pub mod text;
 pub mod text_layout;
 pub mod text_matrix;
 pub mod transform;
+pub mod validity;
