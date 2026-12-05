@@ -513,6 +513,13 @@ dev = [
     { name = "types-jsonschema" },
     { name = "types-shapely" },
 ]
+wheel-test = [
+    { name = "e8s", extra = ["all"] },
+    { name = "hypothesis" },
+    { name = "jsonschema" },
+    { name = "pytest" },
+    { name = "rfc8785" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -552,6 +559,13 @@ dev = [
     { name = "scipy-stubs", specifier = "==1.18.1.1" },
     { name = "types-jsonschema", specifier = "==4.26.0.20261006" },
     { name = "types-shapely", specifier = "==2.1.0.20261030" },
+]
+wheel-test = [
+    { name = "e8s", extras = ["all"] },
+    { name = "hypothesis", specifier = "==6.170.17" },
+    { name = "jsonschema", specifier = "==4.26.0" },
+    { name = "pytest", specifier = "==9.2.0" },
+    { name = "rfc8785", specifier = "==0.1.4" },
 ]
 
 [[package]]
