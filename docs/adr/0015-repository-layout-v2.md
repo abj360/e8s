@@ -1039,7 +1039,7 @@ tree through its own empty cache. Measured with the loading workspace dropped (r
   the documents that cache decoded itself (commit-check decodes). History walks through
   `show_at` and `parts_at` therefore add nothing to the repository's cache, and each workspace
   keeps its bound of 512 entries. A workspace's decode count changes only by the documents a
-  live load seeded: it decodes those no more. A test that counts every changed document
+  live load seeded, which it takes instead of decoding. A test that counts every changed document
   (`events_since`) reads through a repository object of its own; on the designer's repository
   object the same walk decodes 1 of the 4 changed documents. This answers the three reasons the
   addendum of 2026-11-29 gave for rejecting a cache shared outright. Seeds stay weak: the
