@@ -15,6 +15,9 @@ Contains:
     test_regression_new_workspace_save_after_every_show_is_dropped_decodes_cold(): checks that
         a save with no live loaded show decodes the base itself, stores the same bytes and
         leaves no seeded document behind
+    test_regression_seeds_a_new_workspace_took_leave_with_their_last_holder(): checks that once
+        the loading and saving workspaces and every show are dropped, the repository's cache
+        keeps no seed and nothing beyond the documents it decoded itself
     test_new_workspace_save_after_load_does_not_read_unchanged_documents_again(): checks that
         damage arriving between load_show and a new workspace's save_show is left to fsck and
         the next load, as it is for the loading workspace
@@ -214,6 +217,25 @@ def test_regression_new_workspace_save_after_every_show_is_dropped_decodes_cold(
     del saving, rebuilt
     gc.collect()
     assert cache.seeded_nbytes == 0
+
+
+def test_regression_seeds_a_new_workspace_took_leave_with_their_last_holder(
+    tmp_path: Path,
+) -> None:
+    _store_seeded(tmp_path)
+    repo = FileRepository(tmp_path)
+    cache = repo._decode_cache
+    loading = open_workspace(repo, SHOW_ID)
+    loaded = load_show(loading)
+    edited = moved_spot(loaded, EDITED_SET)
+    saving = open_workspace(repo, SHOW_ID)
+    save_show(saving, edited, AT + STEP)
+    assert saving._decode_cache.misses == 0
+    assert cache.seeded_nbytes > 0
+    del loading, loaded, edited, saving
+    gc.collect()
+    assert cache.seeded_nbytes == 0
+    assert len(cache) <= cache.misses
 
 
 def test_new_workspace_save_after_load_does_not_read_unchanged_documents_again(
