@@ -94,8 +94,9 @@ def _seed_decode_cache(ws: Workspace, revision: str) -> None:
     """Seeds the repository's decode cache with the documents the loaded show was decoded from.
 
     The commit check of the next save then decodes only the documents that save changes, and
-    still validates the whole show. Unchanged documents were read, checked against their
-    digests and decoded by this load; the commit check does not read them again. The cache
+    still validates the whole show; a workspace opened later on the repository takes them too,
+    so a save through it decodes the loaded revision from them. Unchanged documents were read,
+    checked against their digests and decoded by this load; neither reads them again. The cache
     holds them weakly, whatever their size: they stay while the loaded show, a show derived
     from it or the workspace keeps their objects alive, and leave once those are freed.
     """
