@@ -15,6 +15,10 @@ Contains:
         strings left out
     test_no_unsafe_in_our_crates: fails on any `unsafe` in the workspace's Rust sources
     test_unsafe_scan_flags_code_and_skips_comments_and_strings: proves the scan can fail
+    find_stable_sorts(): lists file and line of each stable slice sort in Rust source
+    test_geo_core_sorts_without_scratch: fails on a stable sort in the geo core or its binding,
+        whose scratch buffer is allocated with no way to refuse it
+    test_stable_sort_scan_flags_each_stable_sort: proves the scan can fail
     public_core_callables(): lists the public callables of the seven core submodules
     run_examples(): runs the `>>>` examples in the docstrings of named callables
     missing_examples(): lists the functions whose docstring has no `>>>` example
@@ -60,6 +64,15 @@ CORE_PACKAGE = "e8s._core"
 FOREIGN_PACKAGES = frozenset({"scipy", "shapely"})
 BYPASS_ATTRIBUTES = frozenset({"__setattr__", "__delattr__"})
 UNSAFE = re.compile(r"\bunsafe\b")
+# A stable slice sort allocates a scratch buffer of up to the slice's length with no way to
+# refuse it; an unstable sort sorts in place.
+STABLE_SORT = re.compile(r"\.sort(?:_by|_by_key|_by_cached_key)?\s*(?:::\s*<[^>]*>\s*)?\(")
+GEO_RUST_PATHS = (
+    REPO_ROOT / "crates" / "e8s-core" / "src" / "geo",
+    REPO_ROOT / "crates" / "e8s-py" / "src" / "geo",
+    REPO_ROOT / "crates" / "e8s-py" / "src" / "geo.rs",
+)
+MIN_GEO_RUST_FILES = 20
 # A Rust comment or literal: the scan blanks these before it looks for the keyword.
 RUST_NON_CODE = re.compile(
     r"//[^\n]*"
@@ -131,6 +144,56 @@ def test_unsafe_scan_flags_code_and_skips_comments_and_strings() -> None:
         "let not_unsafe_name = 1;\n"
     )
     assert find_unsafe(source, "m.rs") == ["m.rs:6", "m.rs:7"]
+
+
+def find_stable_sorts(source: str, name: str) -> list[str]:
+    """Lists `name:line` for each stable slice sort in Rust source, comments and strings left out.
+
+    Args:
+        source: The text of one Rust file.
+        name: The file's name, used in the result.
+
+    Returns:
+        hits: One `name:line` entry per `sort`, `sort_by`, `sort_by_key` or `sort_by_cached_key`
+            call.
+    """
+    code = _blank_non_code(source)
+    return [
+        f"{name}:{code.count(chr(10), 0, found.start()) + 1}"
+        for found in STABLE_SORT.finditer(code)
+    ]
+
+
+def test_geo_core_sorts_without_scratch() -> None:
+    """Requires the geo core and its binding to sort in place, with `sort_unstable*`."""
+    files = sorted(
+        path
+        for root in GEO_RUST_PATHS
+        for path in ([root] if root.is_file() else root.rglob("*.rs"))
+    )
+    assert len(files) >= MIN_GEO_RUST_FILES
+    hits = [
+        hit
+        for path in files
+        for hit in find_stable_sorts(
+            path.read_text(encoding="utf-8"), str(path.relative_to(REPO_ROOT))
+        )
+    ]
+    assert not hits, "sort with sort_unstable_by, which allocates nothing: " + ", ".join(hits)
+
+
+def test_stable_sort_scan_flags_each_stable_sort() -> None:
+    source = (
+        "// values.sort_by(f) in a comment\n"
+        'let a = "v.sort()";\n'
+        "values.sort_by(f64::total_cmp);\n"
+        "values.sort();\n"
+        "items.sort_by_key(|item| item.0);\n"
+        "items.sort_by_cached_key::<u8, _>(key);\n"
+        "values.sort_unstable_by(f64::total_cmp);\n"
+        "let sorted = is_sorted(values);\n"
+    )
+    assert find_stable_sorts(source, "m.rs") == ["m.rs:3", "m.rs:4", "m.rs:5", "m.rs:6"]
 
 
 def public_core_callables() -> list[tuple[str, Callable[..., object]]]:

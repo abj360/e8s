@@ -256,7 +256,7 @@ pub fn cumulative(points: &[Point]) -> CoreResult<Vec<f64>> {
 /// Sorts values and drops exact repeats, as `np.unique` does.
 #[must_use]
 pub fn unique_sorted(mut values: Vec<f64>) -> Vec<f64> {
-    values.sort_by(f64::total_cmp);
+    values.sort_unstable_by(f64::total_cmp);
     values.dedup_by(|later, earlier| later == earlier);
     values
 }

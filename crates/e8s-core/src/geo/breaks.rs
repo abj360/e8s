@@ -53,7 +53,7 @@ fn trimmed_breaks(base: &Curve, s0: f64, s1: f64) -> CoreResult<Vec<f64>> {
     for value in &mut values {
         *value = (*value - s0).abs();
     }
-    values.sort_by(f64::total_cmp);
+    values.sort_unstable_by(f64::total_cmp);
     Ok(values)
 }
 
