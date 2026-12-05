@@ -10,6 +10,8 @@ Contains:
         ints past float range, NaN, infinities, bools, text and None, never a built-in error
     test_regression_unchecked_models_raise_schema_error_for_wrong_types: refuses a timeline
         built without its model's checks whose fields have the wrong types with SchemaError
+    test_regression_unchecked_mode_hint_names_the_modes: a mode that is not text gets the hint
+        that names counts, seconds and cues, as an unknown text mode does
 """
 
 import math
@@ -124,3 +126,14 @@ def test_regression_unchecked_models_raise_schema_error_for_wrong_types(
     for read in readers:
         with pytest.raises(SchemaError):
             read(timeline)
+
+
+@pytest.mark.parametrize("mode", [5, None, "beats"])
+@pytest.mark.parametrize("read", [_checks, _seconds])
+def test_regression_unchecked_mode_hint_names_the_modes(
+    mode: object, read: Callable[[Timeline], object]
+) -> None:
+    with pytest.raises(SchemaError) as raised:
+        read(_unchecked(mode=mode))
+    assert raised.value.hint == "use a TimelineMode: counts, seconds or cues"
+    assert raised.value.message == f"timeline mode {mode!r} is not counts, seconds or cues"
