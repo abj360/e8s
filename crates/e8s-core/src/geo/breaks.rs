@@ -5,7 +5,7 @@
 //! part at every level, whose list doubles per level, is refused at once.
 //!
 //! Contains:
-//!     MAX_CURVE_BREAKS: bounds the upper bound on the arc lengths one curve's breaks gather
+//!     MAX_CURVE_BREAKS: caps the arc lengths one curve's breaks may gather in its own list
 //!     BREAKS_HINT: the hint of the error for a curve past MAX_CURVE_BREAKS
 //!     Curve.breaks(): returns the arc lengths where the curve's pieces meet
 

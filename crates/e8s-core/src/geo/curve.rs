@@ -138,11 +138,13 @@ pub struct Curve {
     pub(super) kind: Kind,
     pub(super) depth: u32,
     pub(super) closed: bool,
-    /// An upper bound on the arc lengths `breaks` gathers in its own list before it drops
-    /// repeats, saturating at `usize::MAX`. It is computed from the parts' bounds when the
-    /// curve is built, so a join that reuses one part at every level is measured without
-    /// walking its uses. It is exact for a curve of no parts and for a join of curves whose
-    /// lists hold no value twice, such as rings joined with themselves.
+    /// An upper bound on the arc lengths `breaks` gathers in this curve's own list before it
+    /// drops repeats, saturating at `usize::MAX`; each part's list is bounded by its own count.
+    /// It is computed from the parts' bounds when the curve is built, so a join that reuses
+    /// one part at every level is measured without walking its uses. It is exact for a curve
+    /// of no parts, and for joins of untrimmed curves of positive length whose lists hold no
+    /// value twice, such as a ring joined with itself; a trim or a zero-length part makes it
+    /// an overestimate.
     pub(super) break_count: usize,
     pub(super) shape: Shape,
 }
