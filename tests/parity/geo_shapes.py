@@ -2,11 +2,12 @@
 
 """
 geo_shapes.py --- parity cases for the shape constructors whose v0.4.0 output was a ledger
-defect: offsets of clockwise circles and of closed rings
+defect: offsets of clockwise circles and of closed rings, and SVG outlines
 
 Contains:
     offset_clockwise_circle(): records the offset of a clockwise circle to its left
     offset_closed_ring_outward(): records whether a square offset outward stays closed
+    svg_outline_degenerate_span(): records the width a flat SVG line fits to in a wide box
     SHAPE_CASES: the cases above
 """
 
@@ -20,6 +21,7 @@ from tests.parity.cases import Case, Output
 CIRCLE_RADIUS_M = 2.0
 OFFSET_M = 1.0
 SQUARE_SIDE_M = 4.0
+WIDE_BOX = ((0.0, 0.0), (20.0, 2.0))
 
 
 def offset_clockwise_circle(e8s: ModuleType) -> Mapping[str, Output]:
@@ -50,7 +52,23 @@ def offset_closed_ring_outward(e8s: ModuleType) -> Mapping[str, Output]:
     return {"closed": [bool(outward.closed)], "points": [len(outward.points)]}
 
 
+def svg_outline_degenerate_span(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records the width a flat 5-unit SVG line fits to in a 20 m by 2 m box.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The fitted line's width.
+    """
+    low, high = WIDE_BOX
+    curves = e8s.svg_outline("M0 0 L5 0", e8s.Box2(min=low, max=high))
+    xs = np.concatenate([curve.to_polyline(0.001)[:, 0] for curve in curves])
+    return {"pos:width": np.asarray([xs.max() - xs.min()])}
+
+
 SHAPE_CASES = (
     Case(area="geo", name="offset_clockwise_circle", run=offset_clockwise_circle),
     Case(area="geo", name="offset_closed_ring_outward", run=offset_closed_ring_outward),
+    Case(area="geo", name="svg_outline_degenerate_span", run=svg_outline_degenerate_span),
 )

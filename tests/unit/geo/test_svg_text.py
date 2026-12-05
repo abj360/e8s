@@ -236,8 +236,6 @@ def test_scaling_check_fails_on_a_quadratic_parser() -> None:
     assert _scaling_per_doubling(quadratic_parse, ARC_COUNT) >= MAX_SCALING_RATIO
 
 
-@pytest.mark.defect("UP-9.1-37")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-37")
 def test_regression_svg_outline_stretches_a_degenerate_span() -> None:
     """Fits a flat line across the full 20 m box width instead of leaving it 5 m (audit 9.1)."""
     min_x, _, max_x, _ = _bounds(svg_outline("M0 0 L5 0", WIDE_BOX))

@@ -274,7 +274,8 @@ def _fit_matrix(
     sx = width / (maxx - minx) if maxx > minx else 1.0
     sy = depth / (maxy - miny) if maxy > miny else 1.0
     if keep_aspect:
-        sx = sy = min(sx, sy)
+        spanned = [scale for scale, low, high in ((sx, minx, maxx), (sy, miny, maxy)) if high > low]
+        sx = sy = min(spanned, default=1.0)
     used_w, used_d = (maxx - minx) * sx, (maxy - miny) * sy
     ox = fit.min[0] + (width - used_w) / 2 - minx * sx
     if flip_y:
