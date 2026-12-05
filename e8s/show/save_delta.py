@@ -74,6 +74,8 @@ class _Delta:
 
     def _affected_sets(self) -> set[int]:
         """Lists the positions of the changed sets and of every set a changed form names."""
+        if not self.forms and not self.removed_forms:
+            return set(self.sets)
         positions = self.base.lookup.positions
         named = {self.show.forms[f].set for f in self.forms}
         named |= {

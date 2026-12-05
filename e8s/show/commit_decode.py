@@ -341,6 +341,8 @@ def _pair_paths(
 ) -> list[TransitionSpec]:
     """Returns the base's paths with each named pair read again, kept in pair order."""
     transitions = list(base.transitions)
+    if not pairs:
+        return transitions
     order = base.lookup.positions
 
     def place(spec: TransitionSpec) -> int:

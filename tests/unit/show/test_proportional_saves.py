@@ -16,7 +16,7 @@ Contains:
     test_regression_commit_check_reads_only_the_changed_folders: counts the paths whose set keys
         the folder checks read in the commit of a one-spot save
     test_regression_consecutive_saves_without_a_reload_stay_proportional: counts each of three
-        saves of a show loaded once and edited between saves
+        saves of a show loaded once and edited between saves, whole-show lookup tables included
     test_regression_repository_keeps_folder_indexes_of_a_bounded_number_of_shows: checks the
         repository drops the least recently committed show's folder index past the bound
 """
@@ -41,6 +41,7 @@ from e8s.show import (
 from e8s.show.decode_cache import DecodeCache
 from e8s.show.document_repository import FOLDER_INDEXES
 from e8s.show.memory_backend import InMemoryRepository
+from e8s.show.models import ShowLookup
 from e8s.show.show_io import load_show, save_show
 from e8s.show.workspace import open_workspace
 from tests.fixtures.generators import seeded_show
@@ -101,6 +102,7 @@ def _targets() -> dict[str, tuple[object, str]]:
         "form_faults": (storable, "_fault"),
         "form_faults_from_base": (save_delta, "fault"),
         "set_keys_in": (set_folder_checks, "set_keys_in"),
+        "show_lookups": (ShowLookup, "_unchecked"),
     }
 
 
@@ -180,6 +182,7 @@ def test_regression_consecutive_saves_without_a_reload_stay_proportional(
         assert counts["show_changes"] == 0
         assert counts["group_probes"] == 0
         assert counts["require_storable"] == 0
+        assert counts["show_lookups"] == 0
         assert (
             counts["get_or_decode"] <= DECODES_PER_CHANGED_SET * counts["changed"] + EXTRA_DECODES
         )
