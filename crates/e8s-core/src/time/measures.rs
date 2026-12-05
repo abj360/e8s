@@ -304,7 +304,7 @@ fn require_count_in_measure(
             ),
             format!(
                 "use a count from 1 up to but not including {}",
-                py_general(segment.length + 1.0)
+                py_general(segment.length + 1.0)?
             ),
         )
         .with_context(MEASURE, measure)

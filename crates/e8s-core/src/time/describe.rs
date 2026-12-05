@@ -8,9 +8,9 @@
 //!     describe_count(): renders a count as count, measure, m:ss.s and tempo
 
 use super::clock::{CompiledClock, count_to_seconds, tempo_at};
-use crate::base::CoreResult;
-use crate::base::numbers::{DEFAULT_DECIMALS, format_number};
+use crate::base::numbers::{DEFAULT_DECIMALS, format_number, py_float_repr};
 use crate::base::rounding::round_to;
+use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 
 /// The tenths of one second.
 pub const TENTHS_PER_SECOND: i64 = 10;
@@ -55,31 +55,43 @@ fn trimmed(digits: &str) -> &str {
 /// Writes a float as Python's `format(value, "g")` does: six significant digits, an exponent
 /// below 1e-4 or from 1e6 on, no trailing zeros, and `nan`, `inf`, `-inf`, `-0` as Python
 /// writes them.
-#[must_use]
-pub fn py_general(value: f64) -> String {
+///
+/// # Errors
+///
+/// Returns a SchemaError if Rust's exponent text of the value cannot be read back, which no
+/// finite float gives; the value is never written in another form.
+pub fn py_general(value: f64) -> CoreResult<String> {
     if value.is_nan() {
-        return "nan".to_owned();
+        return Ok("nan".to_owned());
     }
     if value.is_infinite() {
-        return if value < 0.0 { "-inf" } else { "inf" }.to_owned();
+        return Ok(if value < 0.0 { "-inf" } else { "inf" }.to_owned());
     }
     if value == 0.0 {
-        return if value.is_sign_negative() { "-0" } else { "0" }.to_owned();
+        return Ok(if value.is_sign_negative() { "-0" } else { "0" }.to_owned());
     }
+    let unreadable = || {
+        CoreError::new(
+            ErrorKind::Schema,
+            ErrorCode::Schema,
+            format!("cannot write {} in Python's g format", py_float_repr(value)),
+            "pass a float Rust writes in exponent form, as every float is",
+        )
+    };
     let scientific = format!("{value:.5e}");
-    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let (mantissa, exponent) = scientific.split_once('e').ok_or_else(unreadable)?;
+    let exponent: i32 = exponent.parse().map_err(|_| unreadable())?;
     if (GENERAL_LOWEST_EXPONENT..=GENERAL_DECIMALS).contains(&exponent) {
-        let decimals = usize::try_from(GENERAL_DECIMALS - exponent).unwrap_or(0);
-        return trimmed(&format!("{value:.decimals$}")).to_owned();
+        let decimals = usize::try_from(GENERAL_DECIMALS - exponent).map_err(|_| unreadable())?;
+        return Ok(trimmed(&format!("{value:.decimals$}")).to_owned());
     }
     let sign = if exponent < 0 { '-' } else { '+' };
-    format!("{}e{sign}{:02}", trimmed(mantissa), exponent.abs())
+    Ok(format!("{}e{sign}{:02}", trimmed(mantissa), exponent.abs()))
 }
 
 /// Writes six significant digits, falling back to plain decimals where that is an exponent.
 fn plain_number(value: f64) -> CoreResult<String> {
-    let text = py_general(value);
+    let text = py_general(value)?;
     if text.contains('e') {
         return format_number(value, DEFAULT_DECIMALS);
     }
@@ -158,7 +170,7 @@ mod tests {
             (f64::INFINITY, "inf"),
             (f64::NEG_INFINITY, "-inf"),
         ] {
-            assert_eq!(py_general(value), text, "{value}");
+            assert_eq!(py_general(value).as_deref(), Ok(text), "{value}");
         }
     }
 

@@ -163,27 +163,27 @@ fn duplicates<'a>(labels: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     repeated
 }
 
-fn tempo_place(at_count: f64) -> String {
-    format!("tempo at {}", py_general(at_count))
+fn tempo_place(at_count: f64) -> CoreResult<String> {
+    Ok(format!("tempo at {}", py_general(at_count)?))
 }
 
-fn tempo_order_issues(tl: &Timeline) -> Vec<Issue> {
+fn tempo_order_issues(tl: &Timeline) -> CoreResult<Vec<Issue>> {
     let Some(first) = tl.tempos.first() else {
         if tl.mode != TimelineMode::Counts {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        return vec![Issue::error(
+        return Ok(vec![Issue::error(
             ErrorCode::TempoMissing,
             "timeline",
             "counts mode has no tempo",
             "add a tempo",
-        )];
+        )]);
     };
     let mut issues = Vec::new();
     if first.at_count != 0.0 {
         issues.push(Issue::error(
             ErrorCode::TempoStart,
-            tempo_place(first.at_count),
+            tempo_place(first.at_count)?,
             "first tempo does not start at count 0",
             "add a tempo section at count 0",
         ));
@@ -194,59 +194,63 @@ fn tempo_order_issues(tl: &Timeline) -> Vec<Issue> {
         {
             issues.push(Issue::error(
                 ErrorCode::TempoOrder,
-                tempo_place(after.at_count),
-                format!("follows the section at {}", py_general(before.at_count)),
+                tempo_place(after.at_count)?,
+                format!("follows the section at {}", py_general(before.at_count)?),
                 "keep tempo sections in increasing count order, one per count",
             ));
         }
     }
-    issues
+    Ok(issues)
 }
 
-fn section_issue(section: &TempoSection, next_start: Option<f64>) -> Option<Issue> {
-    let place = tempo_place(section.at_count);
+fn section_issue(section: &TempoSection, next_start: Option<f64>) -> CoreResult<Option<Issue>> {
+    let place = tempo_place(section.at_count)?;
     let ramp_tempo = section.ramp_to.is_none_or(|tempo| tempo > 0.0);
     if !(section.counts_per_minute > 0.0 && ramp_tempo) {
-        return Some(Issue::error(
+        return Ok(Some(Issue::error(
             ErrorCode::TempoNonpositive,
             place,
             "tempo is not positive",
             "use tempos > 0",
-        ));
+        )));
     }
     if section.ramp_to.is_none() != section.ramp_counts.is_none() {
-        return Some(Issue::error(
+        return Ok(Some(Issue::error(
             ErrorCode::RampIncomplete,
             place,
             "ramp needs ramp_to and ramp_counts",
             "give both ramp fields or neither",
-        ));
+        )));
     }
-    let ramp_counts = section.ramp_counts?;
+    let Some(ramp_counts) = section.ramp_counts else {
+        return Ok(None);
+    };
     if ramp_counts.partial_cmp(&0.0) != Some(Ordering::Greater) {
-        return Some(Issue::error(
+        return Ok(Some(Issue::error(
             ErrorCode::RampLength,
             place,
             "ramp has no length",
             "use ramp_counts > 0",
-        ));
+        )));
     }
-    let next_start = next_start?;
+    let Some(next_start) = next_start else {
+        return Ok(None);
+    };
     if section.at_count + ramp_counts > next_start {
-        return Some(Issue::warning(
+        return Ok(Some(Issue::warning(
             ErrorCode::RampCut,
             place,
             format!(
                 "ramp is cut short by the section at {}",
-                py_general(next_start)
+                py_general(next_start)?
             ),
             "shorten the ramp or move the next section",
-        ));
+        )));
     }
-    None
+    Ok(None)
 }
 
-fn tempo_issues(tl: &Timeline) -> Vec<Issue> {
+fn tempo_issues(tl: &Timeline) -> CoreResult<Vec<Issue>> {
     let next_starts = tl
         .tempos
         .iter()
@@ -256,14 +260,26 @@ fn tempo_issues(tl: &Timeline) -> Vec<Issue> {
         .tempos
         .iter()
         .zip(next_starts.chain([None]))
-        .filter_map(|(section, next_start)| section_issue(section, next_start));
-    let mut issues = tempo_order_issues(tl);
-    issues.extend(section_issues);
-    issues
+        .map(|(section, next_start)| section_issue(section, next_start))
+        .collect::<CoreResult<Vec<_>>>()?;
+    let mut issues = tempo_order_issues(tl)?;
+    issues.extend(section_issues.into_iter().flatten());
+    Ok(issues)
 }
 
-fn hold_place(at_count: f64) -> String {
-    format!("hold at {}", py_general(at_count))
+fn hold_place(at_count: f64) -> CoreResult<String> {
+    Ok(format!("hold at {}", py_general(at_count)?))
+}
+
+/// Orders two counts that are not NaN, keeping 0.0 and -0.0 equal as Python does.
+fn count_order(before: &f64, after: &f64) -> Ordering {
+    if before < after {
+        Ordering::Less
+    } else if before > after {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
 }
 
 /// Counts the holds at each count, keeping the count first written for equal ones (0.0 and
@@ -276,7 +292,7 @@ fn hold_counts(holds: &[Hold]) -> Vec<(f64, usize)> {
         .map(|hold| hold.at_count)
         .filter(|at| !at.is_nan())
         .collect();
-    counts.sort_by(|before, after| before.partial_cmp(after).unwrap_or(Ordering::Equal));
+    counts.sort_by(count_order);
     let mut grouped: Vec<(f64, usize)> = Vec::new();
     for at in counts {
         match grouped.last_mut() {
@@ -287,33 +303,28 @@ fn hold_counts(holds: &[Hold]) -> Vec<(f64, usize)> {
     grouped
 }
 
-fn hold_issues(holds: &[Hold]) -> Vec<Issue> {
-    let mut issues: Vec<Issue> = holds
+fn hold_issues(holds: &[Hold]) -> CoreResult<Vec<Issue>> {
+    let mut issues = Vec::new();
+    for hold in holds
         .iter()
         .filter(|hold| hold.at_count < 0.0 || hold.seconds < 0.0)
-        .map(|hold| {
-            Issue::error(
-                ErrorCode::HoldNegative,
-                hold_place(hold.at_count),
-                "hold has a negative count or length",
-                "use a count >= 0 and seconds >= 0",
-            )
-        })
-        .collect();
-    issues.extend(
-        hold_counts(holds)
-            .into_iter()
-            .filter(|&(_, seen)| seen > 1)
-            .map(|(at, seen)| {
-                Issue::error(
-                    ErrorCode::HoldOverlap,
-                    hold_place(at),
-                    format!("{seen} holds share one count"),
-                    "merge them into one hold",
-                )
-            }),
-    );
-    issues
+    {
+        issues.push(Issue::error(
+            ErrorCode::HoldNegative,
+            hold_place(hold.at_count)?,
+            "hold has a negative count or length",
+            "use a count >= 0 and seconds >= 0",
+        ));
+    }
+    for (at, seen) in hold_counts(holds).into_iter().filter(|&(_, seen)| seen > 1) {
+        issues.push(Issue::error(
+            ErrorCode::HoldOverlap,
+            hold_place(at)?,
+            format!("{seen} holds share one count"),
+            "merge them into one hold",
+        ));
+    }
+    Ok(issues)
 }
 
 fn marker_issues(tl: &CheckedTimeline, host: &dyn TextHost) -> CoreResult<Vec<Issue>> {
@@ -323,14 +334,14 @@ fn marker_issues(tl: &CheckedTimeline, host: &dyn TextHost) -> CoreResult<Vec<Is
         .iter()
         .filter(|marker| !tl.in_show(marker.at_count))
     {
-        let hint = tl.total_counts.map_or_else(
-            || "use a count >= 0".to_owned(),
-            |total| format!("use a count from 0 to {}", py_general(total)),
-        );
+        let hint = match tl.total_counts {
+            Some(total) => format!("use a count from 0 to {}", py_general(total)?),
+            None => "use a count >= 0".to_owned(),
+        };
         issues.push(Issue::error(
             ErrorCode::MarkerRange,
             format!("marker {}", str_repr(host, &marker.label)?),
-            format!("count {} is outside the show", py_general(marker.at_count)),
+            format!("count {} is outside the show", py_general(marker.at_count)?),
             hint,
         ));
     }
@@ -430,8 +441,8 @@ fn measure_issues(measures: Option<&MeasureLengths>) -> Vec<Issue> {
 ///
 /// Returns the host's error when it cannot write a non-ASCII label as Python's `repr` does.
 pub fn validate_timeline(tl: &CheckedTimeline, host: &dyn TextHost) -> CoreResult<Vec<Issue>> {
-    let mut issues = tempo_issues(&tl.timeline);
-    issues.extend(hold_issues(&tl.timeline.holds));
+    let mut issues = tempo_issues(&tl.timeline)?;
+    issues.extend(hold_issues(&tl.timeline.holds)?);
     issues.extend(marker_issues(tl, host)?);
     issues.extend(cue_issues(tl, host)?);
     issues.extend(measure_issues(tl.measures.as_ref()));
