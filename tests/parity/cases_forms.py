@@ -22,6 +22,7 @@ Contains:
     ordered_timed(): solves a 300 x 400 increasing-column assignment both ways
     solver_refusals(): records which matrices the min-sum solver refuses, and how
     nan_inputs_raise_schema_errors(): records how every solver meets a NaN input
+    ordered_without_columns(): records an ordered solve of rows with no columns
     CASES: the forms area's cases, with the crossing and swap repair cases of forms_moves
 """
 
@@ -295,7 +296,7 @@ def solver_refusals(e8s: ModuleType) -> Mapping[str, Output]:
 
 
 def nan_inputs_raise_schema_errors(e8s: ModuleType) -> Mapping[str, Output]:
-    """Records how each solver meets a NaN cost or point, and an ordered solve with no columns.
+    """Records how each solver meets a NaN cost or point.
 
     Returns:
         outputs: Per solver, the result or the error's class and code.
@@ -317,10 +318,7 @@ def nan_inputs_raise_schema_errors(e8s: ModuleType) -> Mapping[str, Output]:
     )
     improve = solver(e8s, "improve_by_swaps")
     return {
-        "solve_ordered": [
-            outcome(solver(e8s, "solve_ordered"), cost),
-            outcome(solver(e8s, "solve_ordered"), np.zeros((2, 0))),
-        ],
+        "solve_ordered": [outcome(solver(e8s, "solve_ordered"), cost)],
         "min_max_threshold": [
             outcome(solver(e8s, "min_max_threshold"), cost),
             outcome(lambda: solver(e8s, "min_max_threshold")(cost, ordered=True)),
@@ -329,6 +327,22 @@ def nan_inputs_raise_schema_errors(e8s: ModuleType) -> Mapping[str, Output]:
         "crossing_mask": [outcome(solver(e8s, "crossing_mask"), point, point, moves, moves)],
         "count_crossings": [outcome(solver(e8s, "count_crossings"), moves, moves[::-1])],
         "improve_by_swaps": [outcome(improve, np.array([0, 2], dtype=np.intp), score)],
+    }
+
+
+def ordered_without_columns(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records an ordered solve of rows with no columns, by total and by largest cost.
+
+    Returns:
+        outputs: Per call, the result or the error's class and code.
+    """
+    solve_ordered = solver(e8s, "solve_ordered")
+    return {
+        "solve_ordered": [
+            outcome(solve_ordered, np.zeros((rows, 0)), combine)
+            for rows in (1, 2)
+            for combine in ("sum", "max")
+        ]
     }
 
 
@@ -355,4 +369,5 @@ CASES = (
         name="nan_inputs_raise_schema_errors",
         run=nan_inputs_raise_schema_errors,
     ),
+    Case(area="forms", name="ordered_without_columns", run=ordered_without_columns),
 )

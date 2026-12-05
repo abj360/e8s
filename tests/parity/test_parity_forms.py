@@ -15,7 +15,9 @@ Contains:
     test_ordered_solver_crossings_and_swaps_match_v040: solves increasing-column assignments,
         flags and counts crossings and repairs by swaps as v0.4.0 did, as fast or faster
     test_regression_solvers_refuse_nan_with_schema_error: every solver refuses a NaN cost or
-        point with SchemaError, and an ordered solve with no columns finds no assignment
+        point with SchemaError
+    test_regression_ordered_solve_without_columns_finds_no_assignment: returns no columns where
+        v0.4.0 raised numpy's ValueError
 """
 
 from collections.abc import Callable
@@ -43,6 +45,7 @@ MOVE_CASES = (
 )
 REFUSALS = "solver_refusals"
 NAN_INPUTS = "nan_inputs_raise_schema_errors"
+NO_COLUMNS = "ordered_without_columns"
 TIE_INSTANCES = 10_000
 ORIENTATIONS = 2
 # The refusal case's matrices: NaN, -inf and NaN beside +inf are invalid; then three infeasible.
@@ -118,8 +121,8 @@ def test_regression_solvers_refuse_nan_with_schema_error(
     run = parity_area("forms")
     _passed(run, NAN_INPUTS)
     outcomes = run.core[f"{PREFIX}{NAN_INPUTS}"]
-    assert outcomes["solve_ordered"] == [SCHEMA, {"ok": []}]
     for name in (
+        "solve_ordered",
         "min_max_threshold",
         "bottleneck_value",
         "crossing_mask",
@@ -130,3 +133,15 @@ def test_regression_solvers_refuse_nan_with_schema_error(
         assert isinstance(records, list), name
         assert records, name
         assert all(record == SCHEMA for record in records), name
+
+
+def test_regression_ordered_solve_without_columns_finds_no_assignment(
+    parity_area: Callable[[str], AreaRun],
+) -> None:
+    run = parity_area("forms")
+    _passed(run, NO_COLUMNS)
+    oracle = run.oracle[f"{PREFIX}{NO_COLUMNS}"]["solve_ordered"]
+    core = run.core[f"{PREFIX}{NO_COLUMNS}"]["solve_ordered"]
+    assert isinstance(oracle, list)
+    assert oracle == [{"error": "ValueError", "code": None}] * len(oracle)
+    assert core == [{"ok": []}] * len(oracle)

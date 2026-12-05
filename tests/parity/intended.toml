@@ -1105,11 +1105,9 @@ name = "forms.nan_inputs_raise_schema_errors"
 reason = """\
   every solver refuses a NaN cost or point with SchemaError, where v0.4.0 read a NaN cost as a \
   forbidden pair (and bottleneck_value returned a threshold) and a NaN point as crossing \
-  nothing; an ordered solve with rows but no columns finds no assignment, where v0.4.0 raised \
-  numpy's ValueError"""
+  nothing"""
 expect = { solve_ordered = [
   { error = "SchemaError", code = "SCHEMA" },
-  { ok = [] },
 ], min_max_threshold = [
   { error = "SchemaError", code = "SCHEMA" },
   { error = "SchemaError", code = "SCHEMA" },
@@ -1122,3 +1120,10 @@ expect = { solve_ordered = [
 ], improve_by_swaps = [
   { error = "SchemaError", code = "SCHEMA" },
 ] }
+
+[[case]]
+name = "forms.ordered_without_columns"
+reason = """\
+  an ordered solve of rows with no columns finds no assignment and returns no columns, as for \
+  any other matrix with no ordered assignment, where v0.4.0 raised numpy's ValueError"""
+expect = { solve_ordered = [{ ok = [] }, { ok = [] }, { ok = [] }, { ok = [] }] }
