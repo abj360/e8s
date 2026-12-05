@@ -29,7 +29,7 @@ Contains:
     test_outputs_round_trip_through_their_encoding: arrays and JSON decode to equal values
     test_encoding_rejects_an_unsupported_dtype: a float32 array fails closed
     test_regression_decode_refuses_a_malformed_or_truncated_record: bounds every header field
-    test_load_cases_reads_the_time_self_check: cases_time.py holds the clock self-check
+    test_load_cases_reads_the_time_self_check: cases_time.py holds the clock cases
     test_load_cases_rejects_an_unknown_area: an area without a case module fails closed
     test_first_difference_names_the_first_differing_record: a changed float text is found at
         its index, with both records
@@ -338,7 +338,11 @@ def test_regression_decode_refuses_a_malformed_or_truncated_record(record: bytes
 
 def test_load_cases_reads_the_time_self_check() -> None:
     cases = load_cases("time")
-    assert [case.name for case in cases] == ["clock_on_200_seeded_timelines"]
+    assert [case.name for case in cases] == [
+        "clock_on_200_seeded_timelines",
+        "clock_on_10000_seeded_timelines",
+        "count_to_seconds_timed",
+    ]
     assert all(case.area == "time" for case in cases)
 
 

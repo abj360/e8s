@@ -2,5 +2,68 @@
 time.pyi --- typing stub of e8s._core.time, the compiled counterpart of e8s.time
 
 Contains:
-    no functions yet; the time port adds each signature here
+    CompiledClock: answers count and second lookups by binary search over a timeline's pieces
+    compile_clock(): compiles a timeline into its clock, refusing data that cannot convert
+    tempo_at(): returns the tempo at a count, including ramps
+    count_to_seconds(): converts a count to show seconds
+    seconds_to_count(): converts show seconds to a count; during a hold returns its count
+    seconds_per_count(): returns the length of one count at a count, for speed checks
+    describe_count(): renders a count as readable time for the canvas and agent
+    count_to_seconds_batch(), seconds_to_count_batch(): convert arrays of values in order
+    SECONDS_PER_MINUTE, SECONDS_MODE_CPM, LOG1P_RATIO: the clock's constants
+    TENTHS_PER_SECOND, TENTHS_PER_MINUTE, TEMPO_DISPLAY_DIGITS: describe_count's constants
 """
+
+from collections.abc import Sequence
+from typing import final
+
+import numpy as np
+import numpy.typing as npt
+
+from e8s.core.types import Count, CountsPerMinute, Seconds
+from e8s.time.models import Timeline
+
+SECONDS_PER_MINUTE: float
+SECONDS_MODE_CPM: float
+LOG1P_RATIO: float
+TENTHS_PER_SECOND: int
+TENTHS_PER_MINUTE: int
+TEMPO_DISPLAY_DIGITS: int
+
+__all__ = [
+    "LOG1P_RATIO",
+    "SECONDS_MODE_CPM",
+    "SECONDS_PER_MINUTE",
+    "TEMPO_DISPLAY_DIGITS",
+    "TENTHS_PER_MINUTE",
+    "TENTHS_PER_SECOND",
+    "CompiledClock",
+    "compile_clock",
+    "count_to_seconds",
+    "count_to_seconds_batch",
+    "describe_count",
+    "seconds_per_count",
+    "seconds_to_count",
+    "seconds_to_count_batch",
+    "tempo_at",
+]
+
+@final
+class CompiledClock:
+    def tempo_at(self, c: Count) -> CountsPerMinute: ...
+    def seconds_at(self, c: Count) -> Seconds: ...
+    def count_at(self, s: Seconds) -> Count: ...
+
+def _cache_stats() -> dict[str, int]: ...
+def compile_clock(tl: Timeline) -> CompiledClock: ...
+def tempo_at(tl: Timeline, c: Count) -> CountsPerMinute: ...
+def count_to_seconds(tl: Timeline, c: Count) -> Seconds: ...
+def seconds_to_count(tl: Timeline, s: Seconds) -> Count: ...
+def seconds_per_count(tl: Timeline, c: Count) -> Seconds: ...
+def describe_count(tl: Timeline, c: Count) -> str: ...
+def count_to_seconds_batch(
+    tl: Timeline, counts: npt.NDArray[np.float64] | Sequence[float]
+) -> npt.NDArray[np.float64]: ...
+def seconds_to_count_batch(
+    tl: Timeline, seconds: npt.NDArray[np.float64] | Sequence[float]
+) -> npt.NDArray[np.float64]: ...
