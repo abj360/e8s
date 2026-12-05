@@ -15,18 +15,19 @@
 //!     pair(): reads two numbers, as a tuple or list of two
 //!     pairs(): reads a sequence of pairs
 //!     count(), seconds(), count_in_measure(): read the like-named arguments
-//!     with_numbers(): reads an array or a sequence of numbers and hands them on
+//!     with_numbers(): reads a float array or a sequence of numbers and hands them on
 
 use e8s_core::time::timeline::wrong_type;
-use numpy::{AllowTypeChange, PyArrayLike1};
+use numpy::{PyArray1, PyArrayMethods};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyInt, PyIterator, PyString, PyType};
+use pyo3::types::{PyByteArray, PyBytes, PyInt, PyIterator, PyString, PyType};
 
 use crate::base::host::read_text;
 use crate::errors::to_py_err;
 
 const A_NUMBER: &str = "an int or a float";
+const A_SEQUENCE: &str = "a sequence of numbers";
 const MODELS_MODULE: &str = "e8s.time.models";
 const TIMELINE_CLASS: &str = "Timeline";
 
@@ -175,26 +176,35 @@ pub fn count_in_measure(value: &Bound<'_, PyAny>) -> PyResult<f64> {
     number(value, "count_in_measure")
 }
 
-/// Reads an array or a sequence of numbers, as numpy converts it where it can, and hands them
-/// to `use_them`; a contiguous float array is read in place.
+/// Reads a float array, or a sequence of ints and floats, and hands the numbers to `use_them`;
+/// a contiguous float array is read in place, and anything else item by item, as `number`
+/// reads one value.
 ///
 /// # Errors
 ///
-/// Returns a SchemaError naming `what` for anything but a sequence of ints and floats, or the
-/// error of `use_them`.
+/// Returns a SchemaError naming `what` for text, bytes, anything that is not a sequence, or an
+/// item that is not an int or a float, or the error of `use_them`.
 pub fn with_numbers<T>(
     values: &Bound<'_, PyAny>,
     what: &str,
     use_them: impl FnOnce(&[f64]) -> PyResult<T>,
 ) -> PyResult<T> {
-    if let Ok(array) = values.extract::<PyArrayLike1<'_, f64, AllowTypeChange>>() {
+    if values.is_instance_of::<PyString>()
+        || values.is_instance_of::<PyBytes>()
+        || values.is_instance_of::<PyByteArray>()
+    {
+        return Err(wrong_kind(values, what, A_SEQUENCE));
+    }
+    if let Ok(array) = values.cast::<PyArray1<f64>>()
+        && let Ok(array) = array.try_readonly()
+    {
         return match array.as_slice() {
             Ok(slice) => use_them(slice),
             Err(_) => use_them(&array.as_array().iter().copied().collect::<Vec<f64>>()),
         };
     }
     let Ok(items) = values.try_iter() else {
-        return Err(wrong_kind(values, what, "a sequence of numbers"));
+        return Err(wrong_kind(values, what, A_SEQUENCE));
     };
     let read = items
         .map(|item| number(&item?, what))

@@ -14,6 +14,10 @@ Contains:
         that names counts, seconds and cues, as an unknown text mode does
     test_regression_time_functions_refuse_a_non_timeline: refuses a `tl` that is not a Timeline
         with one SchemaError, never AttributeError or the part cache's message
+    test_regression_batches_refuse_text_and_bytes: refuses counts or seconds given as text or
+        bytes, alone or as items, never converting them
+    test_batches_read_sequences_and_arrays_of_ints_and_floats: converts lists, tuples and
+        numeric arrays, contiguous or not, as the one-value functions convert each item
 """
 
 import math
@@ -21,6 +25,7 @@ from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import pytest
 
 from e8s._core import time as core_time
@@ -172,3 +177,24 @@ def test_regression_time_functions_refuse_a_non_timeline(name: str) -> None:
         assert raised.value.message == f"tl must be a Timeline, got {found}", value
         assert raised.value.hint == "pass a Timeline"
         assert raised.value.context == {"field": "tl", "type": found}
+
+
+BATCHES: dict[str, Callable[[Any], object]] = {
+    "count_to_seconds_batch": lambda values: core_time.count_to_seconds_batch(MEASURED, values),
+    "seconds_to_count_batch": lambda values: core_time.seconds_to_count_batch(MEASURED, values),
+}
+TEXT_BATCHES = ("8", b"8", bytearray(b"8"), ["8"], [b"8"], np.array(["8"]), np.array([b"8"]))
+
+
+@pytest.mark.parametrize("name", sorted(BATCHES))
+def test_regression_batches_refuse_text_and_bytes(name: str) -> None:
+    for values in TEXT_BATCHES:
+        with pytest.raises(SchemaError):
+            BATCHES[name](values)
+
+
+def test_batches_read_sequences_and_arrays_of_ints_and_floats() -> None:
+    every_other = np.array([2.0, -1.0, 8.0, -1.0])[::2]
+    for values in ([2, 8], (2.0, 8.0), np.array([2, 8]), np.array([2.0, 8.0]), every_other):
+        found = core_time.count_to_seconds_batch(MEASURED, values)
+        assert found.tolist() == [count_to_seconds(MEASURED, 2.0), count_to_seconds(MEASURED, 8.0)]
