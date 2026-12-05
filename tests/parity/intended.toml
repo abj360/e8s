@@ -1125,7 +1125,9 @@ reason = """\
   infinite measure number, Python ints of any size otherwise: measure 2**70 gave count \
   4.722366482869645e+21, measure -(2**70) TimeRangeError, a count of 1e10 in 1e-10 measures a \
   20-digit measure). A change whose measure numbers are infinite no longer refuses the counts \
-  before it (v0.4.0: OverflowError for every lookup of that setting)"""
+  before it (v0.4.0: OverflowError for every lookup of that setting). validate_timeline reports \
+  a start_measure past 64 bits, which every lookup refuses, as a TIMELINE error at measures \
+  (v0.4.0: ok, no issue)"""
 expect = { lookups = [
   { error = "SchemaError", text = "SCHEMA: count must be a finite number, got NaN (hint: pass a finite number)", context = "{'field': 'count', 'value': 'nan'}" },
   { error = "SchemaError", text = "SCHEMA: count must be a finite number, got NaN (hint: pass a finite number)", context = "{'field': 'count', 'value': 'nan'}" },
@@ -1142,6 +1144,10 @@ expect = { lookups = [
   { error = "TimelineError", text = "TIMELINE: start_measure 1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'start_measure': 1180591620717411303424}" },
   { error = "TimelineError", text = "TIMELINE: start_measure 1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'start_measure': 1180591620717411303424}" },
   { error = "TimelineError", text = "TIMELINE: start_measure 1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'start_measure': 1180591620717411303424}" },
+], findings = [
+  { ok = false, issues = [
+    ["error", "TIMELINE", "measures", "start_measure 1180591620717411303424 runs past the measure numbers a show can hold", "use a start_measure from -9223372036854775808 to 9223372036854775807"],
+  ] },
 ] }
 
 [[case]]

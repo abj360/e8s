@@ -45,6 +45,7 @@ fn check(timeline: &Timeline, numbers: &[f64]) {
         measures: numbers.first().map(|&counts_per_measure| MeasureLengths {
             counts_per_measure,
             changes: pairs.clone(),
+            start_beyond_range: (counts_per_measure < 0.0).then(|| "9223372036854775808".to_owned()),
         }),
         cues: numbers
             .iter()

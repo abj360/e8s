@@ -11,7 +11,7 @@ use e8s_core::time::validate::{
 };
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyString, PyTuple};
+use pyo3::types::{PyDict, PyInt, PyString, PyTuple};
 
 use super::convert::read_timeline;
 use super::read;
@@ -39,6 +39,16 @@ fn items<T>(
     Ok(found)
 }
 
+/// Reads the digits of a setting's first measure number when it is an int past 64 bits; any
+/// other value is left to the lookups, which refuse it, as the checks never read it before.
+fn start_beyond_range(setting: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+    let start = setting.getattr(intern!(setting.py(), "start_measure"))?;
+    if !start.is_instance_of::<PyInt>() || start.extract::<i64>().is_ok() {
+        return Ok(None);
+    }
+    Ok(Some(start.str()?.to_string()))
+}
+
 fn read_measures(tl: &Bound<'_, PyAny>) -> PyResult<Option<MeasureLengths>> {
     let py = tl.py();
     let setting = tl.getattr(intern!(py, "measures"))?;
@@ -48,6 +58,7 @@ fn read_measures(tl: &Bound<'_, PyAny>) -> PyResult<Option<MeasureLengths>> {
     Ok(Some(MeasureLengths {
         counts_per_measure: read::field_number(&setting, intern!(py, "counts_per_measure"))?,
         changes: read::pairs(&setting.getattr(intern!(py, "changes"))?, "changes")?,
+        start_beyond_range: start_beyond_range(&setting)?,
     }))
 }
 
