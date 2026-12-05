@@ -6,6 +6,7 @@
 //!     arc_length: the chord table that maps arc length to a curve's native parameter
 //!     breaks: the arc lengths where a curve's pieces meet
 //!     build: converts the fields of each curve model into a curve
+//!     build_join: builds joins and trims of curves, with their depth and break count
 //!     checks: the input and result checks of transforms, and the unknown-option error
 //!     curve: the eleven curve kinds and their arc-length evaluation
 //!     errors: the GeometryError and ZeroLengthError values the curve core raises
@@ -31,6 +32,7 @@ mod alloc_sites;
 pub mod arc_length;
 pub mod breaks;
 pub mod build;
+pub mod build_join;
 pub mod checks;
 pub mod curve;
 pub mod errors;
