@@ -13,6 +13,7 @@
 //!     Read::matrix_shape(): checks that the array is 2-D and returns its rows and columns
 //!     Read::points_count(): checks that the array is (N, 2) and returns N
 //!     Read::point(): checks that the array holds exactly one point and returns it
+//!     Read::vector(): checks that the array is 1-D and returns a copy of its values
 //!     scratch(): allocates a 1-D scratch buffer through numpy
 //!     index_array(): builds an intp array from core indices
 //!     schema_error(): builds a SchemaError for a refused input
