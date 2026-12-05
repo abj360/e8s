@@ -19,7 +19,9 @@ Contains:
     DecodedBases.remember(): records a show decoded from a current-format tree at a revision
     DecodedBases.get(): returns the live show decoded at a revision with its set key positions,
         or None
+    DecodedBases.remember_checked(): records the show a landed commit's check decoded
     DecodedBases.carry(): records a landed revision as storable when its check or parent says so
+    holding_checked_shows(): collects the shows commit checks decode, to keep them alive
     BaseShow: holds a base show with its set key positions and whether it is known storable
     decode_from_base(): assembles the show a commit leaves from the base show and the changed
         documents, or returns None when the commit needs a whole decode
@@ -29,7 +31,9 @@ import bisect
 import threading
 import weakref
 from collections import OrderedDict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import NamedTuple
 
 from e8s.choreo.form_models import Form
@@ -59,6 +63,7 @@ from e8s.show.set_keys import PAIR_SEPARATOR, SETS_ROOT, TRANSITIONS_ROOT
 # Revisions a repository's workspaces hold decoded at once: a few workspaces of a few shows.
 DECODED_BASES = 16
 _FOLDER_INDEX = 2
+_HELD: ContextVar[list[tuple[str, str, Show]] | None] = ContextVar("held_checks", default=None)
 _SET_PATH_SEGMENTS = 4
 
 
@@ -82,6 +87,17 @@ class DecodedBases:
             self._entries.move_to_end((show_id, revision))
             while len(self._entries) > DECODED_BASES:
                 self._entries.popitem(last=False)
+
+    def remember_checked(self, show_id: str, revision: str, show: Show) -> None:
+        """Records the show a landed commit's check decoded, and hands it to a waiting holder.
+
+        A workspace committing inside holding_checked_shows() keeps the show alive, so the next
+        commit on that revision is checked from it; otherwise it leaves with its last holder.
+        """
+        self.remember(show_id, revision, show)
+        held = _HELD.get()
+        if held is not None:
+            held.append((show_id, revision, show))
 
     def get(self, show_id: str, revision: str) -> "BaseShow | None":
         """Returns the live show decoded at a revision, with its set key positions, or None.
@@ -115,6 +131,23 @@ class DecodedBases:
                 self._storable[show_id, revision] = None
                 while len(self._storable) > DECODED_BASES:
                     self._storable.popitem(last=False)
+
+
+@contextmanager
+def holding_checked_shows() -> Iterator[list[tuple[str, str, Show]]]:
+    """Collects the shows commit checks decode while the context is open, to keep them alive.
+
+    >>> with holding_checked_shows() as held:
+    ...     pass
+    >>> held
+    []
+    """
+    held: list[tuple[str, str, Show]] = []
+    token = _HELD.set(held)
+    try:
+        yield held
+    finally:
+        _HELD.reset(token)
 
 
 class BaseShow(NamedTuple):

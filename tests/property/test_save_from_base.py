@@ -11,14 +11,15 @@ deleted, repeated or added between consecutive or other sets, a renamed set and 
 changes listed from the base must equal show_changes() exactly, in order, or be None; a whole-show
 refusal must always leave them None. Random sessions on canonical, non-canonical, layout-1 and
 stale-form bases then save through two repositories, one with the shortcuts switched off, and
-must land the same revisions, trees and refusals.
+must land the same revisions, trees and refusals, whether each save reloads the show or carries
+the show loaded once from save to save.
 
 Contains:
     test_changes_from_base_list_what_show_changes_lists: compares both listings on random edits
     test_one_set_edit_is_listed_from_the_base: checks that the fast path, not the whole-show
         save, lists a one-set edit, so the property above compares two paths
     test_saves_with_and_without_shortcuts_store_alike: compares two repositories' revisions,
-        trees and refusals over random sessions
+        trees and refusals over random reloading and carried sessions
     test_every_edit_on_every_base_kind_stores_alike: compares the two repositories on each edit
         kind at each set, on each base kind
 """
@@ -298,16 +299,48 @@ def _session(
     return outcomes
 
 
+def _kept_session(
+    repo: InMemoryRepository, steps: list[list[tuple[str, int, int]]], *, is_whole: bool
+) -> list[Outcome]:
+    """Loads once, then saves after each step's edits, carrying the saved show to the next step.
+
+    A refused save leaves the show as it was saved last, at the revision it was saved at.
+    """
+    ws = _workspace(repo, is_whole=is_whole)
+    show = load_show(ws)
+    outcomes: list[Outcome] = []
+    for n, edits in enumerate(steps, start=1):
+        edited = show
+        for kind, position, other in edits:
+            edited = _edited(edited, kind, position, other)
+        try:
+            saved = save_show(ws, edited, AT + n * STEP)
+        except E8sError as error:
+            outcomes.append(("refused", type(error).__name__, error.code, error.message))
+            continue
+        tree = repo.documents(SHOW_ID, saved.id)
+        assert isinstance(tree, LazyBlobs)
+        outcomes.append(("saved", saved.id, dict(tree.digests)))
+        show = edited.replace(revision=saved.id)
+    return outcomes
+
+
+def _both_sessions(docs: dict[str, bytes], steps: list[list[tuple[str, int, int]]]) -> None:
+    """Runs reloading and kept sessions through both repositories and compares them."""
+    for session in (_session, _kept_session):
+        fast, whole = InMemoryRepository(), _whole_only(InMemoryRepository())
+        _stored(fast, docs)
+        _stored(whole, docs)
+        assert session(fast, steps, is_whole=False) == session(whole, steps, is_whole=True)
+
+
 @settings(max_examples=SESSION_EXAMPLES, deadline=None)
 @given(st.data())
 def test_saves_with_and_without_shortcuts_store_alike(data: st.DataObject) -> None:
     show = seeded_show(data.draw(st.integers(0, 50)), 6, data.draw(st.integers(2, 4)))
     docs = _base_documents(show, data.draw(st.sampled_from(BASE_KINDS)))
     steps = data.draw(st.lists(_edit_sequence(len(show.sets)), min_size=1, max_size=MAX_SAVES))
-    fast, whole = InMemoryRepository(), _whole_only(InMemoryRepository())
-    _stored(fast, docs)
-    _stored(whole, docs)
-    assert _session(fast, steps, is_whole=False) == _session(whole, steps, is_whole=True)
+    _both_sessions(docs, steps)
 
 
 def test_every_edit_on_every_base_kind_stores_alike() -> None:
@@ -316,7 +349,4 @@ def test_every_edit_on_every_base_kind_stores_alike() -> None:
         docs = _base_documents(show, base_kind)
         for kind in EDIT_KINDS:
             steps = [[(kind, position, 0)] for position in range(SWEEP_SETS)]
-            fast, whole = InMemoryRepository(), _whole_only(InMemoryRepository())
-            _stored(fast, docs)
-            _stored(whole, docs)
-            assert _session(fast, steps, is_whole=False) == _session(whole, steps, is_whole=True)
+            _both_sessions(docs, steps)

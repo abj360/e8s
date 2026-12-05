@@ -280,8 +280,8 @@ class DocumentRepository:
         changed: Collection[str] | None = None,
         base_revision: str | None = None,
         folders: FolderChange | None = None,
-    ) -> bool:
-        """Checks a commit's trees; True when it decoded and checked the show it leaves."""
+    ) -> Show | None:
+        """Checks a commit's trees; returns the show it leaves when a show document changed."""
 
         def blob(blob_digest: str) -> bytes:
             return (
@@ -291,10 +291,9 @@ class DocumentRepository:
             )
 
         base = None if base_revision is None else self._decoded_bases.get(show_id, base_revision)
-        checked = require_valid_digests(
+        return require_valid_digests(
             old, new, blob, self._decode_cache, changed=changed, base=base, folders=folders
         )
-        return checked is not None
 
     def transaction(
         self,
@@ -365,7 +364,10 @@ class DocumentRepository:
         )
         self._backend.commit(show_id, revision, new, blobs)
         self._heads[show_id] = revision
-        self._decoded_bases.carry(show_id, expected_revision, revision.id, is_checked=checked)
+        is_checked = checked is not None
+        self._decoded_bases.carry(show_id, expected_revision, revision.id, is_checked=is_checked)
+        if checked is not None:
+            self._decoded_bases.remember_checked(show_id, revision.id, checked)
         folders.apply()
         self._folder_indexes[show_id] = (revision.id, index)
         return revision

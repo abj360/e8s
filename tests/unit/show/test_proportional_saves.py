@@ -15,6 +15,8 @@ Contains:
         listings, document groups probed, tree migrations and form checks of a one-spot save
     test_regression_commit_check_reads_only_the_changed_folders: counts the paths whose set keys
         the folder checks read in the commit of a one-spot save
+    test_regression_consecutive_saves_without_a_reload_stay_proportional: counts each of three
+        saves of a show loaded once and edited between saves
 """
 
 from collections import Counter
@@ -47,6 +49,8 @@ SHOW_ID = "proportional"
 SEED = 11
 SIZES = [(6, 12), (40, 120)]
 EDITED_SET = "7"
+# One set edited per save, a different one each time, so every save changes one document.
+CONSECUTIVE_SETS = ("7", "5", "3")
 # Per changed set: its new set.json entry and its forms in the commit check, and its base set.json
 # entry in the stale-form check of the save. Besides them: show.json's format check, and show.json
 # read once for the base's set keys.
@@ -81,14 +85,9 @@ def _counting(
     monkeypatch.undo()
 
 
-def _one_spot_save(spots: int, sets: int, monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
-    """Stores a seeded show, loads it, moves one spot and counts the calls the save makes."""
-    repo = InMemoryRepository()
-    save_show(open_workspace(repo, SHOW_ID), seeded_show(SEED, spots, sets), AT)
-    ws = open_workspace(repo, SHOW_ID)
-    loaded = load_show(ws)
-    edited = moved_spot(loaded, EDITED_SET)
-    targets = {
+def _targets() -> dict[str, tuple[object, str]]:
+    """Names the calls the tests count."""
+    return {
         "get_or_decode": (DecodeCache, "get_or_decode"),
         "decode_show": (integrity, "decode_show"),
         "require_storable": (integrity, "require_storable"),
@@ -100,7 +99,16 @@ def _one_spot_save(spots: int, sets: int, monkeypatch: pytest.MonkeyPatch) -> Co
         "form_faults_from_base": (save_delta, "fault"),
         "set_keys_in": (set_folder_checks, "set_keys_in"),
     }
-    with _counting(monkeypatch, targets) as counts:
+
+
+def _one_spot_save(spots: int, sets: int, monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
+    """Stores a seeded show, loads it, moves one spot and counts the calls the save makes."""
+    repo = InMemoryRepository()
+    save_show(open_workspace(repo, SHOW_ID), seeded_show(SEED, spots, sets), AT)
+    ws = open_workspace(repo, SHOW_ID)
+    loaded = load_show(ws)
+    edited = moved_spot(loaded, EDITED_SET)
+    with _counting(monkeypatch, _targets()) as counts:
         saved = save_show(ws, edited, AT + STEP)
     counts["changed"] = len(saved.changed)
     return counts
@@ -138,3 +146,37 @@ def test_regression_commit_check_reads_only_the_changed_folders(
     counts = _one_spot_save(spots, sets, monkeypatch)
     assert counts["changed"] == 1
     assert counts["set_keys_in"] <= KEY_READS_PER_CHANGED * counts["changed"]
+
+
+def _consecutive_saves(
+    spots: int, sets: int, monkeypatch: pytest.MonkeyPatch
+) -> list[Counter[str]]:
+    """Loads a seeded show once and saves it after each of three one-spot edits, counting each."""
+    repo = InMemoryRepository()
+    save_show(open_workspace(repo, SHOW_ID), seeded_show(SEED, spots, sets), AT)
+    ws = open_workspace(repo, SHOW_ID)
+    show = load_show(ws)
+    counted: list[Counter[str]] = []
+    for step, set_id in enumerate(CONSECUTIVE_SETS, start=1):
+        edited = moved_spot(show, set_id)
+        with _counting(monkeypatch, _targets()) as counts:
+            saved = save_show(ws, edited, AT + step * STEP)
+        counts["changed"] = len(saved.changed)
+        counted.append(counts)
+        show = edited.replace(revision=saved.id)
+    return counted
+
+
+@pytest.mark.parametrize(("spots", "sets"), SIZES)
+def test_regression_consecutive_saves_without_a_reload_stay_proportional(
+    spots: int, sets: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for counts in _consecutive_saves(spots, sets, monkeypatch):
+        assert counts["changed"] == 1
+        assert counts["decode_show"] == 0
+        assert counts["show_changes"] == 0
+        assert counts["group_probes"] == 0
+        assert counts["require_storable"] == 0
+        assert (
+            counts["get_or_decode"] <= DECODES_PER_CHANGED_SET * counts["changed"] + EXTRA_DECODES
+        )

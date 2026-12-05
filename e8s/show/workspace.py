@@ -28,6 +28,7 @@ from typing import NamedTuple
 
 from e8s.core.errors import UnknownRefError
 from e8s.core.util import close_matches
+from e8s.show.commit_decode import holding_checked_shows
 from e8s.show.decode_cache import DecodeCache, DecodedEntry, DecodeRecording
 from e8s.show.document_reading import read_migrated
 from e8s.show.document_repository import decode_cache_of, decoded_bases_of, encode_cache_of
@@ -119,6 +120,9 @@ class Workspace:
         )
         self._canonical_revisions = RevisionCache[bool](WORKSPACE_CANONICAL_REVISIONS)
         self._exact = RevisionCache[Show](WORKSPACE_SHOWS)
+        # Keeps the shows this workspace's commit checks decoded, which the repository holds only
+        # weakly, so the next save's check starts from them.
+        self._checked = RevisionCache[Show](WORKSPACE_SHOWS)
 
     @property
     def revision(self) -> str:
@@ -164,7 +168,7 @@ class Workspace:
         return self._decoded_show(revision).entries
 
     def _remember_exact(self, revision: str, show: Show) -> None:
-        """Remembers a loaded show whose stored documents are exactly its encoding.
+        """Remembers a loaded or saved show whose stored documents are exactly its encoding.
 
         Its sets list only forms they place, so the revision is canonical, and a save of a show
         edited from it lists the changes from what the edit replaced.
@@ -334,12 +338,15 @@ class Workspace:
             revision: The new head; the workspace moves to it.
         """
         base = self._revision if expected_revision is None else expected_revision
-        revision = self.repo.transaction(
-            self.show_id,
-            changes,
-            expected_revision=base,
-            at=at,
-        )
+        with holding_checked_shows() as held:
+            revision = self.repo.transaction(
+                self.show_id,
+                changes,
+                expected_revision=base,
+                at=at,
+            )
+        for _, checked_at, checked in held:
+            self._checked[checked_at] = checked
         self._revision = revision.id
         return revision
 
