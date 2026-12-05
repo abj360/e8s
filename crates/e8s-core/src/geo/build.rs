@@ -206,7 +206,9 @@ impl Curve {
     /// table over `MAX_TABLE` samples.
     pub fn spline(through: &[Point], alpha: f64, closed: bool) -> CoreResult<Self> {
         require_points(Kind::Spline, through.len())?;
-        let through = points("points", through)?;
+        for value in through {
+            point("points", *value)?;
+        }
         let alpha = reject_nan("alpha", alpha)?;
         let count = if closed {
             through.len()
@@ -215,6 +217,7 @@ impl Curve {
         };
         let samples = samples_per(SPLINE_SAMPLES_PER_SEGMENT, count);
         require_table_size(samples)?;
+        let through = points("points", through)?;
         let controls = spline_controls(&through, closed);
         let segments = controls
             .windows(4)
@@ -405,6 +408,17 @@ mod tests {
             };
             assert!(err.is_out_of_memory(), "{err}");
         }
+    }
+
+    #[test]
+    fn a_spline_over_the_table_cap_is_refused_before_its_points_are_copied() {
+        let count = TEST_LIMIT_BYTES / size_of::<Point>() + 1;
+        let through: Vec<Point> = (0..count).map(|i| [i as f64, 0.0]).collect();
+        let Err(err) = Curve::spline(&through, 0.5, false) else {
+            unreachable!("a spline over the table cap was built");
+        };
+        assert!(!err.is_out_of_memory(), "{err}");
+        assert_eq!(err.kind(), crate::base::ErrorKind::Geometry);
     }
 
     #[test]
