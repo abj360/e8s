@@ -118,6 +118,13 @@ The maintainer narrowed the decision the same day.
   `near:`, form slot ranges and precompiled selectors. `zone:` becomes a sheet-area word, since
   zones left the library (ADR 0021).
 
+- **Named periods.** The timeline gains named stretches of time, such as "introduction" or
+  "climax": a period has a unique label and a start and an end, each given as a count, a marker
+  or a set, so a period follows edits that move its boundaries. A note anchor can point at a
+  period (`Anchor.on_period`), resolved and checked like the other anchor kinds, and apps and
+  agents can refer to a stretch of the show by name. The existing set and transition anchors
+  stay as they are.
+
 The Decision table above is read with these changes: Phase 5 keeps venue templates (two new),
-tempo-map import, geometry additions, SVG path data, the selection grammar, `frames` overlay data
-and the anchor model.
+tempo-map import, geometry additions, SVG path data, the selection grammar, `frames` overlay data,
+named periods and the anchor model.
