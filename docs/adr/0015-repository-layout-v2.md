@@ -1076,41 +1076,55 @@ The 2026-12-04 save still walked every set twice: the commit check decoded and v
 show it left, and listing the save's changes probed every document group and checked every set's
 forms. At 300 spots by 1,000 sets those passes took 37 ms of a 37 ms session save.
 
-- **Commit check from the base.** A workspace records the show it decodes from a current-format
-  tree with its repository, weakly, by show and revision (at most 16). When a commit's base
-  revision is still held that way and the commit changes only set, role, forms and paths
-  documents of listed sets, keeping every set's ID and form IDs, the check takes the base's
-  sets, forms and paths, reads the changed sets and pairs, and re-checks only what they can
-  affect: placements against the cast and the forms each lists. It skips the orphan scan, and
-  require_storable when a landed check found the base revision storable. Any other commit, and
-  any refusal met on the way, decodes the whole tree, so refusals stay the whole decode's own.
+- **Commit check from the base.** A workspace records the show it decodes from a current-format tree
+  with its repository, weakly, by show and revision (at most 16). When a commit's base revision is
+  still held that way and the commit changes only set, role, forms and paths documents of listed
+  sets, keeping every set's ID and form IDs, the check takes the base's sets, forms and paths, reads
+  the changed sets and pairs, and re-checks only what they can affect: placements against the cast
+  and the forms each lists. It skips the orphan scan, and require_storable when a landed check found
+  the base revision storable. Any other commit, and any refusal met on the way, decodes the whole
+  tree, so refusals stay the whole decode's own.
 - **Changes from the base.** Seeding the encode cache at load reports whether the stored show
-  documents are exactly the show's encoding; load also checks its sets list only forms they
-  place. The workspace remembers such a show and marks its revision canonical. A save of a show
-  edited from it compares the two by identity, encodes the groups of the replaced sets, forms
-  and paths, deletes forms and paths documents left without a source, and checks the placed
-  forms of the sets those touch. A replaced show-level field, a set added, removed, moved or
-  renamed, an unstorable form or path, or any fault falls back to show_changes().
-- **Folder index.** The repository counts the paths naming each set key, case folding and
-  transition folder of each show's head tree, moves the count along each landed commit, and
-  rebuilds it when a commit starts elsewhere. The new-key and case-clash checks read it for the
-  paths a commit adds and writes, with the whole-tree checks kept as the reference.
-- **Bounded by the change.** Counted at 12 and 120 sets, a one-spot save decodes 5 documents,
-  checks the forms of one set and reads set keys of one path at both sizes (41, 33 and 223 at 12
-  sets and 365, 357 and 2,167 at 120 sets before). What stays O(sets) is C-speed bookkeeping:
-  identity scans of the sets, forms and paths tuples, the copy of the base's sets and forms, the
-  tree dict copy of each transaction, and one key-to-position map per decoded base.
+  documents are exactly the show's encoding; load also checks its sets list only forms they place.
+  The workspace remembers such a show and marks its revision canonical. A save of a show edited from
+  it compares the two by identity, encodes the groups of the replaced sets, forms and paths, deletes
+  forms and paths documents left without a source, and checks the placed forms of the sets those
+  touch. A replaced show-level field, a set added, removed, moved or renamed, an unstorable form or
+  path, or any fault falls back to show_changes().
+- **Folder index.** The repository counts the paths naming each set key, case folding and transition
+  folder of each show's head tree (for at most 64 shows, the least recently committed leaving
+  first), moves the count along each landed commit, and rebuilds it when a commit starts elsewhere.
+  The new-key and case-clash checks read it for the paths a commit adds and writes, with the
+  whole-tree checks kept as the reference.
+- **Saves after a save.** `save_show` records the show it saved as stored exactly at the revision it
+  lands, and the repository hands the show its commit check decoded to the committing workspace,
+  which keeps it. A show loaded once and saved again after each edit, with `revision` set to the
+  last returned ID, stays on both shortcuts from the second save on.
+- **Bounded by the change.** Counted at 12 and 120 sets, a one-spot save decodes 5 documents, checks
+  the forms of one set and reads set keys of one path at both sizes (41, 33 and 223 at 12 sets and
+  365, 357 and 2,167 at 120 sets before). What stays O(sets) is C-speed bookkeeping: identity scans
+  of the sets, forms and paths tuples, the copy of the base's sets and forms, the tree dict copy of
+  each transaction, one key-to-position map per decoded base, the font check's scan of stored paths
+  and the base revision's role-layout scan for the stale-form check; three saves in a row, without a
+  reload, keep the same counts and build no whole-show lookup table.
 - **Same verdicts and bytes.** Property tests compare each shortcut with its whole-show path on
-  random valid and invalid edits (colliding set IDs and keys, forms naming other sets or
-  repeating IDs, placements of spots the cast lacks, deleted and orphan documents, broken JSON,
-  stale forms) over canonical, non-canonical, layout-1, stale-form and unstorable bases, and two
-  repositories, one with the shortcuts off, over random sessions: same accepts, errors, revision
-  IDs and trees. Each guard was removed once to see a property fail.
-- **What is left.** A save through a workspace other than the loading one gets neither shortcut
-  on the encode side (it holds no exactly stored base) and the commit shortcut only once it has
-  decoded the base. At 5,000 spots the changed set itself bounds the save: decoding and encoding
-  its 5,000 placements is about 40 ms of 40 ms.
-- **Numbers** (`session_save.py`, memory backend, min of 7; Apple M4, 1-minute load 2.8 before
-  and 3.4 after): 300 x 1,000 37.0 ms to 4.8 ms; 5,000 x 60 42.3 ms to 39.8 ms. Files backend at
-  300 x 1,000: 55.6 ms to 24.3 ms. `strict_save.py` through the loading and a new workspace at
-  300 x 1,000: 61.4 and 84.4 ms to 34.1 and 76.0 ms.
+  random valid and invalid edits (colliding set IDs and keys, forms naming other sets or repeating
+  IDs, placements of spots the cast lacks, deleted and orphan documents, broken JSON, stale forms)
+  over canonical, non-canonical, layout-1, stale-form and unstorable bases, and two repositories,
+  one with the shortcuts off, over random sessions: same accepts, errors, revision IDs and trees,
+  reloading before each save or carrying the saved show. Each correctness guard was removed once to
+  see a property fail; registering a saved or checked show under the wrong revision only loses the
+  shortcut, which the work counts catch.
+- **What is left.** A save through a workspace that neither loaded nor saved the base gets no encode
+  shortcut (it holds no exactly stored base) and the commit shortcut only once it has decoded the
+  base. Load pays a whole placed-forms check to remember the show as exact: 4.9 ms at 300 x 1,000
+  and 0.2 ms at 5,000 x 60, against loads of seconds when the cache is cold. At 5,000 spots the
+  changed set itself bounds the save: decoding and encoding its 5,000 placements is about 40 ms of
+  40 ms.
+- **Numbers** (`session_save.py`, memory backend, min of 7; Apple M4, 1-minute load 2.8 before and
+  3.4 after): 300 x 1,000 37.0 ms to 4.8 ms; 5,000 x 60 42.3 ms to 39.8 ms. Files backend at 300 x
+  1,000: 55.6 ms to 24.3 ms. `strict_save.py` through the loading and a new workspace at 300 x
+  1,000: 61.4 and 84.4 ms to 34.1 and 76.0 ms. Saves after a save, loaded once (`consec_save.py`,
+  min of the later saves, load 5 to 10): 300 x 1,000 54.8 ms to 8.5 ms in memory and 96.9 ms to 35.0
+  ms on files; 5,000 x 60 78.2 ms to 69.2 ms. A new workspace's save at 300 x 60 (`strict_save.py`,
+  min of 9): 28.1 ms to 20.7 ms.
