@@ -9,6 +9,7 @@ Contains:
     DocumentRepository: implements Repository over a backend of revisions, trees and blobs
     encode_cache_of(): returns the encode cache a repository shares across its saves
     decode_cache_of(): returns the decode cache a repository's commit check reads through
+    decoded_bases_of(): returns the shows a repository's commit check may assemble a commit from
 """
 
 import functools
@@ -29,6 +30,7 @@ from e8s.show.backend import (
     conflict_error,
     digest,
 )
+from e8s.show.commit_decode import DecodedBases
 from e8s.show.decode_cache import DecodeCache
 from e8s.show.documents import (
     decode_show,
@@ -168,6 +170,7 @@ class DocumentRepository:
         self._backend = backend
         self._decode_cache = DecodeCache()
         self._encode_cache = EncodeCache()
+        self._decoded_bases = DecodedBases()
         self._heads: dict[str, Revision] = {}
 
     @property
@@ -273,7 +276,10 @@ class DocumentRepository:
         new: Mapping[str, str],
         added: Mapping[str, bytes],
         changed: Collection[str] | None = None,
-    ) -> None:
+        base_revision: str | None = None,
+    ) -> bool:
+        """Checks a commit's trees; True when it decoded and checked the show it leaves."""
+
         def blob(blob_digest: str) -> bytes:
             return (
                 added[blob_digest]
@@ -281,7 +287,11 @@ class DocumentRepository:
                 else self._backend.blob(show_id, blob_digest)
             )
 
-        require_valid_digests(old, new, blob, self._decode_cache, changed=changed)
+        base = None if base_revision is None else self._decoded_bases.get(show_id, base_revision)
+        return (
+            require_valid_digests(old, new, blob, self._decode_cache, changed=changed, base=base)
+            is not None
+        )
 
     def transaction(
         self,
@@ -339,9 +349,12 @@ class DocumentRepository:
             at=at,
             changed=changed,
         )
-        self._require_valid_tree(show_id, old, new, blobs, changed=changed)
+        checked = self._require_valid_tree(
+            show_id, old, new, blobs, changed=changed, base_revision=expected_revision
+        )
         self._backend.commit(show_id, revision, new, blobs)
         self._heads[show_id] = revision
+        self._decoded_bases.carry(show_id, expected_revision, revision.id, is_checked=checked)
         return revision
 
     def get_show(self, show_id: str, revision: str | None = None) -> Show:
@@ -403,3 +416,13 @@ def decode_cache_of(repo: object) -> DecodeCache | None:
     (True, None)
     """
     return repo._decode_cache if isinstance(repo, DocumentRepository) else None
+
+
+def decoded_bases_of(repo: object) -> DecodedBases | None:
+    """Returns the decoded shows a DocumentRepository's commit check builds on, else None.
+
+    >>> from e8s.show.memory_backend import InMemoryRepository
+    >>> decoded_bases_of(InMemoryRepository()) is not None, decoded_bases_of(object())
+    (True, None)
+    """
+    return repo._decoded_bases if isinstance(repo, DocumentRepository) else None

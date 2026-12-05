@@ -32,6 +32,7 @@ from e8s.core.error_context import bounded_repr
 from e8s.core.errors import SchemaError, StorageError
 from e8s.core.ids import WINDOWS_DEVICE_NAMES, check_id, is_device_name
 from e8s.show.blob_digests import blob_digest as blob_digest
+from e8s.show.commit_decode import BaseShow, decode_from_base
 from e8s.show.decode_cache import DecodeCache
 from e8s.show.document_paths import CAST_DOC
 from e8s.show.documents import (
@@ -394,6 +395,24 @@ def _check_current_format(digest: str, blob: Callable[[str], bytes]) -> None:
     require_current_show_doc(blob(digest))
 
 
+def _from_base(
+    before: Mapping[str, str],
+    after: Mapping[str, str],
+    blob: Callable[[str], bytes],
+    cache: DecodeCache | None,
+    changed: Collection[str],
+    base: BaseShow,
+) -> Show | None:
+    """Returns the show of the `after` tree assembled from the base, or None to decode it whole.
+
+    A show assembled from the base writes only documents of the sets and pairs it lists, so it
+    has no orphan; it keeps the base's set IDs, keys, pins and pairs, so it is storable when the
+    base is.
+    """
+    trees = (LazyBlobs(before, blob), LazyBlobs(after, blob))
+    return decode_from_base(base.show, base.positions, trees, (before, after), changed, cache)
+
+
 def require_valid_digests(
     before: Mapping[str, str],
     after: Mapping[str, str],
@@ -401,6 +420,7 @@ def require_valid_digests(
     cache: DecodeCache | None = None,
     *,
     changed: Collection[str] | None = None,
+    base: BaseShow | None = None,
 ) -> Show | None:
     """Checks every changed path and decodes the show when any show document changed.
 
@@ -420,6 +440,9 @@ def require_valid_digests(
         cache: Decoded documents of earlier commits, or None to decode everything.
         changed: The paths whose digests differ between `before` and `after`, when the caller
             knows them; None compares the two trees.
+        base: The show a whole decode of `before` returned, with each set key's position and
+            whether it is storable; the show is then assembled from it and the changed
+            documents where that gives the whole decode's result, and decoded whole otherwise.
 
     Returns:
         show: The decoded `after` tree, or None when no show document changed.
@@ -444,6 +467,11 @@ def require_valid_digests(
         _require_current_format(after[SHOW_DOC], blob, cache)
     _require_required_docs(after)
     require_cast_beside_roles(after)
+    show = None if base is None else _from_base(before, after, blob, cache, changed, base)
+    if show is not None:
+        if base is None or not base.is_storable:
+            require_storable(show)
+        return show
     show = decode_show(LazyBlobs(after, blob), cache=cache, digests=after)
     require_storable(show)
     _require_no_orphans(show, written)

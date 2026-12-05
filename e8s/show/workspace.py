@@ -30,7 +30,7 @@ from e8s.core.errors import UnknownRefError
 from e8s.core.util import close_matches
 from e8s.show.decode_cache import DecodeCache, DecodedEntry, DecodeRecording
 from e8s.show.document_reading import read_migrated
-from e8s.show.document_repository import decode_cache_of, encode_cache_of
+from e8s.show.document_repository import decode_cache_of, decoded_bases_of, encode_cache_of
 from e8s.show.documents import (
     SHOW_DOC,
     MigratedRead,
@@ -212,6 +212,9 @@ class Workspace:
         digests = tree.digests if isinstance(tree, LazyBlobs) else None
         recording = DecodeRecording(self._decode_cache)
         show = decode_show(tree, revision, cache=recording, digests=digests)
+        bases = decoded_bases_of(self.repo)
+        if bases is not None and digests is not None:
+            bases.remember(self.show_id, revision, show)
         return _DecodedShow(show, recording.entries)
 
     def _show(self) -> Show | None:
