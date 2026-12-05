@@ -1145,6 +1145,6 @@ expect = { solve_ordered = [
 name = "forms.bottleneck_mixed_zeros"
 reason = """\
   when the zero costs have both signs, a zero threshold (min_max_threshold, bottleneck_value) \
-  is positive zero; v0.4.0 kept the zero np.unique's sort put first, which depends on numpy's \
-  sort path and platform (negative zero on macOS arm64)"""
+  is positive zero; v0.4.0 kept whichever zero np.unique's sort put first, so its sign depended \
+  on the number, order and platform of the costs (either sign occurs for mixed zeros)"""
 expect = { thresholds = ["0.0", "0.0", "0.0", "0.0", "0.0", "0.0"] }
