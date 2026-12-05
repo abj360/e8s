@@ -6,17 +6,21 @@ break lists past their cap, and sequences that claim more items than they hold
 
 The core bounds the arc lengths a curve's breaks gather when it builds the curve, and refuses
 one whose bound passes MAX_CURVE_BREAKS with GeometryError before any list exists; v0.4.0 listed
-every use of a shared part, 2**63 for this diamond, and never finished. The core also reserves
+every use of a shared part, 2**63 for this diamond, and never finished. The cap also refuses
+a join that shares nothing deep: 17 rings of a million points, whose list v0.4.0 built. The
+core also reserves
 a curve's points and parts at the length the sequence claims, so one claiming 2**62 items
 raises MemoryError, where v0.4.0 read them as far as they went.
 
 Contains:
     break_count_cap(): records the refusal of a join that reuses one part at each of 63 levels
+    flat_join_past_the_break_cap(): records the breaks of 17 joined rings of a million points
     claimed_lengths(): records what curves whose points or parts claim 2**62 items do
     ALLOCATION_CASES: the cases above
 """
 
 import importlib
+import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from types import ModuleType
 from typing import Any, overload
@@ -29,6 +33,8 @@ from tests.parity.geo_transform_inputs import RING, describe
 BREAK_DOUBLINGS = 63
 POLYLINE_TOL_M = 0.01
 CLAIMED_ITEMS = 2**62
+FLAT_RING_POINTS = 1_000_000
+FLAT_JOIN_PARTS = 17
 
 
 class LongSequence(Sequence[object]):
@@ -93,6 +99,25 @@ def break_count_cap(e8s: ModuleType) -> Mapping[str, Output]:
     return {"refused": ["ok"]}
 
 
+def flat_join_past_the_break_cap(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records the breaks of a join of 17 rings of a million points: 17,000,035 gathered.
+
+    The list path compiling, make_route and the readers read; v0.4.0 builds it in under a
+    second, and the core refuses it, over MAX_CURVE_BREAKS, with nothing shared deep.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The error class and code raised, or the type, dtype and shape returned.
+    """
+    turn = 2 * math.pi / FLAT_RING_POINTS
+    points = tuple((math.cos(i * turn), math.sin(i * turn)) for i in range(FLAT_RING_POINTS))
+    ring = e8s.Polyline.model_construct(points=points, closed=True)
+    root = e8s.CompositeCurve.model_construct(parts=(ring,) * FLAT_JOIN_PARTS, closed=False)
+    return {"breaks": describe(root._breaks)}
+
+
 def claimed_lengths(e8s: ModuleType) -> Mapping[str, Output]:
     """Records what measuring curves whose points or parts claim 2**62 items does.
 
@@ -116,5 +141,6 @@ def claimed_lengths(e8s: ModuleType) -> Mapping[str, Output]:
 
 ALLOCATION_CASES = (
     Case(area="geo", name="break_count_cap", run=break_count_cap),
+    Case(area="geo", name="flat_join_past_the_break_cap", run=flat_join_past_the_break_cap),
     Case(area="geo", name="claimed_lengths", run=claimed_lengths),
 )

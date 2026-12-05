@@ -1106,3 +1106,15 @@ reason = """\
 [case.expect.lengths]
 polyline = { error = "MemoryError" }
 composite = { error = "MemoryError" }
+
+[[case]]
+name = "geo.flat_join_past_the_break_cap"
+reason = """\
+  the break cap also refuses a curve that shares nothing deep: 17 rings of a million points \
+  joined gather 17,000,035 arc lengths, over MAX_CURVE_BREAKS = 16,777,216, so the breaks that \
+  path compiling, make_route and the readers read raise GeometryError. v0.4.0 listed all \
+  17,000,001 in under a second; its to_polyline of this join ran over 6 minutes"""
+
+[case.expect.breaks]
+error = "GeometryError"
+code = "GEOMETRY"
