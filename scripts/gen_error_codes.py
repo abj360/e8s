@@ -12,7 +12,8 @@ Contains:
     error_kinds(): reads each class of the E8sError family with its docstring's first line
     code_variant(): names the Rust ErrorCode variant of a code
     kind_variant(): names the Rust ErrorKind variant of an error class
-    rust_raisers(): finds the classes the core raises each code with, from its Rust sources
+    rust_raisers(): finds the classes the core raises or reports each code with, from its Rust
+        sources
     code_raisers(): finds the classes that raise or report each code in the library and the core
     render_docs(): renders the Markdown table of code, raising classes and meaning
     render_rust(): renders the Rust ErrorCode and ErrorKind enums
@@ -40,6 +41,9 @@ BASE_ERROR = "E8sError"
 KIND_SUFFIX = "Error"
 # A core raise site names its class and its code together: `ErrorKind::Schema, ErrorCode::Schema`.
 RUST_RAISE = re.compile(r"ErrorKind::(?P<kind>\w+),\s*ErrorCode::(?P<code>\w+)")
+# A core report site builds an issue with its code first: `Issue::error(ErrorCode::TempoStart, ...`.
+RUST_REPORT = re.compile(r"\bIssue::(?:error|warning)\(\s*ErrorCode::(?P<code>\w+)")
+ISSUE_CLASS = "ValidationIssue"
 RUST_SOURCE_FOLDER = "src"
 RUST_LINE_WIDTH = 100
 FIX_COMMAND = "uv run python scripts/gen_error_codes.py"
@@ -207,9 +211,10 @@ def _module_raisers(
 
 
 def rust_raisers() -> dict[str, list[str]]:
-    """Finds the classes the core raises each code with, from the crates' Rust sources.
+    """Finds the classes the core raises or reports each code with, from the crates' Rust sources.
 
-    Only `src/` folders count; the generated enums are skipped.
+    Only `src/` folders count; the generated enums are skipped. An issue the core builds counts
+    as reported by ValidationIssue, the class the binding builds from it.
 
     Returns:
         raisers: Member name to the sorted names of the classes the core raises it with.
@@ -220,9 +225,13 @@ def rust_raisers() -> dict[str, list[str]]:
     for path in sorted(CRATES_ROOT.rglob("*.rs")):
         if path == RUST_PATH or RUST_SOURCE_FOLDER not in path.relative_to(CRATES_ROOT).parts:
             continue
-        for found in RUST_RAISE.finditer(path.read_text(encoding="utf-8")):
+        source = path.read_text(encoding="utf-8")
+        for found in RUST_RAISE.finditer(source):
             if found["code"] in codes and found["kind"] in kinds:
                 raisers[codes[found["code"]]].add(kinds[found["kind"]])
+        for found in RUST_REPORT.finditer(source):
+            if found["code"] in codes:
+                raisers[codes[found["code"]]].add(ISSUE_CLASS)
     return {code: sorted(names) for code, names in raisers.items()}
 
 
