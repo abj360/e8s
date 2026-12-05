@@ -145,8 +145,11 @@ to Phase 5, after the port, where each one is measured against the ported baseli
   analytic path velocity (UP-9.2-34), facing that turns ahead of a set boundary (UP-9.2-33),
   exact facing-rotated footprints (UP-E-02), exact form transforms (UP-9.6-15), and a
   chord-and-bulge arc for near-flat arcs (UP-E-06).
-- **Needs a separate decision:** UP-E-05 redefines `bottleneck`, which changes every
-  bottleneck result.
+- **`bottleneck` redefined (maintainer, 2026-12-05):** UP-E-05. Among the assignments that tie
+  on the longest single move, `bottleneck` picks the one with the least total movement, so its
+  result no longer depends on the order the slots are listed in. This changes the assignment of
+  existing shows matched with `bottleneck`; it ships as a breaking change named in the release
+  notes, with no second mode kept for the old behaviour.
 - **Not in Phase 5 yet:** UP-9.1-39 to 42 need an SVG document reader, which no phase names.
   They are decided when Phase 5 is planned, either added or retired.
 - **Stays in Phase 4:** 39 IDs with small fixes that fit existing port tasks (G4, G5, G7, E1 to
