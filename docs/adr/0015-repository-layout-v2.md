@@ -1017,3 +1017,52 @@ still runs on every save; what changed is how much of the show each one walks ag
   13 (six full flushes about 10 of it); the tree read 4. At 5,000 x 60 the floor is the
   changed set itself: encoding its 5,000 placements takes 19 ms and decoding them again in
   the commit check 22 ms, beside the 13 ms file commit.
+
+### Addendum 2026-12-04: a save through a new workspace reads the documents the load decoded
+
+The seeded commit check left one cold path. Load through workspace A, edit one spot, drop A,
+then `save_show` through a new workspace B on the same repository: B checks that the base
+revision's stored documents are canonical, which needs the base show, and B decoded that whole
+tree through its own empty cache. Measured with the loading workspace dropped (reopened
+`FileRepository`, min of rounds, Apple M4): 342 ms at 300 x 60, 7,325 ms at 300 x 1,000 and
+7,540 ms at 5,000 x 60, against 19.8, 61.9 and 95.0 ms through the loading workspace.
+
+- **Decision.** A workspace's decode cache reads through the repository's decode cache. On a
+  miss in its own cache, it takes the document `load_show` seeded the repository's cache with,
+  while that document's objects live, keeps it as its own entry with the seed's weight, and
+  counts no decode. Only a document no live seed holds is decoded. Both caches decode in the
+  current format's ID context, and a key names the path, the digest and the digests of every
+  document the decode reads with it, so a seed is exactly what the miss would decode. A base of
+  an older format version is migrated without the cache, and a layout-1 base is read from its
+  migrated view, so neither reads a seed.
+- **What it does not do.** The workspace never writes to the repository's cache and never takes
+  the documents that cache decoded itself (commit-check decodes). History walks through
+  `show_at` and `parts_at` therefore add nothing to the repository's cache, each workspace keeps
+  its bound of 512 entries, and the decode counts tests pin per workspace stay as they were.
+  This answers the three reasons the addendum of 2026-11-29 gave for rejecting a cache shared
+  outright. Seeds stay weak: the workspace holds strongly only what it would have decoded and
+  held anyway.
+- **Work.** At 6 x 8, 40 x 12 and 6 x 80 (spots x sets) a one-spot save through a new workspace
+  decodes 3 documents instead of 28, 40 and 244: the base version of the changed set (the
+  edited show replaced its objects, so its seed was freed), the new version in the commit check,
+  and the show.json format check. It reads 5 distinct blobs: the 4 of the seeded commit check
+  and the base version of the changed document. `tests/unit/show/test_new_workspace_save.py`
+  counts both.
+- **Stored bytes and refusals unchanged.** Through the loading and a new workspace, a save stores
+  the same revisions (IDs, parents, changed paths) and head bytes, or refuses with the same
+  error, code, message, hint and context and lands the same revisions, on a canonical base, a
+  base with a non-canonical document (which still gets its normalizing revision first), a
+  layout-1 base and an older-format base (the v0.2.0 fixture), each current and stale. A save
+  with no live loaded show decodes the base itself, stores the same bytes, and leaves no seed.
+- **Behaviour change.** A document blob damaged between `load_show` and a save through another
+  workspace no longer stops that save, as it already did not through the loading workspace;
+  `fsck` and the next load report it.
+- **What is left.** The new workspace still assembles and validates the whole base show from the
+  cached documents, and decodes the base version of each changed document: one 5,000-spot set
+  takes about 35 ms to decode. Skipping that decode would need the canonical check to run on the
+  changed documents' bytes without the base show.
+- **Numbers** (`strict_save.py`: reopened `FileRepository`, load through A, one-spot edit, A
+  dropped, save through B; min of 3 rounds at 300 x 60 and of 2 at the caps; Apple M4, 1-minute
+  load 5.5 to 6.4 with other work running). Through the loading workspace, then a new one:
+  19.9 ms and 26.4 ms at 300 x 60 (384.3 ms before), 86.4 ms and 111.4 ms at 300 x 1,000
+  (7,324.5 ms before), 78.7 ms and 133.1 ms at 5,000 x 60 (7,540.5 ms before).
