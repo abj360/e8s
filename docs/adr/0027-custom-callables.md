@@ -1,6 +1,6 @@
 # ADR 0027: Custom callables with the compiled core
 
-- Status: Proposed
+- Status: Accepted (2026-12-05)
 - Date: 2026-12-05
 - Deciders: the maintainer (abj360)
 
@@ -56,6 +56,8 @@ Facts that shape the decision:
 
 Option B: **user callables run once per compile, layout or cost build, from the binding, and
 the core consumes only their output.** Built-in motions and generators run natively in the core.
+The maintainer accepted it on 2026-12-05 and answered the five open questions of the proposal;
+decisions 5, 8, 11, 12 and 13 record the answers.
 
 1. **The core never holds a Python object.** `e8s-core` takes data: a (513, 2) sample array per
    user-motion row, an (n, 2) slot array per user-generated form, an (n, m) extra-cost matrix.
@@ -75,49 +77,82 @@ the core consumes only their output.** Built-in motions and generators run nativ
      on and on every compile with `cache=False`. Never during `positions`, `sample`, `frames`,
      `segments` or `min_gaps`.
    - A user generator is called once per layout with `(params, n)`.
-   - `cost_fn` is called once per (spot, slot) pair, spots in problem order, slots in index
-     order, from a Rust loop in the binding. The negative-or-NaN check runs after the last call,
-     as today.
+   - A per-pair `cost_fn` is called once per (spot, slot) pair, spots in problem order, slots
+     in index order, from a Rust loop in the binding. The negative-or-NaN check runs after the
+     last call, as today.
 4. **Caching.** A plan whose rows use only built-ins is cached beside its `TransitionSpec`
    (ADR 0025 decision 6). A plan with a user-motion row is cached in the `PathEngine` that
    compiled it, because it depends on the registry as well as the part.
-5. **Errors.** An `Exception` raised by a user callable becomes the area's `E8sError`, with the
-   original as `__cause__`: `MatchError` for `cost_fn` (unchanged), `PathError` (`PATH`) for a
-   motion, `SchemaError` (`SCHEMA`) for a generator. Each hint states the function's contract, as
-   the registration probes do. `BaseException` subclasses that are not `Exception`
-   (`KeyboardInterrupt`, `SystemExit`) pass through unchanged. The binding holds no borrow of
-   the part cache or of any core value across a Python call, so a callable that calls `e8s`
-   again is safe. Every binding entry runs under `guard`, so a panic is `CORE_PANIC`.
+5. **Errors (maintainer's answer 1).** An `Exception` raised by a user callable becomes the
+   area's `E8sError`, with the original as `__cause__` and a hint: `MatchError` for `cost_fn`
+   (unchanged), `PathError` (`PATH`) for a motion, `SchemaError` (`SCHEMA`) for a generator.
+   Each hint states the function's contract, as the registration probes do. `BaseException`
+   subclasses that are not `Exception` (`KeyboardInterrupt`, `SystemExit`) pass through
+   unchanged. The binding holds no borrow of the part cache or of any core value across a
+   Python call, so a callable that calls `e8s` again is safe. Every binding entry runs under
+   `guard`, so a panic is `CORE_PANIC`.
 6. **The GIL.** The binding is attached while it calls Python and builds the inputs. The core
    work that follows may detach. No core loop reattaches to call Python.
 7. **Determinism.** The core's guarantees (byte-identical results across the CI cells, hash
    seeds and native against wasm) cover built-ins fully and user callables given the same
    output. A user function that is not pure, or whose own numpy result differs between
    platforms, moves its own rows only. The library does not call a function twice to check it.
-8. **Unknown names in wasm or without the registry.** A row naming a motion the registry does
-   not hold raises `UnknownRefError` (`UNKNOWN_REF`) with the registered names in the hint, in
-   every build, as v0.4.0 does. No `CUSTOM_UNAVAILABLE` code and no baked samples in Phase 4.
+8. **Unknown names in wasm or without the registry (answer 3).** A row naming a motion the
+   registry does not hold raises `UnknownRefError` (`UNKNOWN_REF`) with the registered names in
+   the hint, in every build, as v0.4.0 does. D13's baked samples in the show file and the
+   `CUSTOM_UNAVAILABLE` code move to Phase 5. Until then a browser app reports `UNKNOWN_REF`
+   for a user motion.
 9. **`where` and `Rename` stay Python.** A predicate over a pydantic `Placement` has no core
    counterpart until Phase 6 moves the models. Lane K keeps `where` in `e8s/cast/select.py`,
    its one definition beside the re-exports. `rewrite.py` stays (P1).
-10. **What changes for each public name.**
+10. **`motions=` on the analysis helpers.** The ten helpers that UP-9.2-31 and UP-9.2-32 cover
+    take a keyword-only `motions: MotionRegistry = DEFAULT_MOTIONS` and pass it to every
+    engine they build (task E3).
+11. **A batch form of `cost_fn` (answer 4).** `cost_fn` keeps its per-pair form and gains a
+    batch form, so a `match` at 10,000 spots can meet its budget with a cost function:
+    - `MatchOptions` gains `cost_form: Literal["pair", "batch"] = "pair"`, excluded from JSON
+      like `cost_fn`; `"batch"` without a `cost_fn` raises `SchemaError`. The form is declared,
+      never guessed from the function's signature.
+    - Batch signature, `BatchCostFn` in `e8s/choreo/match_models.py` beside `CostFn`:
+      `cost_fn(entities, starts, targets) -> (n, m)`, with `entities` the spot IDs in problem
+      order, `starts` (n, 2) and `targets` (m, 2) read-only arrays, and column j for slot j.
+      It is called once per cost build, by the binding.
+    - Its result goes through the per-pair rules: an exception, a non-numeric result or a shape
+      other than (n, m) raises `MatchError` ("cost_fn failed"), chained; a negative or NaN
+      cost raises `SchemaError`; infinity forbids the pair. Every `cost_fn` hint names both
+      forms.
+    - The six `test_match.py` tests that pin the per-pair-only behaviour are rewritten in F2,
+      each run over both forms, and listed in its commit body as recorded intended changes:
+      `test_cost_fn_adds_cost_and_infinity_forbids`, `test_cost_fn_rejects_negative_costs`,
+      `test_crossing_weight_untangles_a_cheaper_crossing`,
+      `test_regression_match_wraps_a_failing_cost_fn`,
+      `test_regression_match_cost_fn_error_is_chained_and_teaches` and
+      `test_regression_match_wraps_a_non_numeric_cost_fn_result`.
+12. **`motions=` in `e8s/show/` (answer 2).** `validate_show`, `compile_issues` and
+    `revalidate` take the same `motions=` keyword and compile with it. Lane P, which owns
+    `e8s/show/`, makes the change after P2; lanes E and F do not edit `e8s/show/`.
+13. **The API snapshot (answer 5).** The `motions=` change refreshes the API snapshot in E3,
+    with the ten names backticked in the commit subject. This is an approved exception to the
+    plan's rule that the API snapshot changes only in X2. F2's `cost_form` and lane P's
+    `motions=` follow the same rule: the commit that changes a public name names it.
+14. **What changes for each public name.**
 
-    | Public name                                                                                                  | Phase 4 change                                                                                                                                                         | Task |
-    | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-    | `MotionFn`, `MotionRegistry`, `register_motion`, `motions`, `MotionInfo`, `custom_path`                      | None. `motion.py` stays Python                                                                                                                                         | E1   |
-    | `weave`, `zigzag`, `figure_eight`, `spiral_motion`                                                           | Same signatures; bodies call the core                                                                                                                                  | E1   |
-    | `PathEngine`                                                                                                 | Same signature; user motions called by the binding at compile; caching as decision 4; a raising user motion now raises `PathError`                                     | E1   |
-    | `min_gaps`, `suggest_delays`, `suggest_waypoint`                                                             | New keyword-only `motions: MotionRegistry = DEFAULT_MOTIONS`, passed to every engine they build; flips UP-9.2-31 (3 cases)                                             | E3   |
-    | `speed`, `speeds`, `motion_contrast`, `position_at`, `direction_of_travel`, `energy_curve`, `phrase_profile` | The same keyword; flips UP-9.2-32 (7 cases)                                                                                                                            | E3   |
-    | `FormFnRegistry`, `register_form_fn`, `form_fns`, `FormFnInfo`, `GeneratedRecipe`                            | None. `form_fns.py` stays Python                                                                                                                                       | F3   |
-    | `rose_points`, `sine_wave_points`, `spiral_points`                                                           | Same signatures; bodies call the core                                                                                                                                  | F3   |
-    | `layout`, `placements`, `place`, `rebuild` and the form edits that take `registry=`                          | Same signatures; a user generator is called by the binding once per layout; a raising generator now raises `SchemaError`                                               | F3   |
-    | `MatchOptions` (`cost_fn`), `match`, `cost_matrix`                                                           | Same signatures and `cost_fn(entity, slot, start, target) -> float`; called from the binding's Rust loop; same `MatchError` and `SchemaError`; `to_json` still refuses | F2   |
-    | `where`                                                                                                      | None; not ported                                                                                                                                                       | K    |
+    | Public name                                                                                                  | Phase 4 change                                                                                                                                                                 | Task |
+    | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---- |
+    | `MotionFn`, `MotionRegistry`, `register_motion`, `motions`, `MotionInfo`, `custom_path`                      | None. `motion.py` stays Python                                                                                                                                                 | E1   |
+    | `weave`, `zigzag`, `figure_eight`, `spiral_motion`                                                           | Same signatures; bodies call the core                                                                                                                                          | E1   |
+    | `PathEngine`                                                                                                 | Same signature; user motions called by the binding at compile; caching as decision 4; a raising user motion now raises `PathError`                                             | E1   |
+    | `min_gaps`, `suggest_delays`, `suggest_waypoint`                                                             | New keyword-only `motions: MotionRegistry = DEFAULT_MOTIONS`, passed to every engine they build; flips UP-9.2-31 (3 cases)                                                     | E3   |
+    | `speed`, `speeds`, `motion_contrast`, `position_at`, `direction_of_travel`, `energy_curve`, `phrase_profile` | The same keyword; flips UP-9.2-32 (7 cases)                                                                                                                                    | E3   |
+    | `FormFnRegistry`, `register_form_fn`, `form_fns`, `FormFnInfo`, `GeneratedRecipe`                            | None. `form_fns.py` stays Python                                                                                                                                               | F3   |
+    | `rose_points`, `sine_wave_points`, `spiral_points`                                                           | Same signatures; bodies call the core                                                                                                                                          | F3   |
+    | `layout`, `placements`, `place`, `rebuild` and the form edits that take `registry=`                          | Same signatures; a user generator is called by the binding once per layout; a raising generator now raises `SchemaError`                                                       | F3   |
+    | `MatchOptions` (`cost_fn`), `match`, `cost_matrix`                                                           | Per-pair `cost_fn(entity, slot, start, target) -> float` unchanged, called from the binding's Rust loop; new `cost_form` and batch form (decision 11); `to_json` still refuses | F2   |
+    | `where`                                                                                                      | None; not ported                                                                                                                                                               | K    |
+    | `validate_show`, `compile_issues`, `revalidate`                                                              | New keyword-only `motions: MotionRegistry = DEFAULT_MOTIONS` (decision 12)                                                                                                     | P    |
 
-    The `motions=` keyword is additive: its commit names the ten functions backticked and
-    refreshes the API snapshot. The wrapped exceptions each get a `test_regression_` test:
-    `test_regression_failing_user_motion_raises_path_error` (E1) and
+    The `motions=` keyword is additive. The wrapped exceptions each get a `test_regression_`
+    test: `test_regression_failing_user_motion_raises_path_error` (E1) and
     `test_regression_failing_form_generator_raises_schema_error` (F3).
 
 ## Alternatives
@@ -144,12 +179,14 @@ the core consumes only their output.** Built-in motions and generators run nativ
   (the ledger tests of UP-9.2-31 and UP-9.2-32 among them), and breaks the Phase 4 exit rule
   that the API snapshot differs only by names whose removal was due. The project's own
   instructions name `MotionFn` and `register_form_fn` as the extension points.
-- **A batch `cost_fn(entities, slots, starts, targets) -> (n, m)` now.** Rejected for Phase 4:
-  it rewrites six v0.4.0 tests that call the per-pair form, and 29 ms fits the budget. One numpy
-  matrix costs 0.24 ms at 500 by 500; see "What would change our mind".
-- **Bake user-motion samples into the stored show now (D13), with a `CUSTOM_UNAVAILABLE` code.**
-  Rejected for Phase 4: a new stored shape and a new error code, both outside the phase.
-  `UNKNOWN_REF` already says the motion is not registered. Phase 6 owns the show file.
+- **A batch form only, replacing the per-pair form.** Rejected by the maintainer's answer 4:
+  the per-pair form stays the simple choice for small shows, and the batch form sits beside it.
+- **Tell the two forms apart by the function's signature.** Rejected: `inspect.signature` fails
+  on many callables (builtins, `functools.partial` of C functions) and guesses wrong on
+  `*args`; a declared `cost_form` cannot.
+- **Bake user-motion samples into the stored show in Phase 4 (D13), with a
+  `CUSTOM_UNAVAILABLE` code.** Rejected for Phase 4: a new stored shape and a new error code,
+  both outside the phase. The maintainer moved both to Phase 5 (answer 3).
 - **Check purity by calling each user function twice.** Rejected: it doubles the cost and adds
   a refusal that v0.4.0 does not have.
 
@@ -162,14 +199,18 @@ the core consumes only their output.** Built-in motions and generators run nativ
   224 µs per such row, so the port is about ten times faster on them.
 - `match` at 500 by 500 with a trivial `cost_fn` drops from 139 ms of cost building to about
   29 ms; without one, nothing changes.
-- Two behaviour changes in Phase 4 beyond the ledger flips: a user motion or generator that
-  raises now raises `PathError` or `SchemaError`, chained to the original. No v0.4.0 test pins
-  the old raw exception.
-- `validate_show`, `compile_issues` and `revalidate` still compile with the default motions, so a
-  show with a user motion still reports `UNKNOWN_REF` there. They live in `e8s/show/`, which
-  lanes E and F do not edit.
-- A browser app sees `UNKNOWN_REF` for a show that names a user motion. The core's entry points
-  already take samples, so a later phase can feed them from JavaScript or from the file.
+- Behaviour changes in Phase 4 beyond the ledger flips, all approved on 2026-12-05: a user
+  motion or generator that raises now raises `PathError` or `SchemaError`, chained to the
+  original (no v0.4.0 test pins the old raw exception); `cost_fn` has a batch form, and six
+  v0.4.0 tests are rewritten for it; `motions=` reaches ten analysis helpers and, through
+  lane P, three validation functions.
+- The API snapshot changes in E3, F2 and lane P as well as X2.
+- Until lane P lands decision 12, `validate_show`, `compile_issues` and `revalidate` compile
+  with the default motions, so a show with a user motion reports `UNKNOWN_REF` there.
+- Until Phase 5, a browser app sees `UNKNOWN_REF` for a show that names a user motion. The
+  core's entry points already take samples, so Phase 5 only has to store and read them.
+- A batch `cost_fn` returns an (n, m) float64 matrix: 800 MB at 10,000 by 10,000, the size of
+  the dense cost matrix the solver already holds at that size.
 - `MotionRegistry` and `FormFnRegistry` stay Python objects until Phase 6; the core never sees
   them.
 
@@ -196,6 +237,8 @@ of 7 runs (cost building, 3).
 | Option B, `compile_all` with 18,900 user-motion rows, estimated        | about 0.38 s; budget 2 s                        |
 | Option B, `match` 500 by 500 with `cost_fn`, cost building, estimated  | about 29 ms; budget 0.2 s for the whole `match` |
 | Per-pair `cost_fn` at `MAX_SPOTS` 5,000 by 5,000, from Rust, estimated | about 2.9 s                                     |
+| Per-pair `cost_fn` at 10,000 by 10,000, from Rust, estimated           | about 11.6 s                                    |
+| Batch `cost_fn` as one numpy matrix at 10,000 by 10,000, estimated     | about 0.1 s (0.24 ms times 400) and 800 MB      |
 
 The compile rows use `seeded_show(11, 300, 4)` with every row set to `weave` (`cycles` 2,
 `amplitude` 0.5). The native weave uses Rust's `sin`, not `libm`; it is an estimate of order,
@@ -203,12 +246,11 @@ not a parity result.
 
 ## What would change our mind
 
-- A budget that includes `cost_fn` at 5,000 or 10,000 spots (task X1 step 2b measures matching
-  at 10,000): per-pair calls cost about 2.9 s at 5,000 by 5,000, so `cost_fn` would take the
-  batch form `(entities, slots, starts, targets) -> (n, m)`, with no shim.
-- A browser app that must open shows with user motions: then the phase that owns the show file
-  decides between baked samples (D13) and samples supplied by JavaScript through the same entry
-  points.
+- A batch `cost_fn` that still misses the 10,000-spot `match` budget, in time or in memory:
+  then the cost moves to a declarative term the core evaluates per pair, a Phase 5 capability.
+- Baked samples that make show files too large: each user-motion row stores 257 vertices,
+  about 4 KB as float64, so 18,900 such rows add about 78 MB. Then Phase 5 prefers samples
+  that the app supplies through the same entry points.
 - A user-motion row that compiles slower than 50 µs in the core on the CI runner class: then
   the binding's call path is profiled before lane E closes.
 - A need for user callables at query time, such as a motion that depends on the playhead:
