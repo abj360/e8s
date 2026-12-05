@@ -16,6 +16,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyInt};
 
+use super::read;
 use crate::base::host::repr_of;
 use crate::cache::PartCache;
 use crate::errors::{guard, loaded, to_py_err};
@@ -31,9 +32,9 @@ static MEASURES: LazyLock<PartCache<Measures>> = LazyLock::new(PartCache::new);
 /// TimelineError a lookup raises for such a number, never Python's OverflowError.
 fn measure_number(int: &Bound<'_, PyAny>, field: &'static str) -> PyResult<i64> {
     let py = int.py();
-    int.extract().or_else(|err| {
+    int.extract().or_else(|_| {
         if !int.is_instance_of::<PyInt>() {
-            return Err(err);
+            return Err(read::wrong_kind(int, field, "an int"));
         }
         let digits = int.str()?.to_string();
         Err(to_py_err(
@@ -45,13 +46,10 @@ fn measure_number(int: &Bound<'_, PyAny>, field: &'static str) -> PyResult<i64> 
 
 fn read_setting(part: &Bound<'_, PyAny>) -> PyResult<MeasureSetting> {
     let py = part.py();
-    let mut changes = Vec::new();
-    for change in part.getattr(intern!(py, "changes"))?.try_iter()? {
-        changes.push(change?.extract()?);
-    }
+    let changes = read::pairs(&part.getattr(intern!(py, "changes"))?, "changes")?;
     let start = part.getattr(intern!(py, START_MEASURE))?;
     Ok(MeasureSetting {
-        counts_per_measure: part.getattr(intern!(py, "counts_per_measure"))?.extract()?,
+        counts_per_measure: read::field_number(part, intern!(py, "counts_per_measure"))?,
         start_measure: measure_number(&start, START_MEASURE)?,
         changes,
     })
@@ -140,7 +138,10 @@ pub fn label_at(tl: &Bound<'_, PyAny>, c: f64) -> PyResult<Option<MeasureLabel>>
 /// >>> count_to_measure(tl, 130.0)
 /// MeasureLabel(measure=33, count_in_measure=3.0)
 #[pyfunction]
-fn count_to_measure<'py>(tl: &Bound<'py, PyAny>, c: f64) -> PyResult<Option<Bound<'py, PyAny>>> {
+fn count_to_measure<'py>(
+    tl: &Bound<'py, PyAny>,
+    #[pyo3(from_py_with = read::count)] c: f64,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
     let py = tl.py();
     let Some(label) = label_at(tl, c)? else {
         return Ok(None);
@@ -175,7 +176,7 @@ fn whole_measure(measure: &Bound<'_, PyAny>) -> PyResult<i64> {
 fn measure_to_count(
     tl: &Bound<'_, PyAny>,
     measure: &Bound<'_, PyAny>,
-    count_in_measure: f64,
+    #[pyo3(from_py_with = read::count_in_measure)] count_in_measure: f64,
 ) -> PyResult<f64> {
     let py = tl.py();
     if count_in_measure.is_nan() {

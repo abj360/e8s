@@ -14,7 +14,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString, PyTuple};
 
 use super::convert::read_timeline;
-use crate::base::host::{read_text, run};
+use super::read;
+use crate::base::host::run;
 use crate::cache::PartCache;
 use crate::errors::loaded;
 
@@ -23,18 +24,17 @@ const VALIDATION_MODULE: &str = "e8s.core.validation";
 static FINDINGS: LazyLock<PartCache<Vec<Issue>>> = LazyLock::new(PartCache::new);
 
 fn label(item: &Bound<'_, PyAny>) -> PyResult<String> {
-    let label = item.getattr(intern!(item.py(), "label"))?;
-    Ok(read_text(label.cast::<PyString>()?).into_owned())
+    read::text(&item.getattr(intern!(item.py(), "label"))?, "label")
 }
 
 fn items<T>(
     tl: &Bound<'_, PyAny>,
     field: &Bound<'_, PyString>,
-    read: impl Fn(&Bound<'_, PyAny>) -> PyResult<T>,
+    read_item: impl Fn(&Bound<'_, PyAny>) -> PyResult<T>,
 ) -> PyResult<Vec<T>> {
     let mut found = Vec::new();
-    for item in tl.getattr(field)?.try_iter()? {
-        found.push(read(&item?)?);
+    for item in read::sequence(&tl.getattr(field)?, &field.to_string_lossy())? {
+        found.push(read_item(&item?)?);
     }
     Ok(found)
 }
@@ -46,11 +46,17 @@ fn read_measures(tl: &Bound<'_, PyAny>) -> PyResult<Option<MeasureLengths>> {
         return Ok(None);
     }
     Ok(Some(MeasureLengths {
-        counts_per_measure: setting
-            .getattr(intern!(py, "counts_per_measure"))?
-            .extract()?,
-        changes: items(&setting, intern!(py, "changes"), |change| change.extract())?,
+        counts_per_measure: read::field_number(&setting, intern!(py, "counts_per_measure"))?,
+        changes: read::pairs(&setting.getattr(intern!(py, "changes"))?, "changes")?,
     }))
+}
+
+fn read_section(track: &Bound<'_, PyAny>) -> PyResult<Option<(f64, f64)>> {
+    let section = track.getattr(intern!(track.py(), "section"))?;
+    if section.is_none() {
+        return Ok(None);
+    }
+    read::pair(&section, "section").map(Some)
 }
 
 fn read_checked(tl: &Bound<'_, PyAny>) -> PyResult<CheckedTimeline> {
@@ -60,23 +66,26 @@ fn read_checked(tl: &Bound<'_, PyAny>) -> PyResult<CheckedTimeline> {
         markers: items(tl, intern!(py, "markers"), |marker| {
             Ok(Marker {
                 label: label(marker)?,
-                at_count: marker.getattr(intern!(py, "at_count"))?.extract()?,
+                at_count: read::field_number(marker, intern!(py, "at_count"))?,
             })
         })?,
         measures: read_measures(tl)?,
         cues: items(tl, intern!(py, "cues"), |cue| {
             Ok(Cue {
                 label: label(cue)?,
-                estimated_seconds: cue.getattr(intern!(py, "estimated_seconds"))?.extract()?,
+                estimated_seconds: read::field_number(cue, intern!(py, "estimated_seconds"))?,
             })
         })?,
         audio: items(tl, intern!(py, "audio"), |track| {
             Ok(AudioTrack {
                 label: label(track)?,
-                section: track.getattr(intern!(py, "section"))?.extract()?,
+                section: read_section(track)?,
             })
         })?,
-        total_counts: tl.getattr(intern!(py, "total_counts"))?.extract()?,
+        total_counts: read::optional_number(
+            &tl.getattr(intern!(py, "total_counts"))?,
+            "total_counts",
+        )?,
     })
 }
 

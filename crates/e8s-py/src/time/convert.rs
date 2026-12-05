@@ -16,6 +16,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use super::read;
 use crate::cache::{CacheStats, PartCache};
 use crate::errors::{guard, loaded, to_py_err};
 
@@ -115,10 +116,7 @@ fn refusal(part: &Bound<'_, PyAny>, err: &CoreError) -> PyResult<PyErr> {
 /// Returns a SchemaError for an unknown mode, or the error of reading a field.
 pub fn read_timeline(part: &Bound<'_, PyAny>) -> PyResult<Timeline> {
     let py = part.py();
-    let value: String = part
-        .getattr(intern!(py, "mode"))?
-        .getattr(intern!(py, "value"))?
-        .extract()?;
+    let value = read::text(&part.getattr(intern!(py, "mode"))?, "mode")?;
     let Some(mode) = TimelineMode::from_value(&value) else {
         let err = CoreError::new(
             ErrorKind::Schema,
@@ -130,23 +128,24 @@ pub fn read_timeline(part: &Bound<'_, PyAny>) -> PyResult<Timeline> {
         return Err(to_py_err(py, &err));
     };
     let mut tempos = Vec::new();
-    for section in part.getattr(intern!(py, "tempos"))?.try_iter()? {
+    for section in read::sequence(&part.getattr(intern!(py, "tempos"))?, "tempos")? {
         let section = section?;
         tempos.push(TempoSection {
-            at_count: section.getattr(intern!(py, "at_count"))?.extract()?,
-            counts_per_minute: section
-                .getattr(intern!(py, "counts_per_minute"))?
-                .extract()?,
-            ramp_to: section.getattr(intern!(py, "ramp_to"))?.extract()?,
-            ramp_counts: section.getattr(intern!(py, "ramp_counts"))?.extract()?,
+            at_count: read::field_number(&section, intern!(py, "at_count"))?,
+            counts_per_minute: read::field_number(&section, intern!(py, "counts_per_minute"))?,
+            ramp_to: read::optional_number(&section.getattr(intern!(py, "ramp_to"))?, "ramp_to")?,
+            ramp_counts: read::optional_number(
+                &section.getattr(intern!(py, "ramp_counts"))?,
+                "ramp_counts",
+            )?,
         });
     }
     let mut holds = Vec::new();
-    for hold in part.getattr(intern!(py, "holds"))?.try_iter()? {
+    for hold in read::sequence(&part.getattr(intern!(py, "holds"))?, "holds")? {
         let hold = hold?;
         holds.push(Hold {
-            at_count: hold.getattr(intern!(py, "at_count"))?.extract()?,
-            seconds: hold.getattr(intern!(py, "seconds"))?.extract()?,
+            at_count: read::field_number(&hold, intern!(py, "at_count"))?,
+            seconds: read::field_number(&hold, intern!(py, "seconds"))?,
         });
     }
     Ok(Timeline {

@@ -1161,3 +1161,86 @@ expect = { findings = [
     ["error", "HOLD_OVERLAP", "hold at 3", "2 holds share one count", "merge them into one hold"],
   ] },
 ] }
+
+[[case]]
+name = "time.time_arguments_v040_mishandled"
+reason = """\
+  an argument or a field of a type the time functions cannot read raises SchemaError naming \
+  it: text and None as a count, seconds or count in measure (v0.4.0: TypeError), and in a \
+  timeline built without its checks, text, None or an int label, a mode outside \
+  TimelineMode, a measure change that is not a pair, or a start_measure that is not an int \
+  (v0.4.0: TypeError, ValueError or AttributeError, or an answer where the field went unread: \
+  validate_timeline reported nothing and count_to_seconds converted with a mode of 5, \
+  validate_timeline accepted an int label or text total_counts). An int too large for a float \
+  reads as an infinity of its sign, so it is refused as that infinity is: TimeRangeError for \
+  the conversions, SchemaError for a compiled clock's methods, TimelineError for a measure \
+  label past 64 bits (v0.4.0: OverflowError, except for count_to_measure with measures off, \
+  which returned None, a negative count, a TimeRangeError, and measure_to_count, a \
+  TimeRangeError, all three as here)"""
+expect = { calls = [
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimelineError", code = "TIMELINE" },
+  { error = "TimelineError", code = "TIMELINE" },
+  { value = "None" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "None" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "None" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "None" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "0.5" },
+  { value = "None" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "0.5" },
+  { value = "None" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "0.5" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "ValidationReport(issues=())" },
+  { value = "0.5" },
+  { error = "SchemaError", code = "SCHEMA" },
+] }

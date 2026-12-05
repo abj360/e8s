@@ -18,7 +18,7 @@ Contains:
     clock_ramp_round_trips_on_10000_seeded_timelines(): pins the round trip through ramps
     compiled_clock_objects(): records a clock's own methods on NaN and infinities, and equality
     count_to_seconds_timed(): converts the counts of a few timelines many times over
-    CASES: the time area's cases, with the measure and timeline-check cases of time_checks
+    CASES: the time area's cases, with those of time_checks and time_arguments
 """
 
 import hashlib
@@ -33,6 +33,7 @@ from pydantic import JsonValue
 
 from tests.parity.cases import Case, Output
 from tests.parity.draws import power_of_ten, uniform
+from tests.parity.time_arguments import time_arguments_v040_mishandled
 from tests.parity.time_checks import (
     measure_inputs_v040_mishandled,
     measure_labels_on_seeded_settings,
@@ -372,6 +373,7 @@ CASES = (
         run=measures_before_a_change_past_64_bits,
     ),
     Case(area="time", name="measure_inputs_v040_mishandled", run=measure_inputs_v040_mishandled),
+    Case(area="time", name="time_arguments_v040_mishandled", run=time_arguments_v040_mishandled),
     Case(
         area="time",
         name="timeline_findings_on_seeded_timelines",
