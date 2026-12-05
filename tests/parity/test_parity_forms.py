@@ -18,6 +18,8 @@ Contains:
         point with SchemaError
     test_regression_ordered_solve_without_columns_finds_no_assignment: returns no columns where
         v0.4.0 raised numpy's ValueError
+    test_regression_ordered_solve_refuses_an_unknown_combine: refuses with SchemaError the
+        names v0.4.0 solved as "max", and solves "sum" and "max" as v0.4.0 did
 """
 
 from collections.abc import Callable
@@ -46,6 +48,8 @@ MOVE_CASES = (
 REFUSALS = "solver_refusals"
 NAN_INPUTS = "nan_inputs_raise_schema_errors"
 NO_COLUMNS = "ordered_without_columns"
+COMBINE_NAMES = "ordered_combine_names"
+VALID_COMBINES = 2
 TIE_INSTANCES = 10_000
 ORIENTATIONS = 2
 # The refusal case's matrices: NaN, -inf and NaN beside +inf are invalid; then three infeasible.
@@ -145,3 +149,19 @@ def test_regression_ordered_solve_without_columns_finds_no_assignment(
     assert isinstance(oracle, list)
     assert oracle == [{"error": "ValueError", "code": None}] * len(oracle)
     assert core == [{"ok": []}] * len(oracle)
+
+
+def test_regression_ordered_solve_refuses_an_unknown_combine(
+    parity_area: Callable[[str], AreaRun],
+) -> None:
+    run = parity_area("forms")
+    _passed(run, COMBINE_NAMES)
+    oracle = run.oracle[f"{PREFIX}{COMBINE_NAMES}"]["solve_ordered"]
+    core = run.core[f"{PREFIX}{COMBINE_NAMES}"]["solve_ordered"]
+    assert isinstance(oracle, list)
+    assert isinstance(core, list)
+    by_sum, by_max = oracle[:VALID_COMBINES]
+    assert by_sum != by_max
+    assert oracle[VALID_COMBINES:] == [by_max] * (len(oracle) - VALID_COMBINES)
+    assert core[:VALID_COMBINES] == oracle[:VALID_COMBINES]
+    assert core[VALID_COMBINES:] == [SCHEMA] * (len(oracle) - VALID_COMBINES)

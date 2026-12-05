@@ -1127,3 +1127,16 @@ reason = """\
   an ordered solve of rows with no columns finds no assignment and returns no columns, as for \
   any other matrix with no ordered assignment, where v0.4.0 raised numpy's ValueError"""
 expect = { solve_ordered = [{ ok = [] }, { ok = [] }, { ok = [] }, { ok = [] }] }
+
+[[case]]
+name = "forms.ordered_combine_names"
+reason = """\
+  an ordered solve refuses a combine name other than "sum" or "max" with SchemaError, where \
+  v0.4.0 solved any name but "sum" as "max""""
+expect = { solve_ordered = [
+  { ok = [0, 1, 2] },
+  { ok = [1, 2, 3] },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+] }

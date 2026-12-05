@@ -23,6 +23,7 @@ Contains:
     solver_refusals(): records which matrices the min-sum solver refuses, and how
     nan_inputs_raise_schema_errors(): records how every solver meets a NaN input
     ordered_without_columns(): records an ordered solve of rows with no columns
+    ordered_combine_names(): records an ordered solve under valid and unknown combine names
     CASES: the forms area's cases, with the crossing and swap repair cases of forms_moves
 """
 
@@ -346,6 +347,22 @@ def ordered_without_columns(e8s: ModuleType) -> Mapping[str, Output]:
     }
 
 
+COMBINE_NAMES = ("sum", "max", "MAX", "min", "")
+# Seeded search result: the smallest total takes columns 0, 1, 2; the smallest largest 1, 2, 3.
+COMBINE_COST = ((8.0, 6.0, 7.0, 3.0), (8.0, 1.0, 5.0, 7.0), (8.0, 5.0, 3.0, 3.0))
+
+
+def ordered_combine_names(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records an ordered solve under each name in COMBINE_NAMES, the two valid ones first.
+
+    Returns:
+        outputs: Per name, the columns found or the error's class and code.
+    """
+    solve_ordered = solver(e8s, "solve_ordered")
+    cost = np.array(COMBINE_COST)
+    return {"solve_ordered": [outcome(solve_ordered, cost, name) for name in COMBINE_NAMES]}
+
+
 CASES = (
     Case(
         area="forms",
@@ -370,4 +387,5 @@ CASES = (
         run=nan_inputs_raise_schema_errors,
     ),
     Case(area="forms", name="ordered_without_columns", run=ordered_without_columns),
+    Case(area="forms", name="ordered_combine_names", run=ordered_combine_names),
 )
