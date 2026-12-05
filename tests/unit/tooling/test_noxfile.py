@@ -105,12 +105,17 @@ Contains:
     test_wheels_jobs_wait_for_the_release_version_check: every build needs the version job,
         which checks the tag against Cargo.toml on a tag
     test_wheels_test_the_installed_wheel_on_313_and_314: the ported tests run against the
-        installed wheel from a copy of the suite on each supported Python
+        wheel installed by hash with the hashed wheel-test export, from a copy of the suite on
+        each supported Python
     imported_modules(): lists the third-party modules that test files reach
     test_imported_modules_follows_test_modules: proves the import scan follows `tests` modules
     requirement_name(): returns the distribution name a requirement starts with
     test_wheels_install_every_package_the_ported_tests_import: the wheel's dependencies plus
-        WHEEL_TEST_TOOLS are exactly what the ported tests import, all from the dev group
+        the wheel-test group's tools are exactly what the ported tests import, and the dev
+        group includes that group
+    wheel_requirement(): runs the workflow's WHEEL_REQUIREMENT script on one wheel
+    test_wheel_requirement_pins_the_built_wheel_to_its_sha256: the printed requirement names
+        the wheel's file URI with every extra and its sha256
     unpinned_actions(): lists the `uses:` lines that do not pin a full commit SHA
     test_every_wheels_action_is_pinned_to_a_sha: every action in wheels.yml is SHA-pinned
     test_unpinned_actions_sees_a_tag_or_short_sha: proves the pin check can fail
@@ -129,6 +134,7 @@ Contains:
 """
 
 import ast
+import hashlib
 import itertools
 import os
 import re
@@ -345,10 +351,19 @@ LOCK_UNCHANGED = "run: git diff --exit-code -- Cargo.lock"
 ON_A_TAG = "github.ref_type == 'tag'"
 RELEASE_VERSION_RUN = 'python3 scripts/check_release_version.py "$TAG"'
 TESTS_FROM_SUITE = "run: mkdir suite && cp -R tests pyproject.toml suite/"
-WHEEL_INSTALL = re.compile(
-    r'--constraint (?:/w/)?constraints\.txt \\\n\s+"\$wheel\[all\]" \$WHEEL_TEST_TOOLS$',
+WHEEL_TEST_GROUP = "wheel-test"
+WHEEL_TEST_EXPORT = re.compile(
+    r"uv export --locked --format requirements-txt --only-group wheel-test --no-emit-project\n"
+    r"\s+--quiet --output-file wheel-test\.txt$",
     re.MULTILINE,
 )
+WHEEL_PIN = re.compile(r'-c "\$WHEEL_REQUIREMENT" "\$wheel" > (?:/tmp/)?wheel\.txt$', re.MULTILINE)
+WHEEL_INSTALL = re.compile(
+    r"pip install --quiet --require-hashes --only-binary :all: \\\n"
+    r"\s+--requirement (?:/w/)?wheel-test\.txt --requirement (?:/tmp/)?wheel\.txt$",
+    re.MULTILINE,
+)
+WHEEL_HASH_LINE = re.compile(r"^e8s\[all\] @ (file:///\S+) --hash=sha256:([0-9a-f]{64})$")
 FIRST_PARTY = "e8s"
 FIRST_PARTY_TESTS = "tests"
 SUITE_ENTRY_FILES = ("tests/conftest.py", "tests/ledger_plugin.py")
@@ -1385,6 +1400,8 @@ def test_wheels_test_the_installed_wheel_on_313_and_314() -> None:
     for name in WHEEL_JOBS:
         job = ci_job(workflow, name)
         assert sum(TESTS_FROM_SUITE in step for step in job_steps(job)) == 1, name
+        assert WHEEL_TEST_EXPORT.search(job), name
+        assert WHEEL_PIN.search(job), name
         assert WHEEL_INSTALL.search(job), name
         assert '-P -c "$WHEEL_CHECK"' in job, name
         assert "-P -m pytest $PORTED_TESTS" in job, name
@@ -1449,16 +1466,43 @@ def requirement_name(spec: str) -> str:
 
 
 def test_wheels_install_every_package_the_ported_tests_import() -> None:
-    workflow = WHEELS_WORKFLOW.read_text(encoding="utf-8")
-    tools = (job_value(workflow_section(workflow, "env"), "WHEEL_TEST_TOOLS", 2) or "").split()
     project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    groups = project["dependency-groups"]
+    wheel_test = [requirement_name(spec) for spec in groups[WHEEL_TEST_GROUP]]
+    assert wheel_test[0] == FIRST_PARTY
+    assert f"{FIRST_PARTY}[all]" in groups[WHEEL_TEST_GROUP]
+    tools = {name.replace("-", "_") for name in wheel_test[1:]}
     metadata = project["project"]
     requirements = [*metadata["dependencies"], *metadata["optional-dependencies"]["all"]]
     runtime = {requirement_name(spec).replace("-", "_") for spec in requirements}
     roots = [ROOT / path for path in (*PORTED_TESTS, *SUITE_ENTRY_FILES)]
-    assert imported_modules(roots) - runtime == set(tools)
-    dev = {requirement_name(spec) for spec in project["dependency-groups"]["dev"]}
-    assert set(tools) <= dev
+    assert imported_modules(roots) - runtime == tools
+    assert {"include-group": WHEEL_TEST_GROUP} in groups["dev"]
+
+
+def wheel_requirement(wheel: Path) -> str:
+    """Runs the workflow's WHEEL_REQUIREMENT script on a wheel and returns the line it prints."""
+    script = job_value(
+        workflow_section(WHEELS_WORKFLOW.read_text(encoding="utf-8"), "env"),
+        "WHEEL_REQUIREMENT",
+        2,
+    )
+    assert script
+    return subprocess.run(
+        [sys.executable, "-I", "-c", script, str(wheel)],
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
+    ).stdout
+
+
+def test_wheel_requirement_pins_the_built_wheel_to_its_sha256(tmp_path: Path) -> None:
+    wheel = tmp_path / "e8s-0.0.0-cp313-abi3-any.whl"
+    wheel.write_bytes(b"not a real wheel")
+    found = WHEEL_HASH_LINE.match(wheel_requirement(wheel).rstrip("\n"))
+    assert found, wheel_requirement(wheel)
+    assert found[1] == wheel.resolve().as_uri()
+    assert found[2] == hashlib.sha256(b"not a real wheel").hexdigest()
 
 
 def unpinned_actions(workflow: str) -> list[str]:

@@ -24,8 +24,7 @@ Contains:
 """
 
 import json
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -33,12 +32,8 @@ import pytest
 
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import E8sError, StorageError
-from e8s.core.ids import SetId
 from e8s.show import backend, document_repository
-from e8s.show.changes import apply_change
-from e8s.show.collab_models import PlacementOp
 from e8s.show.decode_cache import DECODE_CACHE_BYTES, DecodeCache
-from e8s.show.file_backend import OBJECT_DIR, FileBackend
 from e8s.show.file_repository import FileRepository
 from e8s.show.files import show_changes
 from e8s.show.fsck import fsck
@@ -47,8 +42,8 @@ from e8s.show.models import Show
 from e8s.show.show_io import load_show, save_show
 from e8s.show.tree_parts import TreeParts
 from e8s.show.workspace import open_workspace
-from tests.fixtures.fsck_repos import show_path
 from tests.fixtures.generators import seeded_show
+from tests.fixtures.reopened_saves import blob_reads, damage_blob, moved_spot
 
 AT = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 STEP = timedelta(minutes=1)
@@ -78,29 +73,6 @@ TINY_BUDGET = 1024
 UNCAST_SPOT = "Z9"
 
 type Change = Callable[[dict[str, bytes]], dict[str, bytes]]
-
-
-def _one_spot_edit(show: Show) -> Show:
-    """Moves the first spot of EDITED_SET to a place it never held."""
-    spot = show.cast.ids()[0]
-    stored = next(p for p in show.set(EDITED_SET).placements if p.entity == spot)
-    moved = PlacementOp(set_id=SetId(EDITED_SET), placement=stored.replace(x=-42.0))
-    return apply_change(show, [moved], force=True)
-
-
-@contextmanager
-def _blob_reads(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
-    """Records each blob digest a FileBackend reads."""
-    digests: list[str] = []
-    blob = FileBackend.blob
-
-    def counting_blob(self: FileBackend, show_id: str, digest: str) -> bytes:
-        digests.append(digest)
-        return blob(self, show_id, digest)
-
-    with monkeypatch.context() as patched:
-        patched.setattr(FileBackend, "blob", counting_blob)
-        yield digests
 
 
 def _stored(root: Path, sets: int = SETS) -> str:
@@ -196,9 +168,9 @@ def test_regression_first_save_after_reopening_decodes_only_changed_documents(
     _stored(tmp_path, sets)
     reopened = FileRepository(tmp_path)
     ws = open_workspace(reopened, SHOW_ID)
-    edited = _one_spot_edit(load_show(ws))
+    edited = moved_spot(load_show(ws), EDITED_SET)
     before = reopened._decode_cache.misses
-    with _blob_reads(monkeypatch) as reads:
+    with blob_reads(monkeypatch) as reads:
         saved = save_show(ws, edited, AT + STEP)
     assert saved.changed == (EDITED_DOC,)
     assert reopened._decode_cache.misses - before <= len(saved.changed) + EXTRA_DECODES
@@ -242,7 +214,7 @@ def test_seeded_commit_refuses_a_misnamed_blob_as_a_cold_one_does(
 ) -> None:
     head = _stored(tmp_path)
     cold = FileRepository(tmp_path)
-    moved = _one_spot_edit(cold.get_show(SHOW_ID, head))
+    moved = moved_spot(cold.get_show(SHOW_ID, head), EDITED_SET)
     raw = _changes(moved, cold, head)
     misnamed = blob_digest(b"another document")
     digest = backend.digest
@@ -260,16 +232,9 @@ def test_seeded_commit_refuses_a_misnamed_blob_as_a_cold_one_does(
     assert refusal[:2] == (StorageError, ErrorCode.CORRUPT)
 
 
-def _damage(root: Path, repo: FileRepository, revision: str, path: str) -> None:
-    """Overwrites the stored blob of one document with bytes that do not hash to its digest."""
-    damaged = show_path(root, SHOW_ID) / OBJECT_DIR / _digests(repo, revision)[path]
-    damaged.chmod(0o600)
-    damaged.write_bytes(b"{}")
-
-
 def test_load_after_reopening_refuses_a_damaged_unchanged_document(tmp_path: Path) -> None:
     head = _stored(tmp_path)
-    _damage(tmp_path, FileRepository(tmp_path), head, UNCHANGED_DOC)
+    damage_blob(tmp_path, FileRepository(tmp_path), SHOW_ID, head, UNCHANGED_DOC)
     with pytest.raises(StorageError) as caught:
         load_show(open_workspace(FileRepository(tmp_path), SHOW_ID))
     assert caught.value.code == ErrorCode.CORRUPT
@@ -278,8 +243,8 @@ def test_load_after_reopening_refuses_a_damaged_unchanged_document(tmp_path: Pat
 def test_commit_without_a_load_still_reads_unchanged_documents(tmp_path: Path) -> None:
     head = _stored(tmp_path)
     repo = FileRepository(tmp_path)
-    edited = _changes(_one_spot_edit(repo.get_show(SHOW_ID, head)), repo, head)
-    _damage(tmp_path, repo, head, UNCHANGED_DOC)
+    edited = _changes(moved_spot(repo.get_show(SHOW_ID, head), EDITED_SET), repo, head)
+    damage_blob(tmp_path, repo, SHOW_ID, head, UNCHANGED_DOC)
     with pytest.raises(StorageError) as caught:
         FileRepository(tmp_path).transaction(SHOW_ID, edited, expected_revision=head, at=AT + STEP)
     assert caught.value.code == ErrorCode.CORRUPT
@@ -289,8 +254,8 @@ def test_save_after_load_does_not_read_unchanged_documents_again(tmp_path: Path)
     head = _stored(tmp_path)
     repo = FileRepository(tmp_path)
     ws = open_workspace(repo, SHOW_ID)
-    edited = _one_spot_edit(load_show(ws))
-    _damage(tmp_path, repo, head, UNCHANGED_DOC)
+    edited = moved_spot(load_show(ws), EDITED_SET)
+    damage_blob(tmp_path, repo, SHOW_ID, head, UNCHANGED_DOC)
     saved = save_show(ws, edited, AT + STEP)
     assert saved.changed == (EDITED_DOC,)
     assert not fsck(tmp_path, at=AT + 2 * STEP).ok
