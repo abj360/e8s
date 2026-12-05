@@ -3,7 +3,8 @@
 """
 test_core_stubs.py --- tests that the compiled core's stubs run as modules on every Python
 
-The API snapshot executes each stub in e8s/_core/ as a module. Python 3.13 evaluates every
+The API snapshot executes each stub in e8s/_core/ as a module; the stubs are read from the
+installed e8s package, so the check also runs against a wheel. Python 3.13 evaluates every
 annotation when its definition runs, so a name an annotation reads must already be bound
 there; Python 3.14 defers annotations and hides such a name. The scan below applies 3.13's
 rule on any Python, so the gate fails on the interpreter that runs it.
@@ -19,7 +20,11 @@ import ast
 import builtins
 from pathlib import Path
 
-CORE_STUB_ROOT = Path(__file__).resolve().parents[3] / "e8s" / "_core"
+import e8s
+
+# The stubs that ship beside the imported extension: the source tree in a development build,
+# the installed wheel in the Docker image, which has no e8s source tree.
+CORE_STUB_ROOT = Path(e8s.__file__).resolve().parent / "_core"
 MIN_STUBS = 8
 
 
