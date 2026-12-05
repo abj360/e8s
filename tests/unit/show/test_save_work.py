@@ -11,13 +11,14 @@ Contains:
     test_regression_one_spot_save_encodes_only_the_changed_documents: encodes and writes only the
         edited set's documents at either size, its base version checked by cached digest
     test_regression_one_spot_save_lists_set_ids_a_few_times: Show.set_ids runs a few times per
-        save, not once per form
+        save, not once per form, through the loading workspace and through another
     test_regression_one_spot_save_rechecks_no_unchanged_path_rows: the commit check validates
         the whole show without walking the rows of transitions it already checked
     test_regression_one_spot_save_reads_spots_only_of_forms_in_changed_sets: the stale-form
         check reads a form's spots only where the save changes its set
     test_regression_canonical_check_builds_only_the_groups_of_replaced_documents: the check that
-        the base documents a save replaces are canonical builds only their document groups
+        the base documents a save replaces are canonical, run once by a workspace that did not
+        load the base, builds only their document groups
     test_regression_one_spot_save_builds_only_the_groups_it_encodes: a cached group is looked up
         by its key and sources, so a save builds the edited set's group and show-level ones only
     test_regression_commit_check_walks_members_only_of_forms_it_decodes: the commit check finds
@@ -65,6 +66,8 @@ MAX_CANONICAL_GROUPS = 2
 GROUP_BUILDERS = ("_set_group", "_forms_group", "_transition_group", "_model_group", "_show_group")
 SHOW_LEVEL_GROUPS = 4
 MAX_CAST_WALKS = 2
+LOADING = "loading"
+OTHER = "other"
 
 
 class Counter:
@@ -122,12 +125,28 @@ def _edited_documents(show: Show) -> set[str]:
     return {set_doc(folder), *role_docs(folder)}
 
 
-def _saved_and_edited(backend: str, show: Show, root: Path) -> tuple[Workspace, Show]:
-    """Saves a show, loads it through a fresh workspace and moves one spot."""
+def _saved_and_edited(
+    backend: str, show: Show, root: Path, *, through: str = LOADING
+) -> tuple[Workspace, Show]:
+    """Saves a show, loads it through a fresh workspace and moves one spot.
+
+    Args:
+        backend: Repository backend.
+        show: Show to save first.
+        root: Folder of a file repository.
+        through: LOADING saves through the workspace that loaded the show, which lists the
+            save's changes from it; OTHER saves through a workspace that loaded nothing, which
+            lists them over the whole show.
+
+    Returns:
+        ws: The workspace to save through.
+        edited: The loaded show with one spot moved.
+    """
     repo = _repository(backend, root)
     save_show(open_workspace(repo, SHOW_ID), show, AT)
     ws = open_workspace(repo, SHOW_ID)
-    return ws, _one_spot_edit(load_show(ws))
+    edited = _one_spot_edit(load_show(ws))
+    return (ws if through == LOADING else open_workspace(repo, SHOW_ID)), edited
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -143,15 +162,17 @@ def test_regression_one_spot_save_encodes_only_the_changed_documents(
     assert counter.calls["encodes"] <= len(changed)
 
 
+@pytest.mark.parametrize("through", [LOADING, OTHER])
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_regression_one_spot_save_lists_set_ids_a_few_times(
     backend: str,
+    through: str,
     sized_show: Show,
     counter: Counter,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    ws, edited = _saved_and_edited(backend, sized_show, tmp_path)
+    ws, edited = _saved_and_edited(backend, sized_show, tmp_path, through=through)
     monkeypatch.setattr(Show, "set_ids", counter.wrap("set_ids", Show.set_ids))
     save_show(ws, edited, AT + STEP)
     assert counter.calls.get("set_ids", 0) <= MAX_SET_ID_LISTS
@@ -204,7 +225,7 @@ def test_regression_canonical_check_builds_only_the_groups_of_replaced_documents
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    ws, edited = _saved_and_edited(backend, sized_show, tmp_path)
+    ws, edited = _saved_and_edited(backend, sized_show, tmp_path, through=OTHER)
     changed = encode_cache.EncodeCache.changed
     named: list[bool] = []
 
@@ -235,7 +256,7 @@ def test_regression_canonical_check_builds_only_the_groups_of_replaced_documents
     for name in GROUP_BUILDERS:
         monkeypatch.setattr(document_grouping, name, counting(getattr(document_grouping, name)))
     save_show(ws, edited, AT + STEP)
-    assert counter.calls.get("canonical checks", 0) <= 1
+    assert counter.calls.get("canonical checks", 0) == 1
     assert counter.calls.get("groups", 0) <= MAX_CANONICAL_GROUPS
 
 
