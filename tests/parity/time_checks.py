@@ -12,6 +12,8 @@ Contains:
     outcome(): runs one call and records its value, or its error class, text and context
     measure_labels_on_seeded_settings(): labels counts with measures and finds them back
     measure_refusals(): records the errors of measure lookups that v0.4.0 already refused
+    measures_before_a_change_past_64_bits(): records lookups before a change whose measure
+        numbers pass 64 bits
     measure_inputs_v040_mishandled(): records measure lookups v0.4.0 answered or failed on
     unchecked_timeline(): builds one timeline with seeded defects, skipping the models' checks
     timeline_findings_on_seeded_timelines(): records every finding of seeded timelines in order
@@ -72,6 +74,9 @@ MEASURE_SETTINGS = (
 )
 TOTALS = (None, None, 64.0, 32.5, 0.0, 1e20, -5.0, NAN)
 MAX_ITEMS = 4
+SLIVER = 1e-13
+FAR_CHANGE = 1e6
+LAST_I64 = 2**63 - 1
 
 
 # Any: functions and values come from the e8s module under test, which has no static type here.
@@ -248,10 +253,49 @@ def measure_refusals(e8s: ModuleType) -> Mapping[str, Output]:
     return {"refusals": [outcome(function, *args) for function, args in calls]}
 
 
+# Any: the timeline class comes from the e8s module under test.
+def _seconds_with(e8s: ModuleType, length: float, start: int = 1, changes: object = ()) -> Any:
+    setting = e8s.MeasureSetting(counts_per_measure=length, start_measure=start, changes=changes)
+    return e8s.Timeline(mode=e8s.TimelineMode.SECONDS, measures=setting)
+
+
+def measures_before_a_change_past_64_bits(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records lookups before a measure change whose measure numbers pass 64 bits.
+
+    Each lookup lands where the measure numbers still fit, so both sides answer it.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: One outcome record per lookup.
+    """
+    sliver = _seconds_with(e8s, SLIVER, changes=((FAR_CHANGE, 4.0),))
+    endless = _seconds_with(e8s, 1e-300, changes=((1.0, 4.0),))
+    last = _seconds_with(e8s, 1.0, start=LAST_I64 - 10, changes=((20.0, 4.0),))
+    calls: list[tuple[Callable[..., Any], tuple[Any, ...]]] = [
+        (e8s.count_to_measure, (sliver, 0.0)),
+        (e8s.count_to_measure, (sliver, 3.5 * SLIVER)),
+        (e8s.measure_to_count, (sliver, 1)),
+        (e8s.measure_to_count, (sliver, 2)),
+        (e8s.measure_to_count, (sliver, 3, 1.0)),
+        (e8s.count_to_measure, (endless, 0.0)),
+        (e8s.count_to_measure, (last, 0.0)),
+        (e8s.count_to_measure, (last, 10.0)),
+        (e8s.count_to_measure, (last, 10.5)),
+        (e8s.measure_to_count, (last, LAST_I64)),
+        (e8s.measure_to_count, (last, LAST_I64, 1.5)),
+        (e8s.measure_to_count, (last, LAST_I64 - 10)),
+    ]
+    return {"lookups": [outcome(function, *args) for function, args in calls]}
+
+
 def measure_inputs_v040_mishandled(e8s: ModuleType) -> Mapping[str, Output]:
     """Records measure lookups that v0.4.0 answered oddly or failed on without an e8s error.
 
-    NaN counts, counts whose measure number is not finite, and measure numbers beyond 64 bits.
+    NaN counts; counts whose measure number is not finite or passes 64 bits, at or after a
+    change whose numbers pass 64 bits, or before a change v0.4.0 could not number; and measure
+    numbers, first measures included, beyond 64 bits.
 
     Args:
         e8s: The e8s module under test.
@@ -260,11 +304,14 @@ def measure_inputs_v040_mishandled(e8s: ModuleType) -> Mapping[str, Output]:
         outputs: One outcome record per lookup.
     """
     off = e8s.Timeline(mode=e8s.TimelineMode.SECONDS)
-    four = e8s.Timeline(
-        mode=e8s.TimelineMode.SECONDS, measures=e8s.MeasureSetting(counts_per_measure=4.0)
-    )
-    tiny = e8s.Timeline(
-        mode=e8s.TimelineMode.SECONDS, measures=e8s.MeasureSetting(counts_per_measure=1e-300)
+    four = _seconds_with(e8s, 4.0)
+    tiny = _seconds_with(e8s, 1e-300)
+    tenths = _seconds_with(e8s, 1e-10)
+    sliver = _seconds_with(e8s, SLIVER, changes=((FAR_CHANGE, 4.0),))
+    unnumbered = _seconds_with(e8s, 1e-305, changes=((FAR_CHANGE, 4.0),))
+    late = e8s.set_measures(
+        e8s.new_timeline(e8s.TimelineMode.COUNTS, counts_per_minute=120.0),
+        e8s.MeasureSetting(counts_per_measure=4.0, start_measure=2**70),
     )
     calls: list[tuple[Callable[..., Any], tuple[Any, ...]]] = [
         (e8s.count_to_measure, (off, NAN)),
@@ -276,6 +323,12 @@ def measure_inputs_v040_mishandled(e8s: ModuleType) -> Mapping[str, Output]:
         (e8s.measure_to_count, (four, 2, NAN)),
         (e8s.measure_to_count, (four, 2**70)),
         (e8s.measure_to_count, (four, -(2**70))),
+        (e8s.count_to_measure, (tenths, 1e10)),
+        (e8s.count_to_measure, (sliver, FAR_CHANGE)),
+        (e8s.count_to_measure, (unnumbered, 0.0)),
+        (e8s.count_to_measure, (late, 8.0)),
+        (e8s.measure_to_count, (late, 2**70)),
+        (e8s.describe_count, (late, 8.0)),
     ]
     return {"lookups": [outcome(function, *args) for function, args in calls]}
 

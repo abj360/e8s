@@ -127,10 +127,7 @@ fn measure_numbers_past_64_bits_are_refused() {
         Some(ErrorCode::Timeline)
     );
     let late = compiled(1e-300, i64::MAX - 1, &[(1.0, 4.0)]);
-    assert_eq!(
-        late.segments.map_err(|err| err.code()),
-        Err(ErrorCode::Timeline)
-    );
+    assert_eq!(late.segments.map(|segments| segments.beyond), Ok(Some(1.0)));
     let last = compiled(4.0, i64::MAX, &[]);
     assert_eq!(count_to_measure(&last, 1.0), label(i64::MAX, 2.0));
     assert_eq!(
@@ -156,5 +153,52 @@ fn refusal_hints_write_lengths_as_python_g_does() {
     assert_eq!(
         hint,
         Err("use a count from 1 up to but not including 1.33333".to_owned())
+    );
+}
+
+#[test]
+fn a_change_past_64_bits_spares_the_counts_before_it() {
+    let tenths = compiled(1e-10, 1, &[(1e10, 4.0)]);
+    assert_eq!(count_to_measure(&tenths, 0.0), label(1, 1.0));
+    assert_eq!(measure_to_count(&tenths, 2, 1.0), Ok(1e-10));
+    assert_eq!(
+        code(count_to_measure(&tenths, 1e10)),
+        Some(ErrorCode::Timeline)
+    );
+    let endless = compiled(1e-300, 1, &[(1e10, 4.0)]);
+    assert_eq!(count_to_measure(&endless, 0.0), label(1, 1.0));
+    let last = compiled(1.0, i64::MAX - 10, &[(20.0, 4.0)]);
+    assert_eq!(count_to_measure(&last, 10.0), label(i64::MAX, 1.0));
+    assert_eq!(measure_to_count(&last, i64::MAX, 1.0), Ok(10.0));
+    let refused = count_to_measure(&last, 20.0).map_err(|err| err.context().to_vec());
+    assert_eq!(
+        refused,
+        Err(vec![("count".into(), ContextValue::Float(20.0))])
+    );
+}
+
+#[test]
+fn a_count_past_64_bits_names_the_count_and_measure_index() {
+    let tenths = compiled(1e-10, 1, &[]);
+    let refused = count_to_measure(&tenths, 1e10).map_err(|err| err.context().to_vec());
+    assert_eq!(
+        refused,
+        Err(vec![
+            ("count".into(), ContextValue::Float(1e10)),
+            ("measure_index".into(), ContextValue::Float(1e20)),
+        ])
+    );
+}
+
+#[test]
+fn start_measure_beyond_64_bits_names_its_field_and_digits() {
+    let err = measure_beyond_range("start_measure", "1180591620717411303424");
+    assert_eq!(err.code(), ErrorCode::Timeline);
+    assert_eq!(
+        err.context(),
+        [(
+            "start_measure".into(),
+            ContextValue::Integer("1180591620717411303424".to_owned())
+        )]
     );
 }

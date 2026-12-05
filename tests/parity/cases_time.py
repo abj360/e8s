@@ -37,6 +37,7 @@ from tests.parity.time_checks import (
     measure_inputs_v040_mishandled,
     measure_labels_on_seeded_settings,
     measure_refusals,
+    measures_before_a_change_past_64_bits,
     timeline_findings_on_nan_hold_counts,
     timeline_findings_on_seeded_timelines,
 )
@@ -365,6 +366,11 @@ CASES = (
         timed=True,
     ),
     Case(area="time", name="measure_refusals", run=measure_refusals),
+    Case(
+        area="time",
+        name="measures_before_a_change_past_64_bits",
+        run=measures_before_a_change_past_64_bits,
+    ),
     Case(area="time", name="measure_inputs_v040_mishandled", run=measure_inputs_v040_mishandled),
     Case(
         area="time",

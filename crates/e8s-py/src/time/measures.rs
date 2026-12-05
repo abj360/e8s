@@ -23,8 +23,25 @@ use crate::errors::{guard, loaded, to_py_err};
 const ERRORS_MODULE: &str = "e8s.core.errors";
 const MODELS_MODULE: &str = "e8s.time.models";
 const MEASURE: &str = "measure";
+const START_MEASURE: &str = "start_measure";
 
 static MEASURES: LazyLock<PartCache<Measures>> = LazyLock::new(PartCache::new);
+
+/// Reads an int field that holds a measure number, refusing one beyond 64 bits with the
+/// TimelineError a lookup raises for such a number, never Python's OverflowError.
+fn measure_number(int: &Bound<'_, PyAny>, field: &'static str) -> PyResult<i64> {
+    let py = int.py();
+    int.extract().or_else(|err| {
+        if !int.is_instance_of::<PyInt>() {
+            return Err(err);
+        }
+        let digits = int.str()?.to_string();
+        Err(to_py_err(
+            py,
+            &core_measures::measure_beyond_range(field, &digits),
+        ))
+    })
+}
 
 fn read_setting(part: &Bound<'_, PyAny>) -> PyResult<MeasureSetting> {
     let py = part.py();
@@ -32,9 +49,10 @@ fn read_setting(part: &Bound<'_, PyAny>) -> PyResult<MeasureSetting> {
     for change in part.getattr(intern!(py, "changes"))?.try_iter()? {
         changes.push(change?.extract()?);
     }
+    let start = part.getattr(intern!(py, START_MEASURE))?;
     Ok(MeasureSetting {
         counts_per_measure: part.getattr(intern!(py, "counts_per_measure"))?.extract()?,
-        start_measure: part.getattr(intern!(py, "start_measure"))?.extract()?,
+        start_measure: measure_number(&start, START_MEASURE)?,
         changes,
     })
 }
@@ -141,10 +159,7 @@ fn whole_measure(measure: &Bound<'_, PyAny>) -> PyResult<i64> {
         let err = core_measures::not_whole_measure(&repr_of(measure));
         return Err(with_objects(py, &err, &[(MEASURE, measure)])?);
     }
-    measure.extract().or_else(|_| {
-        let digits = measure.str()?.to_string();
-        Err(to_py_err(py, &core_measures::measure_beyond_range(&digits)))
-    })
+    measure_number(measure, MEASURE)
 }
 
 /// Finds the count where `measure`, `count_in_measure` (both 1-based) falls.

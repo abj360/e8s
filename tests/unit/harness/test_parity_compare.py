@@ -346,6 +346,7 @@ def test_load_cases_reads_the_time_self_check() -> None:
         "count_to_seconds_timed",
         "measure_labels_on_seeded_settings",
         "measure_refusals",
+        "measures_before_a_change_past_64_bits",
         "measure_inputs_v040_mishandled",
         "timeline_findings_on_seeded_timelines",
         "timeline_findings_on_nan_hold_counts",

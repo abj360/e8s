@@ -5,6 +5,7 @@
 //!     MeasureSetting: the measure numbering fields, as `e8s.time.models.MeasureSetting` stores them
 //!     MeasureLabel: holds the 1-based display label of a count
 //!     Segment: a stretch of equal measures from one count onward
+//!     Segments: a setting's segments up to the first whose measure numbers pass 64 bits
 //!     Measures: a setting's first measure and its segments, or the refusal of a bad setting
 //!     Measures.compile(): checks a setting and cuts it into segments
 //!     count_to_measure(): labels a count with its measure and count in measure
@@ -59,14 +60,26 @@ pub struct Segment {
     pub first_measure: i64,
 }
 
+/// Holds a setting's segments up to its first measure change whose measure numbers pass 64 bits,
+/// and the count where that change falls, so counts before it are still labelled.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Segments {
+    /// The segment from count 0.
+    pub first: Segment,
+    /// The later segments whose measure numbers fit in 64 bits, in count order.
+    pub later: Vec<Segment>,
+    /// Count of the first change whose measure numbers pass 64 bits, or None when all fit.
+    pub beyond: Option<f64>,
+}
+
 /// Holds a setting's first measure and its segments, or the refusal of a setting that cannot be
 /// numbered, so a lookup raises what the Python lookup raised, in the same order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Measures {
     /// Number of the measure that starts at count 0.
     pub start_measure: i64,
-    /// The segments in count order, or the error of the setting's check.
-    pub segments: CoreResult<Vec<Segment>>,
+    /// The segments, or the error of the setting's check.
+    pub segments: CoreResult<Segments>,
 }
 
 impl Measures {
@@ -75,7 +88,7 @@ impl Measures {
     pub fn compile(setting: &MeasureSetting) -> Self {
         Self {
             start_measure: setting.start_measure,
-            segments: require_valid_setting(setting).and_then(|()| segments(setting)),
+            segments: require_valid_setting(setting).map(|()| segments(setting)),
         }
     }
 }
@@ -110,7 +123,7 @@ fn require_valid_setting(setting: &MeasureSetting) -> CoreResult<()> {
     .with_context("changes", changes))
 }
 
-/// Builds the error for a measure number that does not fit in 64 bits.
+/// Builds the error for a measure number that does not fit in 64 bits, naming it as `what`.
 fn beyond_64_bits(what: &str) -> CoreError {
     CoreError::new(
         ErrorKind::Timeline,
@@ -120,39 +133,47 @@ fn beyond_64_bits(what: &str) -> CoreError {
     )
 }
 
-/// Converts a whole float measure count to an int, refusing one beyond 64 bits.
-fn whole(value: f64, what: &str) -> CoreResult<i64> {
-    // i64::MAX as f64 rounds up to 2**63, which no i64 holds, so the bound is exclusive.
-    if !(value >= i64::MIN as f64 && value < i64::MAX as f64) {
-        return Err(beyond_64_bits(what));
-    }
-    Ok(value as i64)
+/// Builds the error for a count whose measure number does not fit in 64 bits.
+fn count_beyond_64_bits(c: f64) -> CoreError {
+    beyond_64_bits(&format!("count {}", py_float_repr(c))).with_context(COUNT, c)
 }
 
-fn segments(setting: &MeasureSetting) -> CoreResult<Vec<Segment>> {
-    let mut previous = Segment {
+/// Converts a whole float measure count to an int, or None beyond 64 bits.
+fn whole(value: f64) -> Option<i64> {
+    // i64::MAX as f64 rounds up to 2**63, which no i64 holds, so the bound is exclusive.
+    (value >= i64::MIN as f64 && value < i64::MAX as f64).then_some(value as i64)
+}
+
+fn segments(setting: &MeasureSetting) -> Segments {
+    let first = Segment {
         start: 0.0,
         length: setting.counts_per_measure,
         first_measure: setting.start_measure,
     };
-    let mut segments = vec![previous];
+    let mut previous = first;
+    let mut later = Vec::with_capacity(setting.changes.len());
     for &(at_count, length) in &setting.changes {
-        let elapsed = whole(
-            ((at_count - previous.start) / previous.length - MEASURE_TOL).ceil(),
-            "a measure change",
-        )?;
-        let first_measure = previous
-            .first_measure
-            .checked_add(elapsed)
-            .ok_or_else(|| beyond_64_bits("a measure change"))?;
+        let elapsed = ((at_count - previous.start) / previous.length - MEASURE_TOL).ceil();
+        let first_measure = whole(elapsed).and_then(|n| previous.first_measure.checked_add(n));
+        let Some(first_measure) = first_measure else {
+            return Segments {
+                first,
+                later,
+                beyond: Some(at_count),
+            };
+        };
         previous = Segment {
             start: at_count,
             length,
             first_measure,
         };
-        segments.push(previous);
+        later.push(previous);
     }
-    Ok(segments)
+    Segments {
+        first,
+        later,
+        beyond: None,
+    }
 }
 
 /// Refuses a count before the show start with a TimeRangeError, and NaN with a SchemaError.
@@ -196,18 +217,23 @@ pub fn require_count(c: f64) -> CoreResult<f64> {
 pub fn count_to_measure(measures: &Measures, c: f64) -> CoreResult<MeasureLabel> {
     let c = require_count(c)?;
     let segments = measures.segments.as_ref().map_err(Clone::clone)?;
-    let Some(segment) = segments.iter().rev().find(|segment| segment.start <= c) else {
-        return Err(beyond_64_bits(COUNT));
-    };
+    if segments.beyond.is_some_and(|start| start <= c) {
+        return Err(count_beyond_64_bits(c));
+    }
+    // The first segment starts at count 0 and `c` is at least 0, so it holds any earlier count.
+    let segment = segments
+        .later
+        .iter()
+        .rev()
+        .find(|segment| segment.start <= c)
+        .unwrap_or(&segments.first);
     let offset = c - segment.start;
     let index = (offset / segment.length + MEASURE_TOL).floor();
-    let measure = whole(index, COUNT)?;
     let in_measure = offset - index * segment.length;
     let in_measure = if in_measure > 0.0 { in_measure } else { 0.0 };
-    let measure = segment
-        .first_measure
-        .checked_add(measure)
-        .ok_or_else(|| beyond_64_bits(COUNT))?;
+    let measure = whole(index)
+        .and_then(|n| segment.first_measure.checked_add(n))
+        .ok_or_else(|| count_beyond_64_bits(c).with_context("measure_index", index))?;
     Ok(MeasureLabel {
         measure,
         count_in_measure: in_measure + 1.0,
@@ -238,22 +264,20 @@ pub fn measure_to_count(
     }
     require_measure(measures.start_measure, measure)?;
     let segments = measures.segments.as_ref().map_err(Clone::clone)?;
-    let mut found = None;
-    for (index, segment) in segments.iter().enumerate() {
+    // The first segment starts at measure start_measure, which require_measure has checked.
+    let mut found = (0, segments.first);
+    for (index, segment) in segments.later.iter().enumerate() {
         if segment.first_measure <= measure {
-            found = Some((index, *segment));
+            found = (index + 1, *segment);
         }
     }
-    let Some((position, segment)) = found else {
-        return Err(before_first_measure(measure, measures.start_measure));
-    };
+    let (position, segment) = found;
     require_count_in_measure(&segment, measure, count_in_measure)?;
     let measures_in = (i128::from(measure) - i128::from(segment.first_measure)) as f64;
     let mut count = segment.start + measures_in * segment.length;
     count += count_in_measure - 1.0;
-    let next_start = segments
-        .get(position + 1)
-        .map_or(f64::INFINITY, |next| next.start);
+    let after = segments.later.get(position).map(|next| next.start);
+    let next_start = after.or(segments.beyond).unwrap_or(f64::INFINITY);
     if count >= next_start {
         return Err(CoreError::new(
             ErrorKind::TimeRange,
@@ -271,20 +295,16 @@ pub fn measure_to_count(
     Ok(count)
 }
 
-fn before_first_measure(measure: i64, start_measure: i64) -> CoreError {
-    CoreError::new(
-        ErrorKind::TimeRange,
-        ErrorCode::TimeRange,
-        format!("measure {measure} is before the first measure {start_measure}"),
-        format!("use measure {start_measure} or later"),
-    )
-    .with_context(MEASURE, measure)
-    .with_context("start_measure", start_measure)
-}
-
 fn require_measure(start_measure: i64, measure: i64) -> CoreResult<()> {
     if measure < start_measure {
-        return Err(before_first_measure(measure, start_measure));
+        return Err(CoreError::new(
+            ErrorKind::TimeRange,
+            ErrorCode::TimeRange,
+            format!("measure {measure} is before the first measure {start_measure}"),
+            format!("use measure {start_measure} or later"),
+        )
+        .with_context(MEASURE, measure)
+        .with_context("start_measure", start_measure));
     }
     Ok(())
 }
@@ -339,11 +359,12 @@ pub fn not_whole_measure(shown: &str) -> CoreError {
     .with_context(MEASURE, ContextValue::Text(String::new()))
 }
 
-/// Builds the error for a measure number beyond 64 bits, given as its decimal digits.
+/// Builds the error for a measure number beyond 64 bits, given as the field it is read from
+/// (`measure` or `start_measure`) and its decimal digits.
 #[must_use]
-pub fn measure_beyond_range(digits: &str) -> CoreError {
-    beyond_64_bits(&format!("measure {digits}"))
-        .with_context(MEASURE, ContextValue::Integer(digits.to_owned()))
+pub fn measure_beyond_range(field: &'static str, digits: &str) -> CoreError {
+    beyond_64_bits(&format!("{field} {digits}"))
+        .with_context(field, ContextValue::Integer(digits.to_owned()))
 }
 
 #[cfg(test)]

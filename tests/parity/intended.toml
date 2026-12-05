@@ -1117,20 +1117,31 @@ name = "time.measure_inputs_v040_mishandled"
 reason = """\
   a NaN count or count_in_measure raises SchemaError (v0.4.0: count_to_measure returned None \
   with measures off and raised IndexError with them on; measure_to_count raised TimelineError \
-  with measures off and TimeRangeError with them on); a count whose measure number is not \
-  finite or does not fit in 64 bits, and a measure number beyond 64 bits, raise TimelineError \
-  (v0.4.0: OverflowError for an infinite measure number, a count of 4.722366482869645e+21 for \
-  measure 2**70, TimeRangeError for measure -(2**70))"""
+  with measures off and TimeRangeError with them on). A measure number past 64 bits raises \
+  TimelineError naming it: a count whose measure index is not finite or does not fit, a count \
+  at or after the first change whose measure numbers do not fit (counts before it are still \
+  labelled), a measure argument, and a start_measure, which every count_to_measure, \
+  measure_to_count and describe_count of that setting reads (v0.4.0: OverflowError for an \
+  infinite measure number, Python ints of any size otherwise: measure 2**70 gave count \
+  4.722366482869645e+21, measure -(2**70) TimeRangeError, a count of 1e10 in 1e-10 measures a \
+  20-digit measure). A change whose measure numbers are infinite no longer refuses the counts \
+  before it (v0.4.0: OverflowError for every lookup of that setting)"""
 expect = { lookups = [
   { error = "SchemaError", text = "SCHEMA: count must be a finite number, got NaN (hint: pass a finite number)", context = "{'field': 'count', 'value': 'nan'}" },
   { error = "SchemaError", text = "SCHEMA: count must be a finite number, got NaN (hint: pass a finite number)", context = "{'field': 'count', 'value': 'nan'}" },
-  { error = "TimelineError", text = "TIMELINE: count runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{}" },
-  { error = "TimelineError", text = "TIMELINE: count runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{}" },
-  { error = "TimelineError", text = "TIMELINE: count runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{}" },
+  { error = "TimelineError", text = "TIMELINE: count inf runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'count': 'inf', 'measure_index': 'inf'}" },
+  { error = "TimelineError", text = "TIMELINE: count 10000000000.0 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'count': 10000000000.0, 'measure_index': 'inf'}" },
+  { error = "TimelineError", text = "TIMELINE: count 1e+300 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'count': 1e+300, 'measure_index': 'inf'}" },
   { error = "SchemaError", text = "SCHEMA: count_in_measure must be a finite number, got NaN (hint: pass a finite number)", context = "{'field': 'count_in_measure', 'value': 'nan'}" },
   { error = "SchemaError", text = "SCHEMA: count_in_measure must be a finite number, got NaN (hint: pass a finite number)", context = "{'field': 'count_in_measure', 'value': 'nan'}" },
   { error = "TimelineError", text = "TIMELINE: measure 1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'measure': 1180591620717411303424}" },
   { error = "TimelineError", text = "TIMELINE: measure -1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'measure': -1180591620717411303424}" },
+  { error = "TimelineError", text = "TIMELINE: count 10000000000.0 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'count': 10000000000.0, 'measure_index': 1e+20}" },
+  { error = "TimelineError", text = "TIMELINE: count 1000000.0 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'count': 1000000.0}" },
+  { value = "MeasureLabel(measure=1, count_in_measure=1.0)" },
+  { error = "TimelineError", text = "TIMELINE: start_measure 1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'start_measure': 1180591620717411303424}" },
+  { error = "TimelineError", text = "TIMELINE: start_measure 1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'start_measure': 1180591620717411303424}" },
+  { error = "TimelineError", text = "TIMELINE: start_measure 1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'start_measure': 1180591620717411303424}" },
 ] }
 
 [[case]]
