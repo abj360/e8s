@@ -1094,3 +1094,14 @@ error = "GeometryError"
 code = "GEOMETRY"
 hint = "join fewer or smaller curves, and stop reusing one join as several parts of the next"
 cap = 16777216
+
+[[case]]
+name = "geo.claimed_lengths"
+reason = """\
+  the core reserves a curve's points, parts and pieces at the length the sequence claims, so a \
+  sequence whose len() claims 2**62 items raises MemoryError instead of being copied as far as \
+  it goes; v0.4.0 read a polyline's points and a join's parts lazily and measured them"""
+
+[case.expect.lengths]
+polyline = { error = "MemoryError" }
+composite = { error = "MemoryError" }
