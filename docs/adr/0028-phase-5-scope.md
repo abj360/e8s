@@ -98,3 +98,33 @@ The split count includes SVG export, which the plan lists inside the geometry ad
 - `docs/upgrade-plan.md`, "Phase 5: capabilities".
 - Code: `e8s/choreo/read.py` (`frames`, `coordinate_table`, `describe_transition`),
   `e8s/geo/shapes.py` (`svg_outline`), `e8s/geo/svg.py`, `e8s/sheet/`, `e8s/time/`.
+
+## Addendum 2026-12-04: fewer venues, no field drawing, no dot sheets
+
+The maintainer narrowed the decision the same day.
+
+- **Venues.** Phase 5 adds two venues: a soccer field and the winter guard performance floor (a
+  floor tarp on a gym floor; its size comes from the governing body's published rules, checked
+  before it is built). The basketball court already in the library (`gym_floor`, 94 x 50 ft)
+  stays. Canadian football, parade, arena, thrust stage and the other indoor floors are dropped.
+- **Field drawing data: dropped.** `Sheet` already holds every line, circle and label in meters,
+  so apps draw the field from the sheet itself.
+- **Dot sheets: dropped as a feature.** `coordinate_table` already gives every position at every
+  set, and `describe_transition` already gives the counts, direction, distance and mean stride
+  (`stride_m`) of each move. The nearest sheet markings come from `markings_near` (ADR 0022).
+  Apps group these per performer.
+- **Selection grammar.** The additions are the ones the plan lists: complement, symmetric
+  difference, comma lists, case-insensitive keywords, stepped and reversed ranges, `first:N`,
+  `near:`, form slot ranges and precompiled selectors. `zone:` becomes a sheet-area word, since
+  zones left the library (ADR 0021).
+
+- **Named periods.** The timeline gains named stretches of time, such as "introduction" or
+  "climax": a period has a unique label and a start and an end, each given as a count, a marker
+  or a set, so a period follows edits that move its boundaries. A note anchor can point at a
+  period (`Anchor.on_period`), resolved and checked like the other anchor kinds, and apps and
+  agents can refer to a stretch of the show by name. The existing set and transition anchors
+  stay as they are.
+
+The Decision table above is read with these changes: Phase 5 keeps venue templates (two new),
+tempo-map import, geometry additions, SVG path data, the selection grammar, `frames` overlay data,
+named periods and the anchor model.
