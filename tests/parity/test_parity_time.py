@@ -9,6 +9,10 @@ Contains:
         10,000 seeded timelines within 4 ulp of v0.4.0, bit for bit where no section ramps, and
         round-trips the counts of those without a ramp bit for bit
     test_clock_cases_match_v040: gives the 200-timeline and the timed conversions as v0.4.0 did
+    test_measure_labels_match_v040: labels counts with measures, finds them back and refuses
+        lookups as v0.4.0 did, on 300 seeded settings
+    test_timeline_findings_match_v040: reports the findings of 400 seeded unchecked timelines
+        with the codes, order, places, messages and hints v0.4.0 reported
     flat_timeline(): encodes a timeline in the flat form the wasm build reads
     wasm_glue(): builds the wasm crate and its Node glue with the pinned wasm-bindgen
     test_wasm_clock_matches_native_on_10000_timelines: the wasm build, run under Node, gives
@@ -45,6 +49,28 @@ EXECUTABLE_SUFFIX = ".exe" if sys.platform == "win32" else ""
 WASM_BINDGEN = REPO_ROOT / ".cargo-tools" / "bin" / f"wasm-bindgen{EXECUTABLE_SUFFIX}"
 NODE_RUNNER = Path(__file__).resolve().with_name("wasm_clock.mjs")
 LITTLE_ENDIAN_F64 = "<f8"
+MEASURE_CASE = "measure_labels_on_seeded_settings"
+MEASURE_REFUSALS = "measure_refusals"
+IN_MEASURE = "val:count_in_measure"
+FINDINGS_CASE = "timeline_findings_on_seeded_timelines"
+TIMELINE_CODES = (
+    "TEMPO_MISSING",
+    "TEMPO_START",
+    "TEMPO_ORDER",
+    "TEMPO_NONPOSITIVE",
+    "RAMP_INCOMPLETE",
+    "RAMP_LENGTH",
+    "RAMP_CUT",
+    "HOLD_NEGATIVE",
+    "HOLD_OVERLAP",
+    "MARKER_RANGE",
+    "MARKER_DUPLICATE",
+    "CUE_NEGATIVE",
+    "CUE_DUPLICATE",
+    "MEASURE_LENGTH",
+    "AUDIO_RANGE",
+    "AUDIO_DUPLICATE",
+)
 
 
 def _passed(run: AreaRun, case: str) -> None:
@@ -85,6 +111,47 @@ def test_clock_cases_match_v040(parity_area: Callable[[str], AreaRun]) -> None:
     _passed(run, "clock_on_200_seeded_timelines")
     _passed(run, "count_to_seconds_timed")
     assert run.reports[f"{PREFIX}count_to_seconds_timed"].values > 0
+
+
+def _served_by_the_core(names: tuple[str, ...]) -> None:
+    for name in names:
+        assert getattr(e8s, name) is getattr(core_time, name), name
+
+
+def test_measure_labels_match_v040(parity_area: Callable[[str], AreaRun]) -> None:
+    _served_by_the_core(("count_to_measure", "measure_to_count"))
+    run = parity_area("time")
+    _passed(run, MEASURE_CASE)
+    _passed(run, MEASURE_REFUSALS)
+    refusals = f"{PREFIX}{MEASURE_REFUSALS}"
+    assert run.oracle[refusals]["refusals"] == run.core[refusals]["refusals"]
+    oracle, core = run.oracle[f"{PREFIX}{MEASURE_CASE}"], run.core[f"{PREFIX}{MEASURE_CASE}"]
+    assert oracle["lookups"] == core["lookups"]
+    measures = np.asarray(oracle["measures"], dtype=np.int64)
+    assert np.array_equal(measures, np.asarray(core["measures"], dtype=np.int64))
+    assert np.array_equal(_bits(oracle[IN_MEASURE]), _bits(core[IN_MEASURE]))
+    lookups = core["lookups"]
+    assert isinstance(lookups, list)
+    errors = {str(record.get("error")) for record in lookups if isinstance(record, dict)}
+    assert {"None", "TimeRangeError"} <= errors
+
+
+def test_timeline_findings_match_v040(parity_area: Callable[[str], AreaRun]) -> None:
+    _served_by_the_core(("validate_timeline",))
+    run = parity_area("time")
+    _passed(run, FINDINGS_CASE)
+    oracle, core = run.oracle[f"{PREFIX}{FINDINGS_CASE}"], run.core[f"{PREFIX}{FINDINGS_CASE}"]
+    assert oracle["findings"] == core["findings"]
+    findings = core["findings"]
+    assert isinstance(findings, list)
+    codes = {
+        str(issue[1])
+        for report in findings
+        if isinstance(report, dict) and isinstance(report["issues"], list)
+        for issue in report["issues"]
+        if isinstance(issue, list)
+    }
+    assert codes == set(TIMELINE_CODES)
 
 
 def flat_timeline(timeline: Timeline) -> list[float]:

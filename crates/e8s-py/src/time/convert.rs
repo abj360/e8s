@@ -4,6 +4,7 @@
 //!     Compiled: holds a timeline's core fields and the clock compiled from them
 //!     clock_of(): returns the compiled clock of a Timeline, compiling it on a cache miss
 //!     cache_stats(): returns the clock cache's hits, misses and live entries
+//!     read_timeline(): reads the mode, tempo sections and holds of a Timeline model
 
 use std::ops::Deref;
 use std::sync::{Arc, LazyLock};
@@ -107,7 +108,12 @@ fn refusal(part: &Bound<'_, PyAny>, err: &CoreError) -> PyResult<PyErr> {
     Ok(raised)
 }
 
-fn read_timeline(part: &Bound<'_, PyAny>) -> PyResult<Timeline> {
+/// Reads the mode, tempo sections and holds of a Timeline model, refusing an unknown mode.
+///
+/// # Errors
+///
+/// Returns a SchemaError for an unknown mode, or the error of reading a field.
+pub fn read_timeline(part: &Bound<'_, PyAny>) -> PyResult<Timeline> {
     let py = part.py();
     let value: String = part
         .getattr(intern!(py, "mode"))?

@@ -3,6 +3,7 @@
 //! Contains:
 //!     TENTHS_PER_SECOND, TENTHS_PER_MINUTE: the tenths of a second and of a minute
 //!     TEMPO_DISPLAY_DIGITS: the decimals a described tempo keeps
+//!     py_general(): writes a float as Python's `format(value, "g")` does
 //!     clock_text(): writes seconds as m:ss.s, keeping the sign
 //!     describe_count(): renders a count as count, measure, m:ss.s and tempo
 
@@ -42,24 +43,47 @@ pub fn clock_text(s: f64) -> CoreResult<String> {
     Ok(format!("{sign}{minutes}:{whole:02}.{tenth}"))
 }
 
-/// Writes a float as Python's `format(value, "g")` does, or None where that has an exponent.
-fn general_text(value: f64) -> Option<String> {
+/// Cuts the trailing zeros of a fraction, and the point when nothing follows it.
+fn trimmed(digits: &str) -> &str {
+    if digits.contains('.') {
+        digits.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        digits
+    }
+}
+
+/// Writes a float as Python's `format(value, "g")` does: six significant digits, an exponent
+/// below 1e-4 or from 1e6 on, no trailing zeros, and `nan`, `inf`, `-inf`, `-0` as Python
+/// writes them.
+#[must_use]
+pub fn py_general(value: f64) -> String {
+    if value.is_nan() {
+        return "nan".to_owned();
+    }
+    if value.is_infinite() {
+        return if value < 0.0 { "-inf" } else { "inf" }.to_owned();
+    }
+    if value == 0.0 {
+        return if value.is_sign_negative() { "-0" } else { "0" }.to_owned();
+    }
     let scientific = format!("{value:.5e}");
-    let exponent: i32 = scientific.rsplit_once('e')?.1.parse().ok()?;
-    if !(GENERAL_LOWEST_EXPONENT..=GENERAL_DECIMALS).contains(&exponent) {
-        return None;
+    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    if (GENERAL_LOWEST_EXPONENT..=GENERAL_DECIMALS).contains(&exponent) {
+        let decimals = usize::try_from(GENERAL_DECIMALS - exponent).unwrap_or(0);
+        return trimmed(&format!("{value:.decimals$}")).to_owned();
     }
-    let decimals = usize::try_from(GENERAL_DECIMALS - exponent).ok()?;
-    let fixed = format!("{value:.decimals$}");
-    if !fixed.contains('.') {
-        return Some(fixed);
-    }
-    Some(fixed.trim_end_matches('0').trim_end_matches('.').to_owned())
+    let sign = if exponent < 0 { '-' } else { '+' };
+    format!("{}e{sign}{:02}", trimmed(mantissa), exponent.abs())
 }
 
 /// Writes six significant digits, falling back to plain decimals where that is an exponent.
 fn plain_number(value: f64) -> CoreResult<String> {
-    general_text(value).map_or_else(|| format_number(value, DEFAULT_DECIMALS), Ok)
+    let text = py_general(value);
+    if text.contains('e') {
+        return format_number(value, DEFAULT_DECIMALS);
+    }
+    Ok(text)
 }
 
 /// Rounds to TEMPO_DISPLAY_DIGITS decimals, half to even on the exact value, as Python's
@@ -113,21 +137,34 @@ mod tests {
     }
 
     #[test]
-    fn general_text_matches_python_g() {
+    fn py_general_matches_python_g() {
         for (value, text) in [
-            (0.0, Some("0")),
-            (-0.0, Some("-0")),
-            (130.0, Some("130")),
-            (12.3456789, Some("12.3457")),
-            (999_999.4, Some("999999")),
-            (0.0001, Some("0.0001")),
-            (60.25, Some("60.25")),
-            (999_999.5, None),
-            (1_234_567.5, None),
-            (0.000_099_999_9, None),
+            (0.0, "0"),
+            (-0.0, "-0"),
+            (130.0, "130"),
+            (12.3456789, "12.3457"),
+            (999_999.4, "999999"),
+            (0.0001, "0.0001"),
+            (60.25, "60.25"),
+            (999_999.5, "1e+06"),
+            (1_234_567.5, "1.23457e+06"),
+            (0.000_099_999_9, "9.99999e-05"),
+            (1e-5, "1e-05"),
+            (-2.5e-7, "-2.5e-07"),
+            (1e16, "1e+16"),
+            (1e300, "1e+300"),
+            (5e-324, "4.94066e-324"),
+            (f64::NAN, "nan"),
+            (f64::INFINITY, "inf"),
+            (f64::NEG_INFINITY, "-inf"),
         ] {
-            assert_eq!(general_text(value).as_deref(), text, "{value}");
+            assert_eq!(py_general(value), text, "{value}");
         }
+    }
+
+    #[test]
+    fn plain_number_writes_infinity_as_python_g_does() {
+        assert_eq!(plain_number(f64::INFINITY).as_deref(), Ok("inf"));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 """
-cases_time.py --- parity cases for the time area: the clock on seeded random timelines
+cases_time.py --- parity cases for the time area: the clock, measure labels and timeline checks
 
 Inputs come from `e8s.seeded_rng(SEED)` on the side under test, so the oracle and the working
 tree build the same timelines and query counts. The time area's outputs are gated across CI
@@ -18,7 +18,7 @@ Contains:
     clock_ramp_round_trips_on_10000_seeded_timelines(): pins the round trip through ramps
     compiled_clock_objects(): records a clock's own methods on NaN and infinities, and equality
     count_to_seconds_timed(): converts the counts of a few timelines many times over
-    CASES: the time area's cases
+    CASES: the time area's cases, with the measure and timeline-check cases of time_checks
 """
 
 import hashlib
@@ -33,6 +33,13 @@ from pydantic import JsonValue
 
 from tests.parity.cases import Case, Output
 from tests.parity.draws import power_of_ten, uniform
+from tests.parity.time_checks import (
+    measure_inputs_v040_mishandled,
+    measure_labels_on_seeded_settings,
+    measure_refusals,
+    timeline_findings_on_nan_hold_counts,
+    timeline_findings_on_seeded_timelines,
+)
 
 SEED = 20261123
 TIMELINES = 200
@@ -351,4 +358,23 @@ CASES = (
     ),
     Case(area="time", name="compiled_clock_objects", run=compiled_clock_objects),
     Case(area="time", name="count_to_seconds_timed", run=count_to_seconds_timed, timed=True),
+    Case(
+        area="time",
+        name="measure_labels_on_seeded_settings",
+        run=measure_labels_on_seeded_settings,
+        timed=True,
+    ),
+    Case(area="time", name="measure_refusals", run=measure_refusals),
+    Case(area="time", name="measure_inputs_v040_mishandled", run=measure_inputs_v040_mishandled),
+    Case(
+        area="time",
+        name="timeline_findings_on_seeded_timelines",
+        run=timeline_findings_on_seeded_timelines,
+        timed=True,
+    ),
+    Case(
+        area="time",
+        name="timeline_findings_on_nan_hold_counts",
+        run=timeline_findings_on_nan_hold_counts,
+    ),
 )

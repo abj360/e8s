@@ -1111,3 +1111,42 @@ expect = { equal_by_value = false, non_finite_inputs = [
   { error = "SchemaError" },
   { error = "SchemaError" },
 ] }
+
+[[case]]
+name = "time.measure_inputs_v040_mishandled"
+reason = """\
+  a NaN count or count_in_measure raises SchemaError (v0.4.0: count_to_measure returned None \
+  with measures off and raised IndexError with them on; measure_to_count raised TimelineError \
+  with measures off and TimeRangeError with them on); a count whose measure number is not \
+  finite or does not fit in 64 bits, and a measure number beyond 64 bits, raise TimelineError \
+  (v0.4.0: OverflowError for an infinite measure number, a count of 4.722366482869645e+21 for \
+  measure 2**70, TimeRangeError for measure -(2**70))"""
+expect = { lookups = [
+  { error = "SchemaError", text = "SCHEMA: count must be a finite number, got NaN (hint: pass a finite number)", context = "{'field': 'count', 'value': 'nan'}" },
+  { error = "SchemaError", text = "SCHEMA: count must be a finite number, got NaN (hint: pass a finite number)", context = "{'field': 'count', 'value': 'nan'}" },
+  { error = "TimelineError", text = "TIMELINE: count runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{}" },
+  { error = "TimelineError", text = "TIMELINE: count runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{}" },
+  { error = "TimelineError", text = "TIMELINE: count runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{}" },
+  { error = "SchemaError", text = "SCHEMA: count_in_measure must be a finite number, got NaN (hint: pass a finite number)", context = "{'field': 'count_in_measure', 'value': 'nan'}" },
+  { error = "SchemaError", text = "SCHEMA: count_in_measure must be a finite number, got NaN (hint: pass a finite number)", context = "{'field': 'count_in_measure', 'value': 'nan'}" },
+  { error = "TimelineError", text = "TIMELINE: measure 1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'measure': 1180591620717411303424}" },
+  { error = "TimelineError", text = "TIMELINE: measure -1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'measure': -1180591620717411303424}" },
+] }
+
+[[case]]
+name = "time.timeline_findings_on_nan_hold_counts"
+reason = """\
+  a NaN hold count equals no other count, so the core never reports it as an overlap and \
+  orders the other overlaps by count; v0.4.0 counted one NaN object used twice as an overlap \
+  at nan, and a NaN in its sort left the overlaps at 2 and 1 out of order"""
+expect = { findings = [
+  { ok = true, issues = [] },
+  { ok = true, issues = [] },
+  { ok = false, issues = [
+    ["error", "HOLD_OVERLAP", "hold at 1", "2 holds share one count", "merge them into one hold"],
+    ["error", "HOLD_OVERLAP", "hold at 2", "2 holds share one count", "merge them into one hold"],
+  ] },
+  { ok = false, issues = [
+    ["error", "HOLD_OVERLAP", "hold at 3", "2 holds share one count", "merge them into one hold"],
+  ] },
+] }

@@ -1,11 +1,14 @@
 //! time --- bindings of the time area: the clock that converts counts to seconds and back,
-//! which fill `e8s._core.time`
+//! measure labels and the timeline checks, which fill `e8s._core.time`
 //!
-//! Every function takes a Timeline model and converts with its compiled clock, cached per
-//! model instance, so a timeline compiles once while it lives.
+//! Every function takes a Timeline model and works on what is compiled from it, cached per
+//! model instance: a timeline compiles its clock and its findings once while it lives, and a
+//! measure setting its segments.
 //!
 //! Contains:
 //!     convert: reads a Timeline model into a core timeline and caches its compiled clock
+//!     measures: binds count_to_measure() and measure_to_count(), and MEASURE_TOL
+//!     validate: binds validate_timeline()
 //!     CompiledClock: answers count and second lookups by binary search over a timeline's pieces
 //!     compile_clock(): compiles a timeline into its clock, refusing data that cannot convert
 //!     tempo_at(): returns the tempo at a count, including ramps
@@ -18,6 +21,8 @@
 //!     add_all(): adds every public function, class and constant of the time area to a module
 
 mod convert;
+mod measures;
+mod validate;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -38,7 +43,6 @@ use convert::{Compiled, clock_of};
 
 const COUNTS: &str = "counts";
 const SECONDS: &str = "seconds";
-const MEASURES_MODULE: &str = "e8s.time.measures";
 const TIME_MODULE: &str = "e8s._core.time";
 const CLOCK_FROM_FLAT: &str = "_clock_from_flat";
 
@@ -202,18 +206,10 @@ fn seconds_per_count(tl: &Bound<'_, PyAny>, c: f64) -> PyResult<f64> {
 /// 'count 130, 1:05.0, 120 cpm'
 #[pyfunction]
 fn describe_count(tl: &Bound<'_, PyAny>, c: f64) -> PyResult<String> {
-    let py = tl.py();
     if c.is_nan() {
         guard("describe_count", || require_finite(COUNTS, c))?;
     }
-    let label = loaded(py, MEASURES_MODULE)?
-        .getattr(intern!(py, "count_to_measure"))?
-        .call1((tl, c))?;
-    let measure = if label.is_none() {
-        None
-    } else {
-        Some(label.getattr(intern!(py, "measure"))?.str()?.to_string())
-    };
+    let measure = measures::label_at(tl, c)?.map(|label| label.measure.to_string());
     let c = in_range("describe_count", c, COUNTS)?;
     let clock = clock_of(tl)?;
     guard("describe_count", || {
@@ -326,5 +322,7 @@ pub fn add_all(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("LOG1P_RATIO", LOG1P_RATIO)?;
     module.add("TENTHS_PER_SECOND", TENTHS_PER_SECOND)?;
     module.add("TENTHS_PER_MINUTE", TENTHS_PER_MINUTE)?;
-    module.add("TEMPO_DISPLAY_DIGITS", TEMPO_DISPLAY_DIGITS)
+    module.add("TEMPO_DISPLAY_DIGITS", TEMPO_DISPLAY_DIGITS)?;
+    measures::add_functions(module)?;
+    validate::add_functions(module)
 }

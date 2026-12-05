@@ -1,0 +1,127 @@
+//! validate --- binds the timeline checks, with each timeline's findings cached
+//!
+//! Contains:
+//!     validate_timeline(): checks tempos, ramps, holds, markers, cues, measures and audio
+//!     add_functions(): adds validate_timeline to a module
+
+use std::sync::LazyLock;
+
+use e8s_core::time::validate::{
+    self as core_validate, AudioTrack, CheckedTimeline, Cue, Issue, Marker, MeasureLengths,
+};
+use pyo3::intern;
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyString, PyTuple};
+
+use super::convert::read_timeline;
+use crate::base::host::{read_text, run};
+use crate::cache::PartCache;
+use crate::errors::loaded;
+
+const VALIDATION_MODULE: &str = "e8s.core.validation";
+
+static FINDINGS: LazyLock<PartCache<Vec<Issue>>> = LazyLock::new(PartCache::new);
+
+fn label(item: &Bound<'_, PyAny>) -> PyResult<String> {
+    let label = item.getattr(intern!(item.py(), "label"))?;
+    Ok(read_text(label.cast::<PyString>()?).into_owned())
+}
+
+fn items<T>(
+    tl: &Bound<'_, PyAny>,
+    field: &Bound<'_, PyString>,
+    read: impl Fn(&Bound<'_, PyAny>) -> PyResult<T>,
+) -> PyResult<Vec<T>> {
+    let mut found = Vec::new();
+    for item in tl.getattr(field)?.try_iter()? {
+        found.push(read(&item?)?);
+    }
+    Ok(found)
+}
+
+fn read_measures(tl: &Bound<'_, PyAny>) -> PyResult<Option<MeasureLengths>> {
+    let py = tl.py();
+    let setting = tl.getattr(intern!(py, "measures"))?;
+    if setting.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(MeasureLengths {
+        counts_per_measure: setting
+            .getattr(intern!(py, "counts_per_measure"))?
+            .extract()?,
+        changes: items(&setting, intern!(py, "changes"), |change| change.extract())?,
+    }))
+}
+
+fn read_checked(tl: &Bound<'_, PyAny>) -> PyResult<CheckedTimeline> {
+    let py = tl.py();
+    Ok(CheckedTimeline {
+        timeline: read_timeline(tl)?,
+        markers: items(tl, intern!(py, "markers"), |marker| {
+            Ok(Marker {
+                label: label(marker)?,
+                at_count: marker.getattr(intern!(py, "at_count"))?.extract()?,
+            })
+        })?,
+        measures: read_measures(tl)?,
+        cues: items(tl, intern!(py, "cues"), |cue| {
+            Ok(Cue {
+                label: label(cue)?,
+                estimated_seconds: cue.getattr(intern!(py, "estimated_seconds"))?.extract()?,
+            })
+        })?,
+        audio: items(tl, intern!(py, "audio"), |track| {
+            Ok(AudioTrack {
+                label: label(track)?,
+                section: track.getattr(intern!(py, "section"))?.extract()?,
+            })
+        })?,
+        total_counts: tl.getattr(intern!(py, "total_counts"))?.extract()?,
+    })
+}
+
+fn findings(part: &Bound<'_, PyAny>) -> PyResult<Vec<Issue>> {
+    let checked = read_checked(part)?;
+    run(part.py(), "validate_timeline", |host| {
+        core_validate::validate_timeline(&checked, host)
+    })
+}
+
+/// Checks a timeline and reports every structural problem as an issue, never raising.
+///
+/// >>> from e8s._core.time import validate_timeline
+/// >>> from e8s.time.models import TimelineMode
+/// >>> from e8s.time.timeline import new_timeline
+/// >>> validate_timeline(new_timeline(TimelineMode.COUNTS, 120.0)).ok
+/// True
+#[pyfunction]
+fn validate_timeline<'py>(tl: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let py = tl.py();
+    let issues = FINDINGS.get_or_insert_with(tl, findings)?;
+    let validation = loaded(py, VALIDATION_MODULE)?;
+    let issue_class = validation.getattr(intern!(py, "ValidationIssue"))?;
+    let mut built = Vec::with_capacity(issues.len());
+    for issue in issues.iter() {
+        let fields = PyDict::new(py);
+        fields.set_item(intern!(py, "level"), issue.level.value())?;
+        fields.set_item(intern!(py, "code"), issue.code.as_str())?;
+        fields.set_item(intern!(py, "where"), &issue.place)?;
+        fields.set_item(intern!(py, "message"), &issue.message)?;
+        fields.set_item(intern!(py, "hint"), &issue.hint)?;
+        built.push(issue_class.call((), Some(&fields))?);
+    }
+    let report = PyDict::new(py);
+    report.set_item(intern!(py, "issues"), PyTuple::new(py, built)?)?;
+    validation
+        .getattr(intern!(py, "ValidationReport"))?
+        .call((), Some(&report))
+}
+
+/// Adds validate_timeline to the `e8s._core.time` module.
+///
+/// # Errors
+///
+/// Returns the error of adding it.
+pub fn add_functions(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(validate_timeline, module)?)
+}
