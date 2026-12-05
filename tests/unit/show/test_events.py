@@ -5,7 +5,10 @@ test_events.py --- tests that canvas events derive from changed documents and re
 
 Contains:
     test_events_since_decodes_no_whole_show: decodes one document per changed document, never the
-        unchanged rest of each show, and assembles no show
+        unchanged rest of each show, and assembles no show, through a repository object that
+        holds none of the designer's loaded documents
+    test_events_since_on_the_designer_repository_decodes_at_most_the_changed_documents: takes
+        the documents the designer's loads decoded, and still assembles no show
     test_events_since_assembles_no_show_for_set_form_and_path_edits: derives form, path, count
         and move events without assembling or validating a show
     test_events_since_decodes_no_revision_without_show_documents: skips the show decode of a
@@ -50,7 +53,7 @@ import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 from hypothesis import example, given, settings
@@ -82,6 +85,7 @@ from e8s.show.collab_models import (
     PathsOp,
     PlacementOp,
 )
+from e8s.show.document_repository import DocumentRepository
 from e8s.show.documents import dump_json
 from e8s.show.events import apply_event, decode_event, delete_form, events_since
 from e8s.show.files import show_changes
@@ -157,8 +161,23 @@ def _whole_reads(monkeypatch: pytest.MonkeyPatch, ws: Workspace) -> tuple[list[s
     return requested, assembled
 
 
-def test_events_since_decodes_no_whole_show(monkeypatch: pytest.MonkeyPatch) -> None:
-    _, agent, designer = open_session(_wide_show(), AT)
+class _EventsRead(NamedTuple):
+    """Holds what one events_since call over four one-spot saves decoded and assembled."""
+
+    decoded: int
+    changed: list[str]
+    requested: list[str]
+    assembled: list[str]
+
+
+def _events_read(monkeypatch: pytest.MonkeyPatch, *, is_own_repository: bool) -> _EventsRead:
+    """Saves four one-spot edits through a designer and reads their events through an agent.
+
+    The agent opens on the designer's repository object, or on its own over the same backend.
+    """
+    repo, agent, designer = open_session(_wide_show(), AT)
+    if is_own_repository:
+        agent = open_workspace(DocumentRepository(repo.backend), designer.show_id)
     base = designer.revision
     edited = [
         _save_edit(designer, _move("T1", -1.0 - n, set_id)) for n, set_id in enumerate("2593")
@@ -170,9 +189,23 @@ def test_events_since_decodes_no_whole_show(monkeypatch: pytest.MonkeyPatch) -> 
     changed = [path for r in agent.repo.revisions(agent.show_id)[1:] for path in r.changed]
     assert [(e.kind, e.revision) for e in events] == [("move", r) for r in edited]
     assert changed == [f"/sets/{set_id}/drill.json" for set_id in "2593"]
-    assert agent._decode_cache.misses - before == len(changed)
-    assert requested == []
-    assert assembled == []
+    return _EventsRead(agent._decode_cache.misses - before, changed, requested, assembled)
+
+
+def test_events_since_decodes_no_whole_show(monkeypatch: pytest.MonkeyPatch) -> None:
+    read = _events_read(monkeypatch, is_own_repository=True)
+    assert read.decoded == len(read.changed)
+    assert read.requested == []
+    assert read.assembled == []
+
+
+def test_events_since_on_the_designer_repository_decodes_at_most_the_changed_documents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read = _events_read(monkeypatch, is_own_repository=False)
+    assert read.decoded <= len(read.changed)
+    assert read.requested == []
+    assert read.assembled == []
 
 
 def test_events_since_assembles_no_show_for_set_form_and_path_edits(
