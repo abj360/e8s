@@ -1079,3 +1079,46 @@ code = "GEOMETRY"
 hint = "stop reusing one join as several parts of the next, or join copies"
 cap = 100000
 distinct = 128
+
+[[case]]
+name = "forms.solver_refusals"
+reason = """\
+  the min-sum solver refuses the matrices SciPy refused, with E8sError subclasses instead of \
+  ValueError: SchemaError (SCHEMA) for a NaN or negative infinite cost, MatchError (MATCH) \
+  when no full assignment has a finite cost"""
+expect = { solve_sum = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "MatchError", code = "MATCH" },
+  { error = "MatchError", code = "MATCH" },
+  { error = "MatchError", code = "MATCH" },
+  { ok = [1, 0] },
+  { ok = [0, 1] },
+  { ok = [0] },
+  { ok = [] },
+  { ok = [] },
+] }
+
+[[case]]
+name = "forms.nan_inputs_raise_schema_errors"
+reason = """\
+  every solver refuses a NaN cost or point with SchemaError, where v0.4.0 read a NaN cost as a \
+  forbidden pair (and bottleneck_value returned a threshold) and a NaN point as crossing \
+  nothing; an ordered solve with rows but no columns finds no assignment, where v0.4.0 raised \
+  numpy's ValueError"""
+expect = { solve_ordered = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { ok = [] },
+], min_max_threshold = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+], bottleneck_value = [
+  { error = "SchemaError", code = "SCHEMA" },
+], crossing_mask = [
+  { error = "SchemaError", code = "SCHEMA" },
+], count_crossings = [
+  { error = "SchemaError", code = "SCHEMA" },
+], improve_by_swaps = [
+  { error = "SchemaError", code = "SCHEMA" },
+] }
