@@ -19,6 +19,8 @@ Contains:
         matches its pinned hash and appears whole under its own header in the notice
     test_regression_notice_carries_numpys_bsd3_licence: the notice reproduces numpy's BSD-3
         copyright and conditions, and the licence expression names BSD-3-Clause
+    test_regression_notice_carries_numpy_randoms_component_notices: the notice reproduces the
+        numpy.random, PCG64 and SeedSequence copyright notices the rng port follows
     test_ported_licences_reads_each_project_under_its_heading: one block per ported project
     test_ported_licences_fails_closed_on_an_edited_licence_file: a changed licence text raises
     test_notice_licences_reads_only_licence_headers: proves the notice parser can fail
@@ -87,6 +89,13 @@ CRATES_IO = "https://github.com/rust-lang/crates.io-index"
 NUMPY_LICENCE_SHA256 = "1be1df33863f97a7bc1c4d67980bd6c69c9a6fef0a5ee76e6ad6cb91e56e8491"
 NUMPY_COPYRIGHT = "Copyright (c) 2005-2025, NumPy Developers.\nAll rights reserved."
 NUMPY_ENDORSEMENT = "Neither the name of the NumPy Developers nor the names of any"
+NUMPY_RANDOM_NOTICES = {
+    "numpy.random": "Copyright (c) 2019 Kevin Sheppard. All rights reserved.",
+    "numpy.random.pcg64": "Copyright 2014 Melissa O'Neill <oneill@pcg-random.org>",
+    "numpy.random.SeedSequence": (
+        "Copyright (c) 2015 Melissa E. O'Neill\nCopyright (c) 2019 NumPy Developers"
+    ),
+}
 SEPARATOR = "=" * 80
 # Compile-time crates of pyo3: its proc macros and their dependencies, and its build script's.
 UNLINKED_CRATES = {
@@ -208,6 +217,18 @@ def test_regression_notice_carries_numpys_bsd3_licence() -> None:
     project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
     assert "BSD-3-Clause" in project["license"].split(" AND ")
     assert "BSD-3-Clause" in noxfile_license_expression().split(" AND ")
+
+
+def test_regression_notice_carries_numpy_randoms_component_notices() -> None:
+    ported = {project.name: project.licence for project in PORTED_PROJECTS}
+    assert {name: ported.get(name) for name in NUMPY_RANDOM_NOTICES} == {
+        "numpy.random": "BSD-3-Clause",
+        "numpy.random.pcg64": "MIT",
+        "numpy.random.SeedSequence": "MIT",
+    }
+    notice = NOTICE.read_text(encoding="utf-8")
+    for copyright_notice in NUMPY_RANDOM_NOTICES.values():
+        assert copyright_notice in notice
 
 
 def test_ported_licences_reads_each_project_under_its_heading(tmp_path: Path) -> None:
