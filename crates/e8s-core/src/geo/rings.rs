@@ -15,7 +15,10 @@
 //!     Location: where a point lies against an area: inside, on the boundary or outside
 //!     ring_signed_area(): returns a ring's area, positive when it runs counter-clockwise
 //!     polygon_area(): returns a polygon's area: its shell's less its holes'
+//!     closed_at(), closed_len(): read a ring's coordinates as closed back to the first
 //!     locate_in_ring(): tells where a point lies against the area a ring encloses
+//!     parity(): turns a count of ray crossings into inside or outside
+//!     ray_step(): steps the ray-crossing count over one edge
 //!     locate_in_polygon(): tells where a point lies against a polygon with holes
 
 use crate::base::CoreResult;
@@ -190,7 +193,7 @@ impl Ring {
 }
 
 /// Returns the coordinate at `i` of the ring closed back to its first point.
-fn closed_at(coords: &[Point], i: usize) -> Point {
+pub fn closed_at(coords: &[Point], i: usize) -> Point {
     coords
         .get(i)
         .or_else(|| coords.first())
@@ -199,7 +202,7 @@ fn closed_at(coords: &[Point], i: usize) -> Point {
 }
 
 /// Returns how many coordinates the ring has once closed back to its first point.
-fn closed_len(coords: &[Point]) -> usize {
+pub fn closed_len(coords: &[Point]) -> usize {
     match (coords.first(), coords.last()) {
         (Some(first), Some(last)) if first != last => coords.len() + 1,
         _ => coords.len(),
@@ -291,35 +294,53 @@ pub fn locate_in_ring(p: Point, coords: &[Point]) -> Location {
     let n = closed_len(coords);
     let mut crossings = 0_usize;
     for i in 0..n.saturating_sub(1) {
-        let (a, b) = (closed_at(coords, i), closed_at(coords, i + 1));
-        if a[0] < p[0] && b[0] < p[0] {
-            continue;
-        }
-        if p == a || p == b {
+        if ray_step(
+            p,
+            closed_at(coords, i),
+            closed_at(coords, i + 1),
+            &mut crossings,
+        ) {
             return Location::Boundary;
-        }
-        if a[1] == p[1] && b[1] == p[1] {
-            if p[0] >= a[0].min(b[0]) && p[0] <= a[0].max(b[0]) {
-                return Location::Boundary;
-            }
-            continue;
-        }
-        if (a[1] > p[1]) == (b[1] > p[1]) {
-            continue;
-        }
-        let turn = orientation(a, b, p);
-        if turn == Turn::Collinear {
-            return Location::Boundary;
-        }
-        if (turn == Turn::Left) == (b[1] > a[1]) {
-            crossings += 1;
         }
     }
+    parity(crossings)
+}
+
+/// Returns inside for an odd count of crossings, outside for an even one.
+#[must_use]
+pub const fn parity(crossings: usize) -> Location {
     if crossings % 2 == 1 {
         Location::Interior
     } else {
         Location::Exterior
     }
+}
+
+/// Steps the ray-crossing count over the edge from `a` to `b`: returns true when `p` lies on
+/// the edge, else adds one to `crossings` when the edge crosses the ray from `p` toward +x,
+/// counting an edge's lower end in and its upper end out.
+#[must_use]
+pub fn ray_step(p: Point, a: Point, b: Point, crossings: &mut usize) -> bool {
+    if a[0] < p[0] && b[0] < p[0] {
+        return false;
+    }
+    if p == a || p == b {
+        return true;
+    }
+    if a[1] == p[1] && b[1] == p[1] {
+        return p[0] >= a[0].min(b[0]) && p[0] <= a[0].max(b[0]);
+    }
+    if (a[1] > p[1]) == (b[1] > p[1]) {
+        return false;
+    }
+    let turn = orientation(a, b, p);
+    if turn == Turn::Collinear {
+        return true;
+    }
+    if (turn == Turn::Left) == (b[1] > a[1]) {
+        *crossings += 1;
+    }
+    false
 }
 
 /// Tells where `p` lies against a polygon with holes: on a hole's boundary is on the

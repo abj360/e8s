@@ -15,6 +15,7 @@
 //!     flatten: approximates a curve by a polyline within a chord tolerance
 //!     font_strokes: samples font stroke path data into points for measuring
 //!     fonts: checks the strokes of a stroke font
+//!     locate: locates many points against a polygon through an index of its edges by height
 //!     native: the native parameterizations of the sampled curve kinds
 //!     numeric: the array rules the curve port keeps from numpy and CPython
 //!     predicates: exact orientation of three points, and the segment and angle tests on it
@@ -47,6 +48,7 @@ pub mod errors;
 pub mod flatten;
 pub mod font_strokes;
 pub mod fonts;
+pub mod locate;
 pub mod native;
 pub mod numeric;
 pub mod predicates;

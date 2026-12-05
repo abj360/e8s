@@ -17,6 +17,7 @@ use e8s_core::base::CoreResult;
 use e8s_core::geo::alloc::{push, vec_for};
 use e8s_core::geo::budget::MAX_VALIDITY_STEPS;
 use e8s_core::geo::errors::reject_nan;
+use e8s_core::geo::locate;
 use e8s_core::geo::numeric::Point;
 use e8s_core::geo::rings::{self, Location};
 use e8s_core::geo::validity;
@@ -184,19 +185,20 @@ fn locate_points<'py>(
     let polygon = checked_polygon_of(exterior, Some(holes))?;
     let targets = ring_of(points)?;
     reject_nans(py, &[&targets])?;
-    let found =
-        with_polygon(py, &polygon, |shell, holes| {
-            let targets = targets.points()?;
-            let mut found = core_err(py, vec_for(targets.len(), POINTS))?;
-            found.extend(targets.iter().map(|p| {
-                match rings::locate_in_polygon(*p, shell, holes) {
-                    Location::Interior => 1_i8,
-                    Location::Boundary => 0,
-                    Location::Exterior => -1,
-                }
-            }));
-            Ok(found)
-        })?;
+    let found = with_polygon(py, &polygon, |shell, holes| {
+        let targets = targets.points()?;
+        let located = guard(
+            "locate_points",
+            AssertUnwindSafe(|| locate::locate_points(targets, shell, holes)),
+        )?;
+        let mut found = core_err(py, vec_for(located.len(), POINTS))?;
+        found.extend(located.into_iter().map(|at| match at {
+            Location::Interior => 1_i8,
+            Location::Boundary => 0,
+            Location::Exterior => -1,
+        }));
+        Ok(found)
+    })?;
     Ok(PyArray1::from_vec(py, found))
 }
 
