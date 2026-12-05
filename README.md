@@ -151,6 +151,8 @@ uv run pytest
 
 Read `CLAUDE.md`, `CONTRIBUTING.md` and the ADRs before changing anything. The PathEngine, units and the locked checker have rules of their own.
 
+Report bugs and request features through [GitHub Issues](https://github.com/abj360/e8s/issues). Report security problems privately, as `SECURITY.md` explains, never in a public issue.
+
 ## Testing / CI
 
 | Gate            | Command                                                                                            | CI  |
