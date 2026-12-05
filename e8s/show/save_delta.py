@@ -186,8 +186,10 @@ def changes_from_base(
 
     Args:
         show: Show to store.
-        base_show: The show decoded at `show.revision`, whose stored show documents are exactly
-            its encoding and whose sets list only forms they place.
+        base_show: A show whose encoding is exactly the stored show documents at
+            `show.revision`, no more and no fewer, and whose sets list only forms they place:
+            the show loaded there and found so, or the show a save stored there. It need not
+            equal a decode of those documents; `show` shares the objects it did not replace.
         digests: Blob digest of each stored path at that revision.
         base: Reads a set as the base revision holds it, for the stale-form check.
         cache: Digests of documents encoded before, keyed by the identity of their sources.
