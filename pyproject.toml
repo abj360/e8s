@@ -63,14 +63,21 @@ cache-keys = [
 ]
 
 # The suite exercises every extra-gated function, so the dev environment installs them all.
+# wheel-test is what the wheels workflow installs beside a built wheel: the wheel's dependencies
+# with every extra, and the test tools the ported packages' tests import.
 [dependency-groups]
-dev = [
+wheel-test = [
     "e8s[all]",
+    "hypothesis==6.170.17",
+    "jsonschema==4.26.0",
+    "pytest==9.2.0",
+    "rfc8785==0.1.4",
+]
+dev = [
+    { include-group = "wheel-test" },
     "atheris==3.1.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "deptry==0.25.1",
     "git-cliff==2.14.2",
-    "hypothesis==6.170.17",
-    "jsonschema==4.26.0",
     "mutmut==3.8.1",
     "mypy==2.4.1",
     "nox==2026.10.20",
@@ -79,12 +86,10 @@ dev = [
     "pip-audit==2.10.1",
     "pre-commit==4.7.0",
     "pyright==1.1.414",
-    "pytest==9.2.0",
     "pytest-benchmark==5.3.1",
     "pytest-cov==7.1.0",
     "pytest-timeout==2.4.0",
     "pytest-xdist==3.8.0",
-    "rfc8785==0.1.4",
     "ruff==0.17.6",
     "scipy-stubs==1.18.1.1",
     "types-jsonschema==4.26.0.20261006",
