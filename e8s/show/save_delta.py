@@ -18,10 +18,9 @@ Contains:
 
 import itertools
 import operator
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from e8s.choreo.form_models import Form
-from e8s.choreo.models import Set
 from e8s.choreo.path_models import TransitionSpec
 from e8s.core.errors import E8sError
 from e8s.core.ids import TransitionId
@@ -36,7 +35,7 @@ from e8s.show.document_paths import forms_doc, paths_doc
 from e8s.show.encode_cache import EncodeCache
 from e8s.show.models import Show
 from e8s.show.set_keys import set_key
-from e8s.show.storable import BaseRevision
+from e8s.show.storable import BaseRevision, ChangedSetsOnly
 from e8s.show.storable import _fault as fault
 
 WHOLE_FIELDS = (*SHOW_FIELDS, "sheet", "timeline", "cast")
@@ -162,6 +161,10 @@ def _folders(base: Show, tid: TransitionId) -> tuple[str, str]:
 
 
 def _has_faults(delta: _Delta, base: BaseRevision) -> bool:
+    """Tells whether a set the edit touched lists a form it does not place.
+
+    The base's sets list only forms they place, so only the touched sets can list one now.
+    """
     show = delta.show
     return any(
         fault(show, show.sets[position], form_id, base) is not None
@@ -203,17 +206,6 @@ def changes_from_base(
     for tid in emptied:
         stale[paths_doc(_folders(base_show, tid))] = None
     changes |= {path: None for path in stale if path in digests}
-    if _has_faults(delta, _ChangedSets(base, changes)):
+    if _has_faults(delta, ChangedSetsOnly(base, changes)):
         return None
     return changes
-
-
-class _ChangedSets:
-    """Reads base sets only for the sets whose stored documents a save writes or deletes."""
-
-    def __init__(self, base: BaseRevision, changes: Collection[str]) -> None:
-        self._base = base
-        self._keys = {path.split("/")[2] for path in changes if path.startswith("/sets/")}
-
-    def stored_set(self, owner: Set) -> Set | None:
-        return self._base.stored_set(owner) if set_key(owner) in self._keys else None
