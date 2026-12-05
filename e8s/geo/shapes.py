@@ -381,7 +381,9 @@ def join(*curves: AnyCurve, bridge: bool = False) -> CompositeCurve:
 def offset(curve: Curve, distance: Meters, side: str = "left") -> Curve:
     """Builds a parallel curve `distance` meters to the left or right of travel.
 
-    Lines and arcs stay exact; other curves offset their polyline approximation.
+    Lines, arcs and circles stay exact; an arc turns by the sign of its sweep and a circle by
+    `ccw`, so left of a clockwise circle is outward. Other curves offset their polyline
+    approximation.
 
     >>> offset(line((0, 0), (1, 0)), 1.0).point_at(0.0).tolist()
     [0.0, 1.0]
@@ -392,7 +394,10 @@ def offset(curve: Curve, distance: Meters, side: str = "left") -> Curve:
         a, b = np.asarray(curve.a) + normal, np.asarray(curve.b) + normal
         return Segment(a=(float(a[0]), float(a[1])), b=(float(b[0]), float(b[1])))
     if isinstance(curve, ArcCurve | CircleCurve):
-        direction = math.copysign(1.0, getattr(curve, "sweep_deg", 1.0))
+        if isinstance(curve, CircleCurve):
+            direction = 1.0 if curve.ccw else -1.0
+        else:
+            direction = math.copysign(1.0, curve.sweep_deg)
         radius = curve.radius - signed * direction
         if radius <= 0:
             raise GeometryError(

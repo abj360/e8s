@@ -25,3 +25,8 @@ expect = { similar = [true, true, true] }
 name = "geo.is_similarity_small_anisotropy"
 ledger = "UP-9.1-18"
 expect = { similar = [false, false, false] }
+
+[[case]]
+name = "geo.offset_clockwise_circle"
+ledger = "UP-9.1-13"
+expect = { kind = "CircleCurve", "pos:radius" = [3.0] }

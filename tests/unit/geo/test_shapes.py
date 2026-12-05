@@ -173,8 +173,6 @@ def test_offset_through_center_raises() -> None:
         offset(circle((0, 0), 1.0), 1.0, side="left")
 
 
-@pytest.mark.defect("UP-9.1-13")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-13")
 def test_regression_offset_honours_clockwise_circles() -> None:
     """Grows a clockwise circle when offsetting to its left, the outward side (audit 9.1)."""
     clockwise = CircleCurve(center=(0.0, 0.0), radius=CIRCLE_RADIUS_M, ccw=False)
