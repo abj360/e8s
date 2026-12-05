@@ -56,7 +56,7 @@ JOIN_TOL = 1e-6
 COLLINEAR_TOL = 1e-12
 OFFSET_TOL = 0.001
 SVG_FIT_TOL = 0.001
-SVG_D_ATTRIBUTE = re.compile(r"\bd\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
+SVG_D_ATTRIBUTE = re.compile(r"(?<!\S)d\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
 MIN_POLYGON_SIDES = 3
 MIN_STAR_POINTS = 2
 OFFSET_SIDES = {"left": 1.0, "right": -1.0}

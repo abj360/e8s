@@ -8,6 +8,7 @@ Contains:
     offset_clockwise_circle(): records the offset of a clockwise circle to its left
     offset_closed_ring_outward(): records whether a square offset outward stays closed
     svg_outline_degenerate_span(): records the width a flat SVG line fits to in a wide box
+    svg_outline_data_d(): records how many curves a path with data-d and d attributes gives
     SHAPE_CASES: the cases above
 """
 
@@ -67,8 +68,23 @@ def svg_outline_degenerate_span(e8s: ModuleType) -> Mapping[str, Output]:
     return {"pos:width": np.asarray([xs.max() - xs.min()])}
 
 
+def svg_outline_data_d(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records how many curves a path whose data-d attribute precedes its d attribute gives.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The number of curves fitted.
+    """
+    markup = '<path data-d="M0 0 L9 9" d="M0 0 L1 0"/>'
+    low, high = WIDE_BOX
+    return {"curves": [len(e8s.svg_outline(markup, e8s.Box2(min=low, max=high)))]}
+
+
 SHAPE_CASES = (
     Case(area="geo", name="offset_clockwise_circle", run=offset_clockwise_circle),
     Case(area="geo", name="offset_closed_ring_outward", run=offset_closed_ring_outward),
     Case(area="geo", name="svg_outline_degenerate_span", run=svg_outline_degenerate_span),
+    Case(area="geo", name="svg_outline_data_d", run=svg_outline_data_d),
 )

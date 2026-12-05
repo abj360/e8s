@@ -242,8 +242,6 @@ def test_regression_svg_outline_stretches_a_degenerate_span() -> None:
     assert approx_equal(max_x - min_x, 20.0, abs_tol=FIT_TOL_M)
 
 
-@pytest.mark.defect("UP-9.1-38")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-38")
 def test_regression_svg_outline_ignores_data_d_attributes() -> None:
     """Reads only the d attribute, not data-d, so one path gives one curve (audit 9.1)."""
     markup = '<path data-d="M0 0 L9 9" d="M0 0 L1 0"/>'

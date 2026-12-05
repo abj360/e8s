@@ -40,3 +40,8 @@ expect = { closed = [true], points = [68] }
 name = "geo.svg_outline_degenerate_span"
 ledger = "UP-9.1-37"
 expect = { "pos:width" = [20.0] }
+
+[[case]]
+name = "geo.svg_outline_data_d"
+ledger = "UP-9.1-38"
+expect = { curves = [1] }
