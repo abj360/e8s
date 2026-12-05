@@ -35,11 +35,10 @@ Contains:
     test_each_probe_names_the_key_and_sources_of_the_group_it_builds: a probe's key and
         sources are the built group's, for every kind of group, whole or named paths only
     test_loaded_show_edited_at_one_spot_encodes_only_the_edited_set_documents: a show loaded
-        through a fresh workspace and edited at one spot encodes only that set's documents; a
-        save through another workspace, which decodes the base itself, also encodes the base
-        version once to check it is canonical
-    test_a_second_load_seeds_by_content_without_encoding: a fresh decode of checked documents
-        is seeded with no encode
+        through a fresh workspace and edited at one spot encodes only that set's documents,
+        saved through that workspace or another, which reads the documents the load decoded
+    test_a_second_load_seeds_by_content_without_encoding: a fresh decode of checked documents,
+        through a repository whose decode cache holds no seed, is seeded with no encode
     test_regression_seeding_never_stores_bytes_a_decoded_spec_does_not_encode_to: paths whose
         stored counts differ from the destination set's, before and after their content was
         checked, still encode to the decoded show's own bytes
@@ -59,6 +58,7 @@ from e8s.choreo.form_ops import edit
 from e8s.choreo.models import PlacementPatch
 from e8s.core.caps import MAX_SETS
 from e8s.show import document_grouping
+from e8s.show.decode_cache import DecodeCache
 from e8s.show.document_grouping import MAX_SHOW_GROUPS, document_groups, group_probes
 from e8s.show.document_paths import SHEET_DOC, forms_doc, paths_doc, role_docs, set_doc
 from e8s.show.document_repository import encode_cache_of
@@ -273,11 +273,9 @@ def _saved_and_loaded(show: Show) -> tuple[InMemoryRepository, Show]:
     return repo, load_show(open_workspace(repo, SHOW_ID))
 
 
-@pytest.mark.parametrize(
-    ("is_loading_workspace", "base_checks"), [(True, 0), (False, 1)], ids=["same", "other"]
-)
+@pytest.mark.parametrize("is_loading_workspace", [True, False], ids=["same", "other"])
 def test_loaded_show_edited_at_one_spot_encodes_only_the_edited_set_documents(
-    *, is_loading_workspace: bool, base_checks: int
+    *, is_loading_workspace: bool
 ) -> None:
     show = seeded_show(SEED, SPOTS, SETS)
     repo = InMemoryRepository()
@@ -288,7 +286,7 @@ def test_loaded_show_edited_at_one_spot_encodes_only_the_edited_set_documents(
     before = cache.misses
     ws = loading if is_loading_workspace else open_workspace(repo, SHOW_ID)
     revision = save_show(ws, _one_spot_edit(loaded, -1.0), AT + STEP)
-    assert cache.misses - before == len(_edited_set_documents(show)) * (1 + base_checks)
+    assert cache.misses - before == len(_edited_set_documents(show))
     assert set(revision.changed) <= _edited_set_documents(show)
     assert revision.changed
 
@@ -297,6 +295,7 @@ def test_a_second_load_seeds_by_content_without_encoding() -> None:
     repo, first = _saved_and_loaded(seeded_show(SEED, SPOTS, SETS))
     cache = _repository_cache(repo)
     checks, misses = cache.checks, cache.misses
+    repo._decode_cache = DecodeCache()
     second = load_show(open_workspace(repo, SHOW_ID))
     assert second.sets[0] is not first.sets[0]
     assert cache.checks == checks
