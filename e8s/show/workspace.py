@@ -30,7 +30,7 @@ from e8s.core.errors import UnknownRefError
 from e8s.core.util import close_matches
 from e8s.show.decode_cache import DecodeCache, DecodedEntry, DecodeRecording
 from e8s.show.document_reading import read_migrated
-from e8s.show.document_repository import encode_cache_of
+from e8s.show.document_repository import decode_cache_of, encode_cache_of
 from e8s.show.documents import (
     SHOW_DOC,
     MigratedRead,
@@ -112,8 +112,11 @@ class Workspace:
         self._blobs = BlobCache(WORKSPACE_BLOB_BYTES)
         # Serves show_at and the part reader, which validate with one context, so entries never
         # mix contexts. Bounded by entries only; the weights it records go to the repository's
-        # cache, which load_show seeds within that cache's byte budget.
-        self._decode_cache = DecodeCache(WORKSPACE_DECODE_CACHE_SIZE, max_bytes=None)
+        # cache, which load_show seeds within that cache's byte budget. The repository's commit
+        # check decodes in the same context, so a miss takes what a load seeded there.
+        self._decode_cache = DecodeCache(
+            WORKSPACE_DECODE_CACHE_SIZE, max_bytes=None, shared=decode_cache_of(repo)
+        )
         self._canonical_revisions = RevisionCache[bool](WORKSPACE_CANONICAL_REVISIONS)
 
     @property
