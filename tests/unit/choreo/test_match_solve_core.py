@@ -34,30 +34,22 @@ def _odd_bools(flags: list[list[int]]) -> np.ndarray:
     return raw.view(np.bool_)
 
 
+def _score(groups: np.ndarray, frozen: np.ndarray) -> SwapScore:
+    """Builds the score of two crossing moves of equal cost, penalizing crossings."""
+    return SwapScore(FLAT, FLAT, np.inf, STARTS, SLOTS, 1.0, 0.0, groups, frozen)
+
+
 def test_regression_masks_read_any_nonzero_byte_as_true() -> None:
+    ungrouped = np.full(2, -1, dtype=np.intp)
     for byte in ODD_TRUE_BYTES:
         allowed = _odd_bools([[byte, 0], [0, byte]])
         assert allowed.view(np.uint8).max() == byte
         assert is_feasible(allowed)
         assert not is_feasible(_odd_bools([[byte, 0], [byte, 0]]))
-        starts = np.array([[0.0, 0.0], [0.0, 2.0]])
-        slots = np.array([[2.0, 0.0], [2.0, 2.0]])
-        flat = np.full((2, 2), 2.0)
-        groups = np.full(2, -1, dtype=np.intp)
-        free = SwapScore(
-            flat, flat, np.inf, starts, slots, 1.0, 0.0, groups, _odd_bools([[0, 0]])[0]
-        )
-        pinned = SwapScore(
-            flat, flat, np.inf, starts, slots, 1.0, 0.0, groups, _odd_bools([[byte, 0]])[0]
-        )
-        crossed = np.array([1, 0], dtype=np.intp)
-        assert improve_by_swaps(crossed, free)[0].tolist() == [0, 1]
-        assert improve_by_swaps(crossed, pinned)[0].tolist() == [1, 0]
-
-
-def _score(groups: np.ndarray, frozen: np.ndarray) -> SwapScore:
-    """Builds the score of two crossing moves of equal cost, penalizing crossings."""
-    return SwapScore(FLAT, FLAT, np.inf, STARTS, SLOTS, 1.0, 0.0, groups, frozen)
+        free = _score(ungrouped, _odd_bools([[0, 0]])[0])
+        pinned = _score(ungrouped, _odd_bools([[byte, 0]])[0])
+        assert improve_by_swaps(CROSSED, free)[0].tolist() == [0, 1]
+        assert improve_by_swaps(CROSSED, pinned)[0].tolist() == [1, 0]
 
 
 def test_regression_masks_must_hold_bools() -> None:
