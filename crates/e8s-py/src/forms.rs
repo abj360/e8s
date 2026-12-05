@@ -27,10 +27,9 @@ use pyo3::intern;
 use pyo3::prelude::*;
 
 use crate::errors::guard;
-use arrays::{Read, index_array, mask, read, schema_error, scratch};
+use arrays::{Read, index_array, integers, mask, read, schema_error, scratch};
 
 const FLOAT: &str = "float64";
-const INTP: &str = "intp";
 const UINTP: &str = "uintp";
 
 fn costs<'py>(obj: &Bound<'py, PyAny>) -> PyResult<(Read<'py, f64>, usize, usize)> {
@@ -80,7 +79,7 @@ fn solve_sum<'py>(cost: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyArray1<isiz
 /// False
 #[pyfunction]
 fn is_feasible(allowed: &Bound<'_, PyAny>) -> PyResult<bool> {
-    let allowed = mask(allowed)?;
+    let allowed = mask(allowed, "the allowed-pair mask")?;
     let (rows, cols) = allowed.matrix_shape("the allowed-pair mask")?;
     let view = allowed.array.try_readonly()?;
     let flags = view.as_slice()?;
@@ -258,19 +257,17 @@ fn improve_by_swaps<'py>(
 ) -> PyResult<(Bound<'py, PyArray1<isize>>, usize)> {
     let py = cols.py();
     let field = |name: &str| score.getattr(name);
-    let cols = read::<isize>(cols, INTP)?;
+    let cols = integers(cols, "cols")?;
     let (move_cost, rows, slots) = costs(&field("move_cost")?)?;
     let (raw_cost, raw_rows, raw_slots) = costs(&field("raw_cost")?)?;
     let (starts, _) = points(&field("starts")?, "starts")?;
     let (slot_points, _) = points(&field("slots")?, "slots")?;
-    let groups = read::<i64>(&field("row_groups")?, "int64")?;
-    let frozen = mask(&field("frozen")?)?;
+    let row_groups = integers(&field("row_groups")?, "row_groups")?;
+    let frozen = mask(&field("frozen")?, "frozen")?;
     let cap: f64 = field("cap")?.extract()?;
     let crossing_weight: f64 = field("crossing_weight")?.extract()?;
     let spread_weight: f64 = field("spread_weight")?.extract()?;
-    let cols_view = cols.array.try_readonly()?;
-    let columns: Vec<usize> = cols_view
-        .as_slice()?
+    let columns: Vec<usize> = cols
         .iter()
         .map(|&col| usize::try_from(col))
         .collect::<Result<_, _>>()
@@ -286,12 +283,11 @@ fn improve_by_swaps<'py>(
         raw_cost.array.try_readonly()?,
         starts.array.try_readonly()?,
         slot_points.array.try_readonly()?,
-        groups.array.try_readonly()?,
         frozen.array.try_readonly()?,
     );
     let (move_values, raw_values) = (views.0.as_slice()?, views.1.as_slice()?);
     let (start_values, slot_values) = (views.2.as_slice()?, views.3.as_slice()?);
-    let (row_groups, frozen) = (views.4.as_slice()?, views.5.as_slice()?);
+    let frozen = views.4.as_slice()?;
     let (improved, changes) = guard("improve_by_swaps", || {
         let score = SwapScore {
             move_cost: CostMatrix::new(move_values, rows, slots)?,
@@ -301,7 +297,7 @@ fn improve_by_swaps<'py>(
             slots: as_points(slot_values),
             crossing_weight,
             spread_weight,
-            row_groups,
+            row_groups: &row_groups,
             frozen,
         };
         swaps::improve_by_swaps(&columns, &score)
