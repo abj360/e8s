@@ -14,6 +14,7 @@
 //!     seconds_per_count(): returns the length of one count at a count, for speed checks
 //!     describe_count(): renders a count as readable time for the canvas and agent
 //!     count_to_seconds_batch(), seconds_to_count_batch(): convert arrays of values in order
+//!     _clock_from_flat(): compiles a clock from a flat timeline, to unpickle a CompiledClock
 //!     add_all(): adds every public function, class and constant of the time area to a module
 
 mod convert;
@@ -27,16 +28,19 @@ use e8s_core::time::clock::{self as core_clock, SECONDS_MODE_CPM, require_in_ran
 use e8s_core::time::describe::{self as core_describe, TEMPO_DISPLAY_DIGITS};
 use e8s_core::time::describe::{TENTHS_PER_MINUTE, TENTHS_PER_SECOND};
 use e8s_core::time::pieces::{LOG1P_RATIO, SECONDS_PER_MINUTE};
+use e8s_core::time::timeline::Timeline;
 use numpy::{AllowTypeChange, PyArray1, PyArrayLike1};
 use pyo3::intern;
 use pyo3::prelude::*;
 
 use crate::errors::{guard, loaded};
-use convert::clock_of;
+use convert::{Compiled, clock_of};
 
 const COUNTS: &str = "counts";
 const SECONDS: &str = "seconds";
 const MEASURES_MODULE: &str = "e8s.time.measures";
+const TIME_MODULE: &str = "e8s._core.time";
+const CLOCK_FROM_FLAT: &str = "_clock_from_flat";
 
 /// Holds a timeline's pieces and running totals, so each lookup is a binary search.
 ///
@@ -49,7 +53,7 @@ const MEASURES_MODULE: &str = "e8s.time.measures";
 /// 4.0
 #[pyclass(name = "CompiledClock", module = "e8s._core.time", frozen)]
 pub struct PyCompiledClock {
-    clock: Arc<core_clock::CompiledClock>,
+    clock: Arc<Compiled>,
 }
 
 #[pymethods]
@@ -74,6 +78,34 @@ impl PyCompiledClock {
             Ok(self.clock.count_at(require_finite(SECONDS, s)?))
         })
     }
+
+    /// Returns the clock itself: it never changes, so a copy needs no new object.
+    fn __copy__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    /// Returns the clock itself: it never changes, so a deep copy needs no new object.
+    fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
+        slf
+    }
+
+    /// Pickles the clock as the flat timeline it was compiled from, rebuilt by
+    /// `_clock_from_flat`.
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, (Vec<f64>,))> {
+        let rebuild = loaded(py, TIME_MODULE)?.getattr(intern!(py, CLOCK_FROM_FLAT))?;
+        Ok((rebuild, (self.clock.timeline.to_flat(),)))
+    }
+}
+
+/// Compiles a clock from a flat timeline, to unpickle a CompiledClock.
+#[pyfunction(name = "_clock_from_flat")]
+fn clock_from_flat(flat: Vec<f64>) -> PyResult<PyCompiledClock> {
+    let compiled = guard(CLOCK_FROM_FLAT, || {
+        Compiled::new(Timeline::from_flat(&flat)?)
+    })?;
+    Ok(PyCompiledClock {
+        clock: Arc::new(compiled),
+    })
 }
 
 /// Checks a count or seconds before the timeline compiles, as the Python clock did.
@@ -271,8 +303,8 @@ fn cache_stats() -> HashMap<&'static str, usize> {
     ])
 }
 
-/// Adds every public function, class and constant of the time area, and the private hook
-/// `_cache_stats`, to the `e8s._core.time` module.
+/// Adds every public function, class and constant of the time area, and the private hooks
+/// `_cache_stats` and `_clock_from_flat`, to the `e8s._core.time` module.
 ///
 /// # Errors
 ///
@@ -288,6 +320,7 @@ pub fn add_all(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(count_to_seconds_batch, module)?)?;
     module.add_function(wrap_pyfunction!(seconds_to_count_batch, module)?)?;
     crate::add_hook(module, wrap_pyfunction!(cache_stats, module)?.as_any())?;
+    crate::add_hook(module, wrap_pyfunction!(clock_from_flat, module)?.as_any())?;
     module.add("SECONDS_PER_MINUTE", SECONDS_PER_MINUTE)?;
     module.add("SECONDS_MODE_CPM", SECONDS_MODE_CPM)?;
     module.add("LOG1P_RATIO", LOG1P_RATIO)?;

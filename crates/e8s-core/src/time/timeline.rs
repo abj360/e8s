@@ -6,6 +6,7 @@
 //!     Hold: pauses the counts for a number of seconds at one count
 //!     Timeline: holds the tempo sections and holds of one timeline, in stored order
 //!     Timeline.from_flat(): reads a timeline from its flat encoding of numbers
+//!     Timeline.to_flat(): writes a timeline as the flat encoding from_flat reads
 
 use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 
@@ -134,6 +135,31 @@ impl Timeline {
             holds,
         })
     }
+
+    /// Writes the timeline as the flat encoding from_flat reads, NaN for a missing ramp value.
+    #[must_use]
+    pub fn to_flat(&self) -> Vec<f64> {
+        let mode = match self.mode {
+            TimelineMode::Counts => FLAT_COUNTS,
+            TimelineMode::Seconds => FLAT_SECONDS,
+            TimelineMode::Cues => FLAT_CUES,
+        };
+        let mut flat = Vec::with_capacity(3 + 4 * self.tempos.len() + 2 * self.holds.len());
+        flat.extend([mode, self.tempos.len() as f64]);
+        for section in &self.tempos {
+            flat.extend([
+                section.at_count,
+                section.counts_per_minute,
+                section.ramp_to.unwrap_or(f64::NAN),
+                section.ramp_counts.unwrap_or(f64::NAN),
+            ]);
+        }
+        flat.push(self.holds.len() as f64);
+        for hold in &self.holds {
+            flat.extend([hold.at_count, hold.seconds]);
+        }
+        flat
+    }
 }
 
 fn flat_error(problem: &str) -> CoreError {
@@ -238,6 +264,29 @@ mod tests {
             let refused = Timeline::from_flat(flat).map_err(|err| err.code());
             assert_eq!(refused, Err(ErrorCode::Schema), "{flat:?}");
         }
+    }
+
+    #[test]
+    fn to_flat_writes_what_from_flat_reads() {
+        let flat = [
+            1.0,
+            2.0,
+            0.0,
+            120.0,
+            f64::NAN,
+            f64::NAN,
+            8.0,
+            60.0,
+            90.0,
+            4.0,
+            1.0,
+            4.0,
+            2.0,
+        ];
+        let timeline = Timeline::from_flat(&flat);
+        let written = timeline.map(|tl| tl.to_flat());
+        let bits = |values: &[f64]| values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        assert_eq!(written.map(|w| bits(&w)), Ok(bits(&flat)));
     }
 
     #[test]

@@ -1,12 +1,14 @@
 //! convert --- reads a Timeline model into a core timeline and caches its compiled clock
 //!
 //! Contains:
+//!     Compiled: holds a timeline's core fields and the clock compiled from them
 //!     clock_of(): returns the compiled clock of a Timeline, compiling it on a cache miss
 //!     cache_stats(): returns the clock cache's hits, misses and live entries
 
+use std::ops::Deref;
 use std::sync::{Arc, LazyLock};
 
-use e8s_core::base::{ContextValue, CoreError, ErrorCode, ErrorKind};
+use e8s_core::base::{ContextValue, CoreError, CoreResult, ErrorCode, ErrorKind};
 use e8s_core::time::clock::{CompiledClock, MALFORMED_SECTION_KEY};
 use e8s_core::time::timeline::{Hold, TempoSection, Timeline, TimelineMode};
 use pyo3::intern;
@@ -19,7 +21,36 @@ use crate::errors::{guard, loaded, to_py_err};
 const ERRORS_MODULE: &str = "e8s.core.errors";
 const MODE_HINT: &str = "use a TimelineMode: counts, seconds or cues";
 
-static CLOCKS: LazyLock<PartCache<CompiledClock>> = LazyLock::new(PartCache::new);
+/// Holds a timeline's core fields and the clock compiled from them, so the clock can be rebuilt
+/// from the fields alone; it reads as its clock.
+pub struct Compiled {
+    /// The timeline fields the clock was compiled from.
+    pub timeline: Timeline,
+    /// The clock compiled from them.
+    pub clock: CompiledClock,
+}
+
+impl Compiled {
+    /// Compiles a core timeline into its clock, keeping the timeline beside it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error the clock raises for tempo or hold data it cannot convert.
+    pub fn new(timeline: Timeline) -> CoreResult<Self> {
+        let clock = CompiledClock::compile(&timeline)?;
+        Ok(Self { timeline, clock })
+    }
+}
+
+impl Deref for Compiled {
+    type Target = CompiledClock;
+
+    fn deref(&self) -> &CompiledClock {
+        &self.clock
+    }
+}
+
+static CLOCKS: LazyLock<PartCache<Compiled>> = LazyLock::new(PartCache::new);
 
 /// Returns the compiled clock of a Timeline, compiling it while the timeline lives.
 ///
@@ -27,7 +58,7 @@ static CLOCKS: LazyLock<PartCache<CompiledClock>> = LazyLock::new(PartCache::new
 ///
 /// Returns the error of reading a field, or the error the clock raises for tempo or hold data
 /// it cannot convert; a refused timeline caches nothing.
-pub fn clock_of(timeline: &Bound<'_, PyAny>) -> PyResult<Arc<CompiledClock>> {
+pub fn clock_of(timeline: &Bound<'_, PyAny>) -> PyResult<Arc<Compiled>> {
     CLOCKS.get_or_insert_with(timeline, compile)
 }
 
@@ -36,10 +67,10 @@ pub fn cache_stats() -> CacheStats {
     CLOCKS.stats()
 }
 
-fn compile(part: &Bound<'_, PyAny>) -> PyResult<CompiledClock> {
+fn compile(part: &Bound<'_, PyAny>) -> PyResult<Compiled> {
     let timeline = read_timeline(part)?;
-    match guard("compile_clock", || Ok(CompiledClock::compile(&timeline)))? {
-        Ok(clock) => Ok(clock),
+    match guard("compile_clock", || Ok(Compiled::new(timeline)))? {
+        Ok(compiled) => Ok(compiled),
         Err(err) => Err(refusal(part, &err)?),
     }
 }

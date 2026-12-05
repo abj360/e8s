@@ -15,22 +15,30 @@ Contains:
         converts as the functions do
     test_conversions_reject_nan_with_schema_error: NaN counts and seconds raise SchemaError
         before any compiling
+    test_regression_timeline_survives_deepcopy_and_pickle_after_reading_its_clock: a timeline,
+        and a show holding one, deep-copies, pickles and model-copies after its clock is read
+    test_a_pickled_clock_converts_as_the_original: a clock pickled alone rebuilds to the same
+        conversions, and copying a clock returns the clock itself
 """
 
+import copy
 import gc
 import math
+import pickle
 from collections.abc import Callable
 
 import pytest
 
 from e8s._core import time as core_time
 from e8s.core.errors import SchemaError, TimelineError
+from e8s.examples import two_set_show
 from e8s.time.clock import count_to_seconds, describe_count, seconds_to_count, tempo_at
-from e8s.time.models import TempoSection, Timeline, TimelineMode
+from e8s.time.models import Hold, TempoSection, Timeline, TimelineMode
 from e8s.time.timeline import new_timeline
 
 CALLS = 1_000
 COUNTS_PER_LAP = 64
+PROBE_COUNTS = (0.0, 3.5, 8.0, 12.0, 40.0)
 
 
 def cache_delta(before: dict[str, int]) -> dict[str, int]:
@@ -108,3 +116,44 @@ def test_conversions_reject_nan_with_schema_error(
     with pytest.raises(SchemaError):
         convert(refused, math.nan)
     assert cache_delta(before) == {"hits": 0, "misses": 0, "entries": 0}
+
+
+def _ramped_timeline() -> Timeline:
+    ramp = TempoSection(at_count=0.0, counts_per_minute=60.0, ramp_to=120.0, ramp_counts=16.0)
+    steady = TempoSection(at_count=24.0, counts_per_minute=90.0)
+    held = Hold(at_count=8.0, seconds=2.0)
+    return Timeline(mode=TimelineMode.COUNTS, tempos=(ramp, steady), holds=(held,))
+
+
+def _seconds(timeline: Timeline) -> list[float]:
+    return [count_to_seconds(timeline, count) for count in PROBE_COUNTS]
+
+
+def test_regression_timeline_survives_deepcopy_and_pickle_after_reading_its_clock() -> None:
+    """Deep-copies, pickles and model-copies a timeline and a show once a clock is cached."""
+    timeline = _ramped_timeline()
+    show = two_set_show()
+    for model, part in ((timeline, timeline), (show, show.timeline)):
+        assert part.clock.seconds_at(8.0) == count_to_seconds(part, 8.0)
+        expected = _seconds(part)
+        copies = [
+            copy.deepcopy(model),
+            pickle.loads(pickle.dumps(model)),
+            model.model_copy(deep=True),
+        ]
+        for duplicate in copies:
+            assert duplicate == model
+            copied = duplicate if isinstance(duplicate, Timeline) else duplicate.timeline
+            assert _seconds(copied) == expected
+            assert copied.clock.seconds_at(8.0) == part.clock.seconds_at(8.0)
+
+
+def test_a_pickled_clock_converts_as_the_original() -> None:
+    clock = _ramped_timeline().clock
+    assert copy.copy(clock) is clock
+    assert copy.deepcopy(clock) is clock
+    rebuilt = pickle.loads(pickle.dumps(clock))
+    for count in PROBE_COUNTS:
+        assert rebuilt.seconds_at(count) == clock.seconds_at(count)
+        assert rebuilt.tempo_at(count) == clock.tempo_at(count)
+        assert rebuilt.count_at(count) == clock.count_at(count)
