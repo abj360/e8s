@@ -16,6 +16,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+import numpy as np
+
 from e8s.core.canonical import MAX_INT_DIGITS, MAX_NESTING, canonical_value
 from e8s.core.json_types import JsonValue
 from e8s.show.migrate import (
@@ -30,6 +32,7 @@ JSON_INDENT = 2
 NEGATIVE_ZERO = re.compile(r"-0\.0\b")
 RESERVED_KEY_PREFIX = "$showpy:"
 TOO_DEEP = "\n" + " " * (JSON_INDENT * (MAX_NESTING + 1))
+NEWLINE = ord("\n")
 HEADER_CLOSE = b"\n}\n"
 OPEN_OBJECT = b"{\n"
 
@@ -67,17 +70,19 @@ def dump_dumped_json(dumped: Any) -> bytes:
         encoded = f"{text}\n".encode()
     except (ValueError, UnicodeEncodeError):
         return dump_json(dumped)
-    if _needs_normalizing(text):
+    if _needs_normalizing(text, encoded):
         return dump_json(dumped)
     return encoded
 
 
-def _needs_normalizing(text: str) -> bool:
+def _needs_normalizing(text: str, encoded: bytes) -> bool:
     """Reports whether JSON text may hold a value that only canonical_value treats correctly.
 
     With one value per line and two spaces per level, an int past the digit cap of canonical_value
     makes a line longer than the cap, and a value nested past its depth cap makes a line indented
-    past TOO_DEEP, so line length and indent stand in for a slow scan of every digit run.
+    past TOO_DEEP, so line length and indent stand in for a slow scan of every digit run. Lines
+    are measured in the encoded bytes, never fewer than their characters, so a line of other
+    text near the cap may take the slow path too, which writes the same bytes.
     """
     if RESERVED_KEY_PREFIX in text:
         return True
@@ -85,7 +90,15 @@ def _needs_normalizing(text: str) -> bool:
         return True
     if TOO_DEEP in text:
         return True
-    return max(map(len, text.split("\n"))) > MAX_INT_DIGITS
+    if len(encoded) <= MAX_INT_DIGITS:
+        return False
+    return _longest_line(encoded) > MAX_INT_DIGITS
+
+
+def _longest_line(encoded: bytes) -> int:
+    """Returns the length in bytes of the longest line of text that ends with a newline."""
+    breaks = np.flatnonzero(np.frombuffer(encoded, dtype=np.uint8) == NEWLINE)
+    return int(np.diff(breaks, prepend=-1).max()) - 1
 
 
 def dump_show_doc(document: Mapping[str, JsonValue]) -> bytes:

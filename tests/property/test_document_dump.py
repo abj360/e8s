@@ -8,6 +8,10 @@ Contains:
         writers for nested JSON values holding the cases canonical_value treats specially
     test_fast_dump_equals_dump_json_on_values_without_other_errors: does the same where only
         `-0.0` and reserved-prefix keys can differ, so one error cannot hide another
+    test_regression_int_at_the_digit_cap_takes_the_fast_path_and_one_past_it_is_refused: pins the
+        line-length boundary at exactly MAX_INT_DIGITS and one digit more
+    test_line_check_agrees_with_the_longest_split_line: checks the line-length test against the
+        longest line of the text split at newlines, for short and long texts
 """
 
 from collections.abc import Callable
@@ -15,8 +19,9 @@ from collections.abc import Callable
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from e8s.core.canonical import INT_LIMIT, MAX_NESTING
+from e8s.core.canonical import INT_LIMIT, MAX_INT_DIGITS, MAX_NESTING
 from e8s.core.errors import SchemaError
+from e8s.show import document_dump
 from e8s.show.documents import dump_dumped_json, dump_json
 
 HUGE_INT = 10**700
@@ -30,6 +35,7 @@ texts = st.one_of(
     st.sampled_from(LOOKALIKES),
     st.just("\ud800"),
     st.text(min_size=700, max_size=700, alphabet="0123456789"),
+    st.text(min_size=400, max_size=400, alphabet="é€"),
 )
 floats = st.one_of(
     st.floats(allow_nan=True, allow_infinity=True),
@@ -91,3 +97,24 @@ def test_fast_dump_equals_dump_json(value: object) -> None:
 @given(clean_values)
 def test_fast_dump_equals_dump_json_on_values_without_other_errors(value: object) -> None:
     assert _outcome(dump_dumped_json, value) == _outcome(dump_json, value)
+
+
+def test_regression_int_at_the_digit_cap_takes_the_fast_path_and_one_past_it_is_refused() -> None:
+    at_cap = INT_LIMIT - 1
+    assert len(str(at_cap)) == MAX_INT_DIGITS
+    assert dump_dumped_json(at_cap) == dump_json(at_cap) == f"{at_cap}\n".encode()
+    past_cap = INT_LIMIT
+    assert _outcome(dump_dumped_json, past_cap) == _outcome(dump_json, past_cap)
+    assert _outcome(dump_dumped_json, past_cap) == "SchemaError:SCHEMA"
+
+
+line_texts = st.text(alphabet="ab \n", max_size=2 * MAX_INT_DIGITS) | st.integers(
+    MAX_INT_DIGITS - 2, MAX_INT_DIGITS + 2
+).map(lambda width: "a\n" + "b" * width)
+
+
+@given(line_texts)
+def test_line_check_agrees_with_the_longest_split_line(text: str) -> None:
+    longest = max(map(len, text.split("\n")))
+    is_long = document_dump._needs_normalizing(text, f"{text}\n".encode())
+    assert is_long == (longest > MAX_INT_DIGITS)
