@@ -1387,3 +1387,51 @@ decision 12:
 - **What would change our mind.** A crash in a race test with the fixture in place, or an access
   violation outside any dump, points back at the commit path or the interpreter, and is
   investigated there.
+
+### Addendum 2026-12-06: each descriptor a stored read opens is closed exactly once
+
+`opened_capped` closed its descriptor in an `except BaseException` that also covered `os.fdopen`.
+Once `os.fdopen` has built a file object, that object owns the descriptor: when wrapping it fails,
+`io.open` closes it, and an interruption that drops it closes it in its finalizer. The handler then
+closed the number a second time. With no other thread the second close raised `EBADF`, which hid
+the original error (a `MemoryError` or a `KeyboardInterrupt` came out as `OSError`); with another
+thread, it could close a file that thread had just opened under the same number. `_open_regular`,
+which `has_same_bytes` uses, had the opposite gap: `os.fdopen` sat outside its `try`, so a failure
+before a file object existed leaked the descriptor.
+
+- **Rule.** A descriptor passes to its file object at a C boundary, never through Python code that
+  could be interrupted between. Both opens go through `durable_reads.opened_checked`, which calls
+  `open(path, "rb", opener=...)`. The opener opens the file without following links, runs `fstat`
+  and the caller's check in its own `try`, closes the descriptor if either raises, and returns it.
+  From that return on, `FileIO` owns the descriptor: its own error path, `io.open` closing the
+  file it built, or the finalizer closes it, once. No code closes a number after the hand-over,
+  and none looks a number up again to decide.
+- **Rejected.** Catching `os.fdopen`'s exception and closing the descriptor (the obvious fix) still
+  closes twice when the failure comes after the file object exists. Closing it only while `fstat`
+  still names the opened file was tried first: an opcode-injection harness found no double close,
+  but another thread reading the same file can get the freed number in between, and concurrent
+  reads of one blob are common. Building `io.FileIO` and `io.BufferedReader` by hand leaves one
+  instruction where the raw file exists but is not yet bound.
+- **What is left.** An interruption between `os.open` returning and the opener's `try` leaks the
+  descriptor, as the same window did before. Injecting an exception at every bytecode of both
+  opens (Python 3.14, `sys.settrace` opcode events) gives no double close and 4 leaks each, all in
+  that window or at the opener's `return`, which runs no periodic check; the earlier code gave 1
+  double close and 3 leaks for `opened_capped` and 45 leaks for `_open_regular`.
+- **Changed.** The returned file object's `name` is the path, not the descriptor number; no caller
+  reads it. On POSIX, `FileIO` marks a descriptor from an opener non-inheritable itself, though
+  `os.open` already did: about +1 us per read (+0.9 to +1.8 us, +4% to +9%), so +9 to +18 ms on
+  a 10,006-blob cold load, measured at load average 4. The `os` calls of a read are unchanged.
+- **Tested.** Recording `os.open`, `os.close`, `os.fstat` and both ways a file object is built
+  (`open` with an opener, `os.fdopen`), each path of both opens ends with every descriptor closed,
+  by `os.close` once where no file object took it and never where one did: refused by lstat (no
+  open), refused by the descriptor's `fstat` (one close), the build failing before the opener runs
+  (no open), failing after it took the descriptor, an interruption that drops the built object,
+  and success. The same cases run against the earlier code fail with `EBADF` for the two failures
+  after the build and leak in `_open_regular`. A test-only copy of the earlier code is the oracle
+  for every refusal (symlink, missing, folder, FIFO swapped in after the lookup, too large at caps
+  around the size) and every success: same exception type, errno, message and cause, or the same
+  bytes.
+- **Counted.** A read that succeeds makes one `os.open`, one `os.fstat` and no `os.close`, as
+  before. To keep `durable_reads.py` under the 500-line cap for show modules, the lstat identity
+  helpers, `has_same_bytes`, `_open_regular` and `file_pieces` moved to `file_compare.py` first,
+  with no change in behaviour.
