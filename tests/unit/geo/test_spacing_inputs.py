@@ -22,6 +22,8 @@ Contains:
         instead of stacking spots on the curve's first point
     test_regression_space_by_interval_refuses_a_negative_start_on_an_open_curve: raises
         SpacingError instead of stacking spots on the curve's first point
+    test_regression_space_with_gaps_refuses_a_gap_that_steps_back: raises SpacingError for a
+        negative gap larger than the even step instead of stacking or reversing spots
     test_regression_scatter_locates_nested_parts_by_crossing_parity: keeps only its seed when
         an invalid area's nested parts both hold it, where v0.4.0's GEOS kept 166 samples
 """
@@ -47,6 +49,7 @@ from e8s.geo.spacing import (
     scatter,
     space_along,
     space_by_interval,
+    space_with_gaps,
 )
 
 LINE = line((0.0, 0.0), (10.0, 0.0))
@@ -165,3 +168,15 @@ def test_regression_space_by_interval_refuses_a_negative_start_on_an_open_curve(
     with pytest.raises(SpacingError, match="start"):
         space_by_interval(LINE, 3.0, start=start)
     assert len(space_by_interval(circle((0.0, 0.0), 1.0), 1.0, start=start)) >= 1
+
+
+@pytest.mark.parametrize(("n", "gaps"), [(3, [(0, -30.0)]), (4, [(0, -8.0)]), (4, [(1, -5.0)])])
+def test_regression_space_with_gaps_refuses_a_gap_that_steps_back(
+    n: int, gaps: list[tuple[int, float]]
+) -> None:
+    """Refuses a negative gap that would move the next spot back past the one before it."""
+    with pytest.raises(SpacingError, match="back"):
+        space_with_gaps(LINE, n, gaps)
+    with pytest.raises(SpacingError, match="back"):
+        space_with_gaps(circle((0.0, 0.0), 1.0), n, gaps)
+    assert len(space_with_gaps(LINE, 4, [(1, -1.0)])) == 4

@@ -1676,3 +1676,15 @@ reason = """\
   space_along does; v0.4.0 clamped the spots before the curve's first point onto it, stacking \
   them there (a closed curve still wraps a negative start)"""
 expect = { windows = [{ error = "SpacingError", code = "SPACING" }] }
+
+[[case]]
+name = "geo.space_with_gaps_backward_gap"
+reason = """\
+  space_with_gaps refuses with SpacingError a negative gap that would move the next spot back \
+  onto or past the one before it; v0.4.0 moved it back: on an open curve the spot before the \
+  curve's first point was clamped onto it and stacked there, on a closed curve the spots ran \
+  out of order round the loop"""
+expect = { windows = [
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+] }

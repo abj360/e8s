@@ -246,7 +246,8 @@ pub fn interval_stations(
 ///
 /// # Errors
 ///
-/// Returns a SchemaError for a NaN input and a SpacingError when the gaps exceed the length.
+/// Returns a SchemaError for a NaN input, and a SpacingError when the gaps exceed the length
+/// or a negative gap would move the next spot back onto or past the one before it.
 pub fn gap_stations(length: f64, closed: bool, extra: &[f64]) -> CoreResult<Vec<f64>> {
     reject_nan("length", length)?;
     for &value in extra {
@@ -263,6 +264,22 @@ pub fn gap_stations(length: f64, closed: bool, extra: &[f64]) -> CoreResult<Vec<
             "gaps exceed the curve length",
             "shrink the gaps",
         ));
+    }
+    for (index, &room) in extra.iter().enumerate() {
+        if room < 0.0 && step + room <= 0.0 {
+            return Err(spacing_error(
+                format!(
+                    "the gap of {} m after spot {index} takes the next spot back onto or past \
+                     it, since the even step is {} m",
+                    py_float_repr(room),
+                    py_float_repr(step)
+                ),
+                "keep every gap above minus the even step, or space fewer spots",
+            )
+            .with_context("index", i64::try_from(index).unwrap_or(i64::MAX))
+            .with_context("gap", room)
+            .with_context("step", step));
+        }
     }
     let mut stations = vec_for(extra.len() + 1, STATIONS)?;
     stations.push(0.0);
@@ -433,6 +450,15 @@ mod tests {
         assert_eq!(gap_stations(TEN, false, &[2.0, 0.0])?, vec![0.0, 6.0, 10.0]);
         assert!(gap_stations(1.0, false, &[2.0]).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn a_gap_that_steps_back_is_refused() {
+        let back = gap_stations(TEN, false, &[-30.0, 0.0]).map_err(|e| e.kind());
+        assert_eq!(back, Err(ErrorKind::Spacing));
+        let onto = gap_stations(TEN, false, &[0.0, -5.0, 0.0]).map_err(|e| e.kind());
+        assert_eq!(onto, Err(ErrorKind::Spacing));
+        assert!(gap_stations(0.0, false, &[0.0, 0.0]).is_ok());
     }
 
     #[test]

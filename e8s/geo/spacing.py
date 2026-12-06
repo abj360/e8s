@@ -291,7 +291,8 @@ def space_with_gaps(curve: Curve, n: int, gaps: Sequence[tuple[int, Meters]]) ->
     """Spaces n spots evenly, adding `extra_m` after the spot at each listed index.
 
     A closed curve takes one more even step, from the last spot back to the first, so the last
-    spot never lands on the first.
+    spot never lands on the first. A negative gap that would move the next spot back onto or
+    past the one before it raises SpacingError.
 
     >>> from e8s.geo.shapes import line
     >>> space_with_gaps(line((0, 0), (10, 0)), 3, [(0, 2.0)])[:, 0].tolist()

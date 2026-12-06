@@ -19,6 +19,7 @@ Contains:
         1e308 m
     space_along_negative_start(): records spots spaced on a line and a circle from -10 m
     space_by_interval_negative_start(): records spots 3 m apart on a line from -4 m
+    space_with_gaps_backward_gap(): records a negative gap larger than the even step
     scatter_nested_parts(): records a scatter seeded inside both of an invalid area's nested
         parts
     INPUT_CASES: the cases above
@@ -255,6 +256,28 @@ def space_by_interval_negative_start(e8s: ModuleType) -> Mapping[str, Output]:
     return {"windows": [outcome(e8s.space_by_interval, line, INTERVAL_M, start=INTERVAL_START_M)]}
 
 
+BACKWARD_GAP_M = -30.0
+
+
+def space_with_gaps_backward_gap(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records 3 spots with a -30 m gap after the first, on a 10 m line and a unit circle.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: One record per curve.
+    """
+    line, ring = e8s.line((0.0, 0.0), (10.0, 0.0)), e8s.circle((0.0, 0.0), 1.0)
+    gaps = [(0, BACKWARD_GAP_M)]
+    return {
+        "windows": [
+            outcome(e8s.space_with_gaps, line, 3, gaps),
+            outcome(e8s.space_with_gaps, ring, 3, gaps),
+        ]
+    }
+
+
 NESTED_GAP_M = 0.6
 
 
@@ -285,4 +308,5 @@ INPUT_CASES = (
         name="space_by_interval_negative_start",
         run=space_by_interval_negative_start,
     ),
+    Case(area="geo", name="space_with_gaps_backward_gap", run=space_with_gaps_backward_gap),
 )
