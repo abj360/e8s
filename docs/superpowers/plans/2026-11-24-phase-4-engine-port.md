@@ -1041,6 +1041,17 @@ The deletion task. Deletes `form_fit`, `form_layout`, `form_text`, `match`, `mat
       `parity` for every area with `--speed`, `rustfuzz` (10 minutes per target) and
       `mutants`. Run the budgets on the maintainer's Mac and the CI runner class; record
       machine and load.
+- [ ] **Step 2b:** Raise the spot cap if the engine allows it (maintainer, 2026-12-04). Build a
+      seeded show of 10,000 spots x 60 sets and run every budget row that scales with spots
+      (save, `events_since`, `revalidate`, whole-show validation and its spacing checks,
+      matching, `frames`, `coordinate_table`) on the maintainer's Mac and the CI runner class.
+      If every row meets its budget, raise `MAX_SPOTS` from 5,000 to 10,000 (it then equals
+      `MAX_TEXT_SPOTS`), with boundary tests that accept 10,000 and refuse 10,001, and a line in
+      the v0.6.0 notes. If any row misses, keep 5,000 and record the rows and numbers. Never
+      loosen a budget to make the raise pass.
+- [ ] **Step 2c:** Audit every binding entry that copies text or a sequence from Python
+      (including lane C's `chars_of`) and confirm each is bounded before the copy or reads
+      fallibly; record the list.
 - [ ] **Step 3:** If a committed golden failed anywhere, refresh it once
       (`E8S_UPDATE_GOLDEN=1`), only within 1e-9 m and with identical counts, order and IDs, with
       the harness report attached for maintainer review (D36). Otherwise record "no refresh".
