@@ -164,7 +164,7 @@ def test_fuzz_crate_declares_one_target_per_parser() -> None:
     assert on_disk == sorted(FUZZ_TARGETS)
     assert module_literal(NOXFILE.read_text(encoding="utf-8"), "FUZZ_TARGETS") == FUZZ_TARGETS
     workspace = tomllib.loads(WORKSPACE_MANIFEST.read_text(encoding="utf-8"))["workspace"]
-    assert workspace["exclude"] == ["fuzz"]
+    assert "fuzz" in workspace["exclude"]
     assert (FUZZ_ROOT / "Cargo.lock").is_file()
 
 

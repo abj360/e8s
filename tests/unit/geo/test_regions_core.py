@@ -28,6 +28,9 @@ Contains:
         two points with the message Shapely's ring constructor gave
     test_locate_points_puts_edges_vertices_and_holes_as_geos: puts vertices and edges on the
         boundary and hole interiors outside, as GEOS covers and contains do
+    test_regression_points_beyond_a_tiny_rings_box_are_not_on_its_edge: puts points beyond the
+        box of a ring whose orientation products underflow (sides near 1e-300 m) off its
+        boundary, as GEOS covers does, where every edge read them as collinear
     test_area_matches_shapely: measures polygons with holes and signed rings as Shapely does
     test_region_validity_comes_from_the_core: serves region()'s check and its step cap from the
         core
@@ -73,6 +76,17 @@ CAPPED_SEED = 7
 OVERFLOWING_TRIANGLE = ((4e300, 3e300), (2e300, 1e300), (0.0, 0.0))
 WIDE_SPIKE = ((1.0, 4e150), (4e150, 1.0), (2e150, 2e150), (1e150, 1e150))
 OVERFLOWING_CROSSING = ((1e300, 2e300), (1.0, 1e300), (4e300, 1e300), (3e300, 1.0))
+TINY_TRIANGLE = ((1e-300, 1e-300), (2e-300, 0.0), (3e-300, 2e-300))
+TINY_RING_POINTS = 64
+TINY_RING = tuple(
+    (
+        2e-300 + 1e-300 * math.cos(i * math.tau / TINY_RING_POINTS),
+        2e-300 + 1e-300 * math.sin(i * math.tau / TINY_RING_POINTS),
+    )
+    for i in range(TINY_RING_POINTS)
+)
+UNIT_SQUARE = ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
+TINY_HOLE = ((5e-300, 5e-300), (6e-300, 4e-300), (7e-300, 6e-300))
 
 type Ring = Sequence[tuple[float, float]]
 type Polygon = tuple[Ring, list[Ring]]
@@ -197,6 +211,21 @@ def test_locate_points_puts_edges_vertices_and_holes_as_geos() -> None:
         polygon, targets
     ).astype(int)
     assert found.tolist() == (expected - 1).tolist() == [1, 0, 0, -1, 0, -1, -1]
+
+
+def test_regression_points_beyond_a_tiny_rings_box_are_not_on_its_edge() -> None:
+    hole_left = [(1e-300, 4.5e-300), (1e-300, 5e-300)]
+    for shell, holes, points, expected in (
+        (TINY_TRIANGLE, [], [(0.0, 0.0)], [-1]),
+        (TINY_RING, [], [(0.0, 2.05e-300), (-1.0, 1.5e-300)], [-1, -1]),
+        (UNIT_SQUARE, [TINY_HOLE], hole_left, [1, 1]),
+    ):
+        found = geo.locate_points(shell, holes, points).tolist()
+        polygon = shapely.Polygon(shell, holes)
+        targets = shapely.points(np.asarray(points))
+        covered = shapely.covers(polygon, targets).astype(int)
+        contained = shapely.contains(polygon, targets).astype(int)
+        assert found == (covered + contained - 1).tolist() == expected
 
 
 def test_area_matches_shapely() -> None:

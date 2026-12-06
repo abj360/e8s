@@ -1,8 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/e8s-core", "crates/e8s-py", "crates/e8s-wasm"]
-# The cargo-fuzz crate builds only on the nightly toolchain, so it keeps its own lock file.
-exclude = ["fuzz"]
+members = ["crates/e8s-core", "crates/e8s-py"]
+# The cargo-fuzz crate builds only on the nightly toolchain, so it keeps its own lock file. The
+# wasm crate keeps its own too: the sdist's workspace holds only what e8s-py reaches, and its lock
+# must hold nothing more.
+exclude = ["fuzz", "crates/e8s-wasm"]
 
 [workspace.package]
 version = "0.5.0"

@@ -325,6 +325,10 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          # The wasm crate is its own workspace with its own target folder.
+          workspaces: |
+            . -> target
+            crates/e8s-wasm -> target
       - name: Read the pinned cargo tool versions
         if: env.RUN_RUST_JOB == 'true'
         id: pins
@@ -391,6 +395,10 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          # The wasm crate is its own workspace with its own target folder.
+          workspaces: |
+            . -> target
+            crates/e8s-wasm -> target
       - if: env.RUN_PARITY_JOB == 'true'
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:

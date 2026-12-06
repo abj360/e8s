@@ -3,6 +3,7 @@
 //! Each ring of more than `MIN_INDEXED_EDGES` edges is cut into bands of equal height, and
 //! every edge is listed in each band its height range reaches; a point is tested against the
 //! edges of its own band only, which hold every edge that could touch it or cross its ray.
+//! A point beyond a ring's box is outside before any edge is tested.
 //! A ring whose edges would fill more than `MAX_BAND_ENTRIES_PER_EDGE` band entries per edge
 //! halves its band count until they fit, down to one band, which scans every edge.
 //!
@@ -18,7 +19,9 @@ use crate::base::CoreResult;
 
 use super::alloc::vec_for;
 use super::numeric::Point;
-use super::rings::{Location, closed_at, closed_len, locate_in_ring, parity, ray_step};
+use super::rings::{
+    Envelope, Location, closed_at, closed_len, locate_in_boxed_ring, parity, ray_step,
+};
 
 /// The edge count from which a ring is banded; smaller rings are scanned whole.
 pub const MIN_INDEXED_EDGES: usize = 32;
@@ -30,6 +33,7 @@ const FOUND: &str = "point locations";
 /// A ring's edges listed by the bands of height they reach.
 pub struct Bands<'a> {
     coords: &'a [Point],
+    envelope: Envelope,
     low: f64,
     high: f64,
     scale: f64,
@@ -63,18 +67,15 @@ impl<'a> Bands<'a> {
     }
 
     /// Bands a ring, or returns None when it is too small or too flat to gain from bands.
-    fn build(coords: &'a [Point]) -> CoreResult<Option<Self>> {
+    fn build(coords: &'a [Point], envelope: Envelope) -> CoreResult<Option<Self>> {
         let edges = closed_len(coords).saturating_sub(1);
         if edges < MIN_INDEXED_EDGES {
             return Ok(None);
         }
-        let (low, high) = coords
-            .iter()
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| {
-                (l.min(p[1]), h.max(p[1]))
-            });
+        let (low, high) = envelope.along(1);
         let mut bands = Self {
             coords,
+            envelope,
             low,
             high,
             scale: 0.0,
@@ -155,6 +156,9 @@ impl<'a> Bands<'a> {
 
     /// Tells where `p` lies against the area the ring encloses, from its band's edges.
     fn locate(&self, p: Point) -> Location {
+        if !self.envelope.holds(p) {
+            return Location::Exterior;
+        }
         let (from, to) = self.listed(p[1]);
         let mut crossings = 0_usize;
         for &edge in self.edges.get(from..to).unwrap_or(&[]) {
@@ -174,8 +178,8 @@ impl<'a> Bands<'a> {
 pub enum RingIndex<'a> {
     /// The ring's edges listed by bands of height.
     Banded(Bands<'a>),
-    /// The ring's coordinates, scanned edge by edge.
-    Whole(&'a [Point]),
+    /// The ring's coordinates, scanned edge by edge, and their box.
+    Whole(&'a [Point], Envelope),
 }
 
 impl<'a> RingIndex<'a> {
@@ -185,7 +189,8 @@ impl<'a> RingIndex<'a> {
     ///
     /// Returns the out-of-memory error when the bands cannot be held.
     pub fn of(coords: &'a [Point]) -> CoreResult<Self> {
-        Ok(Bands::build(coords)?.map_or(Self::Whole(coords), Self::Banded))
+        let envelope = Envelope::of_points(coords);
+        Ok(Bands::build(coords, envelope)?.map_or(Self::Whole(coords, envelope), Self::Banded))
     }
 
     /// Tells where `p` lies against the area the ring encloses.
@@ -193,7 +198,7 @@ impl<'a> RingIndex<'a> {
     pub fn locate(&self, p: Point) -> Location {
         match self {
             Self::Banded(bands) => bands.locate(p),
-            Self::Whole(coords) => locate_in_ring(p, coords),
+            Self::Whole(coords, envelope) => locate_in_boxed_ring(p, coords, envelope),
         }
     }
 
@@ -205,7 +210,7 @@ impl<'a> RingIndex<'a> {
                 let (from, to) = bands.listed(y);
                 to - from
             }
-            Self::Whole(coords) => coords.len(),
+            Self::Whole(coords, _) => coords.len(),
         }
     }
 }
@@ -284,6 +289,29 @@ mod tests {
     }
 
     #[test]
+    fn points_beyond_a_tiny_rings_box_lie_off_its_boundary() -> CoreResult<()> {
+        let triangle = [[1e-300, 1e-300], [2e-300, 0.0], [3e-300, 2e-300]];
+        let banded = regular(64, 1e-300, [2e-300, 2e-300]);
+        let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let hole: &[Point] = &[[5e-300, 5e-300], [6e-300, 4e-300], [7e-300, 6e-300]];
+        assert!(matches!(RingIndex::of(&banded)?, RingIndex::Banded(_)));
+        let left = [[0.0, 0.0], [0.0, 2.05e-300], [-1.0, 1.5e-300]];
+        for ring in [&triangle[..], &banded] {
+            let found = locate_points(&left, ring, &[])?;
+            assert_eq!(found, [Location::Exterior; 3]);
+            for p in left {
+                assert_eq!(locate_in_polygon(p, ring, &[]), Location::Exterior);
+            }
+        }
+        let inside = [[1e-300, 4.5e-300], [1e-300, 5e-300]];
+        assert_eq!(
+            locate_points(&inside, &square, &[hole])?,
+            [Location::Interior; 2]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn tall_edges_shrink_the_bands_to_fit() -> CoreResult<()> {
         let mut ring: Vec<Point> = (0..100).map(|i| [f64::from(i), 0.0]).collect();
         ring.extend(
@@ -291,7 +319,7 @@ mod tests {
                 .rev()
                 .map(|i| [f64::from(i), 1e6 + f64::from(i % 2)]),
         );
-        let Some(bands) = Bands::build(&ring)? else {
+        let Some(bands) = Bands::build(&ring, Envelope::of_points(&ring))? else {
             return Ok(());
         };
         assert!(bands.edges.len() <= (ring.len()) * MAX_BAND_ENTRIES_PER_EDGE);

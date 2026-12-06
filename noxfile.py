@@ -42,6 +42,7 @@ Contains:
 """
 
 import itertools
+import json
 import os
 import platform
 import re
@@ -79,6 +80,9 @@ LOCKED_BUILD = {"MATURIN_PEP517_ARGS": "--locked"}
 # Release wheels use the dist profile. A `build-args` config setting would replace these
 # arguments, dropping --locked, so the profile goes here too.
 DIST_BUILD = {"MATURIN_PEP517_ARGS": "--locked --profile dist"}
+# maturin, the build backend, installs only at the hashes this file pins, as the wheels workflow
+# installs it.
+MATURIN_CONSTRAINTS = "scripts/maturin_build.txt"
 WHEEL_TEST_PYTHONS = ("3.13", "3.14")
 # The tests of the packages the compiled core takes over; the parity harness needs the source.
 PORTED_TESTS = (
@@ -107,6 +111,12 @@ API_CHANGES_SCRIPT = "scripts/check_api_changes.py"
 FMA_CHECK_SCRIPT = "scripts/check_no_fma.py"
 LINK_CHECK_SCRIPT = "scripts/check_extension_links.py"
 WASM_TARGET = "wasm32-unknown-unknown"
+# The wasm crate is its own workspace, with its own lock, so every cargo step names its manifest.
+WASM_MANIFEST = "crates/e8s-wasm/Cargo.toml"
+# e8s-core is a path dependency from outside the wasm workspace, so cargo hands rustc its absolute
+# paths and the wasm's panic locations would embed the checkout's folder. Scoped to the wasm
+# target, the remap leaves every host build, build script and proc macro untouched.
+WASM_REMAP_KEY = f"target.{WASM_TARGET}.rustflags"
 FMA_CHECK_PROFILE = "fma-check"
 ARM64_MACHINES = ("arm64", "aarch64")
 PYO3_PYTHON_ENV = "PYO3_PYTHON"
@@ -389,6 +399,8 @@ def _build_wheel(session: nox.Session, work: Path) -> Path:
 def _build_wheel_from_sdist(session: nox.Session, work: Path) -> Path:
     """Builds the sdist, then a wheel from that sdist with the dist profile, as releases are.
 
+    Both builds install maturin only at the hashes MATURIN_CONSTRAINTS pins.
+
     Args:
         session: The running nox session.
         work: The session's scratch folder.
@@ -398,10 +410,21 @@ def _build_wheel_from_sdist(session: nox.Session, work: Path) -> Path:
     """
     dist = work / "dist"
     shutil.rmtree(dist, ignore_errors=True)
-    session.run("uv", "build", "--sdist", "--out-dir", str(dist), external=True, env=LOCKED_BUILD)
+    hashed = ("--build-constraints", MATURIN_CONSTRAINTS, "--require-hashes")
+    session.run(
+        "uv", "build", "--sdist", *hashed, "--out-dir", str(dist), external=True, env=LOCKED_BUILD
+    )
     sdist = _only_file(session, dist, "*.tar.gz")
     session.run(
-        "uv", "build", "--wheel", "--out-dir", str(dist), str(sdist), external=True, env=DIST_BUILD
+        "uv",
+        "build",
+        "--wheel",
+        *hashed,
+        "--out-dir",
+        str(dist),
+        str(sdist),
+        external=True,
+        env=DIST_BUILD,
     )
     return _only_file(session, dist, "*.whl")
 
@@ -559,6 +582,18 @@ def _check_no_fma(session: nox.Session) -> None:
     _uv_run(session, "python", FMA_CHECK_SCRIPT, str(_fma_check_library()))
 
 
+def _wasm_remap_config(root: Path) -> str:
+    """Returns the cargo `--config` value that strips the checkout's folder from wasm builds.
+
+    Args:
+        root: The checkout, as cargo sees it from the session's working folder.
+
+    Returns:
+        config: A TOML assignment of the wasm target's rustflags.
+    """
+    return f"{WASM_REMAP_KEY} = [{json.dumps(f'--remap-path-prefix={root}=')}]"
+
+
 def _cargo_tool(name: str) -> str:
     """Returns the absolute path of one cargo tool installed under CARGO_TOOLS_ROOT."""
     suffix = ".exe" if sys.platform == "win32" else ""
@@ -609,9 +644,11 @@ def _install_cargo_tool(
 def rust(session: nox.Session) -> None:
     """Checks Rust formatting, lints and tests, builds the wasm crate and runs the FMA check.
 
-    Then checks every crate's licence, bans, advisories and source with cargo deny, refuses a
-    stale fuzz/Cargo.lock, checks the fuzz crate's advisories, bans and sources, and checks that
-    the Rust notice file the wheel ships is current.
+    The wasm crate is its own workspace, so formatting, lints, tests and cargo deny run once for
+    the root workspace and once for the wasm crate, each against its own lock. Then checks every
+    crate's licence, bans, advisories and source with cargo deny, refuses a stale
+    fuzz/Cargo.lock, checks the fuzz crate's advisories, bans and sources, and checks that the
+    Rust notice file the wheel ships is current.
 
     Every cargo command builds pyo3 against nox's own interpreter and environment, the project
     environment where e8s is installed: the crate tests embed that interpreter and import e8s.
@@ -621,6 +658,7 @@ def rust(session: nox.Session) -> None:
     session.env[PYO3_PYTHON_ENV] = sys.executable
     session.env[VIRTUAL_ENV_VAR] = sys.prefix
     session.run("cargo", "fmt", "--all", "--check", external=True)
+    session.run("cargo", "fmt", "--all", "--check", "--manifest-path", WASM_MANIFEST, external=True)
     session.run(
         "cargo",
         "clippy",
@@ -632,23 +670,46 @@ def rust(session: nox.Session) -> None:
         "warnings",
         external=True,
     )
+    session.run(
+        "cargo",
+        "clippy",
+        "--manifest-path",
+        WASM_MANIFEST,
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings",
+        external=True,
+    )
     session.run("cargo", "test", "--workspace", "--locked", external=True)
+    session.run("cargo", "test", "--manifest-path", WASM_MANIFEST, "--locked", external=True)
     session.run(
         "cargo",
         "build",
-        "-p",
-        "e8s-wasm",
+        "--manifest-path",
+        WASM_MANIFEST,
         "--target",
         WASM_TARGET,
         "--profile",
         "dist",
         "--locked",
+        "--config",
+        _wasm_remap_config(Path.cwd()),
         external=True,
     )
     _check_no_fma(session)
     _install_cargo_tool(session, CARGO_DENY, CARGO_DENY_VERSION)
     _install_cargo_tool(session, CARGO_ABOUT, CARGO_ABOUT_VERSION, *CARGO_ABOUT_FEATURES)
     session.run(_cargo_tool(CARGO_DENY), "--locked", "check", external=True)
+    session.run(
+        _cargo_tool(CARGO_DENY),
+        "--manifest-path",
+        WASM_MANIFEST,
+        "--locked",
+        "check",
+        external=True,
+    )
     # The fuzz crate keeps its own lock, which a core version or dependency change leaves stale;
     # only the nightly builds it, so the stable gate refuses that lock here. It never ships, so
     # cargo deny skips its licences (libfuzzer-sys carries NCSA) but checks what CI executes.
