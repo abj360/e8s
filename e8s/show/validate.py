@@ -227,10 +227,11 @@ def compile_issues(
     where = format_tid(spec.id)
     issues = []
     a, b = trial.set(spec.id[0]), trial.set(spec.id[1])
+    placed = frozenset(a.entity_ids()) & frozenset(b.entity_ids())
     engine = PathEngine(trial, cache=False)
     folder = _folder(show, spec.id)
     for entity in entities:
-        if entity not in a.entity_ids() or entity not in b.entity_ids():
+        if entity not in placed:
             continue
         try:
             engine.compile_entity(entity, spec.id)
