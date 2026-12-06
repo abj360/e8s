@@ -1240,17 +1240,24 @@ encoding; the rest was the decode, more than half of it model validation in the 
   the dump broke off mid-line in racer Thread-2793's `_check_manifest` frame, and the fatal
   handler's own dump, which follows, shows that thread already past it, in `make_folder`; no
   thread there is marked as the current thread, which fits a fault in the watchdog, a thread
-  that runs no Python code. A reread of `durable_io` and `durable_reads` found each descriptor closed
-  once on every path; that only supports the log, it does not rule out a fault elsewhere.
+  that runs no Python code. A reread of `durable_io` and `durable_reads` found each descriptor
+  closed once on every path; that only supports the log, it does not rule out a fault elsewhere.
 - **Decision.** Both race tests request the `no_hang_dump` fixture, which cancels that test's
   dump and changes nothing else. Without the dump, the tests' own bounds (a 60 s barrier, then a
   300 s join for each of 8 racers) could run past CI's 30-minute `slow` job, which would then be
   cancelled with no test named. So both tests also carry pytest-timeout's
-  `timeout(600, method="thread")`: its timer thread holds the GIL while it prints the stacks, then
-  ends the process, and pytest-xdist reports the worker crashed while running the named test. The
-  600 s fits the job: about 70 s of setup and two slow seeds of about 450 s each, while a Windows
-  race takes about 100 s. No trial count, timeout or assertion changed. Every other test keeps the
-  60 s dump.
+  `timeout(600, method="thread")`: its timer thread holds the GIL, then ends the process. Under
+  pytest-xdist, as CI runs these tests, only the test's name is printed, as
+  `worker 'gw0' crashed while running ...`; the stacks are printed only in a run without workers
+  (`-n 0`).
+- **The 600 s fits the job.** `nox -s slow` runs, for each of two seeds, a parallel run and then
+  a `slow and timing` run with `-n 0`. On the green windows-2022 run 47620347310 (job
+  145989824846, 1,140 s in all): setup 85 s, seed 1 parallel 395 s, seed 1 timing 139 s, seed 2
+  parallel 378 s from +624 s, seed 2 timing 131 s. Seed 2's race tests start at +718 s and +799 s,
+  so a hang is named by +1,318 s or +1,399 s, under the 1,800 s job. In the crash run the second
+  race test starts near +825 s and would be named near +1,425 s, a margin of at least 375 s. A
+  Windows race takes about 100 s. No trial count, timeout or assertion changed. Every other test
+  keeps the 60 s dump.
 - **Tested.** Throwaway pytest processes run with a 1 s dump. A test that sleeps 2.5 s writes
   `Timeout (0:00:01)` to stderr without the fixture and nothing with it; a no-op fixture fails the
   second check. A test whose two threads wait forever, with the fixture and a 2 s thread timeout,

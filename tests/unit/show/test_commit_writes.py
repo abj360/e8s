@@ -65,7 +65,7 @@ RACERS = 8
 RACE_TRIALS = 200
 BARRIER_TIMEOUT_S = 60.0
 JOIN_TIMEOUT_S = 300.0
-# Two slow seeds of about 450 s each run in CI's 30-minute job; a Windows race takes about 100 s.
+# CI's 30-minute slow job starts its last race by about 825 s; a Windows race takes about 100 s.
 RACE_TIMEOUT_S = 600
 RACE_TIMEOUT_METHOD = "thread"
 COMMITS = 3
