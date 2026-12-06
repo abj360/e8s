@@ -239,10 +239,7 @@ mod tests {
     fn neighbours_across_chains_are_paired() -> CoreResult<()> {
         let square = ring(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]])?;
         let found = pairs(&[square])?;
-        assert_eq!(
-            found,
-            vec![(0, 0, 0, 1), (0, 0, 0, 3), (0, 1, 0, 2), (0, 2, 0, 3)]
-        );
+        assert_eq!(found, vec![(0, 0, 0, 3), (0, 1, 0, 2), (0, 2, 0, 3)]);
         Ok(())
     }
 

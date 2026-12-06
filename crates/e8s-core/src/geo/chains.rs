@@ -1,15 +1,15 @@
 //! chains --- cuts a polygon's rings into monotone chains and pairs two chains' segments
 //!
-//! Each ring is cut into chains: runs of at most `MAX_CHAIN_SEGMENTS` segments that all head the
-//! same way in x and in y. No two segments of one chain share a point except neighbours at their
-//! common vertex, so only segments of different chains are paired. Two chains are paired by
+//! Each ring is cut into chains: runs of at most `MAX_CHAIN_SEGMENTS` segments that all head into
+//! one quadrant. No two segments of one chain share a point except neighbours at their common
+//! vertex, so only segments of different chains are paired. Two chains are paired by
 //! halving: a run's box is the box of its end vertices, so runs far apart are set aside in one
 //! test, and only single segments whose boxes meet reach the visitor.
 //!
 //! Contains:
 //!     MAX_CHAIN_SEGMENTS: bounds the segments of one chain
 //!     Segment: one segment of a ring, with its ends
-//!     Chain: a run of segments of one ring that all head the same way in x and in y
+//!     Chain: a run of segments of one ring that all head into one quadrant
 //!     chains_of(): cuts rings into chains
 //!     walk(): pairs the segments of two chains whose boxes meet
 
@@ -55,9 +55,14 @@ fn segment_of(ring: &Ring, number: usize, index: usize) -> Segment {
     }
 }
 
-/// A run of segments `start..end` of one ring that all head the same way in x and in y (each
-/// rising, falling or still), so the run is monotone in both and no two of its segments meet
-/// except neighbours at their common vertex.
+/// A run of segments `start..end` of one ring that all head into one quadrant: x never falls
+/// (or never rises) and y never falls (or never rises) along it, and no segment is still.
+///
+/// So along the run one of x + y, x - y, -x + y or -x - y strictly rises: each segment raises
+/// it, as each moves by at least one of its two coordinates and neither moves against the
+/// quadrant. Then a segment's points hold values between those at its two ends, and two
+/// segments of the run meet only where neighbours share a vertex. And the run's box is the box
+/// of its two end vertices, as x and y are each monotone along it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chain {
     /// The index of the ring.
@@ -66,28 +71,16 @@ pub struct Chain {
     pub start: usize,
     /// One past the last segment.
     pub end: usize,
-    /// How x moves along the chain: 1 rising, -1 falling, 0 still.
-    pub dx: i8,
-    /// How y moves along the chain.
-    pub dy: i8,
+    /// The quadrant the run heads into: bit 0 set when x never falls, bit 1 when y never falls.
+    pub quadrant: u8,
     /// The box of the chain's vertices.
     pub envelope: Envelope,
 }
 
-/// Returns 1 when `to` lies above `from`, -1 when below, 0 when equal.
-fn sign(from: f64, to: f64) -> i8 {
-    if to > from {
-        1
-    } else if to < from {
-        -1
-    } else {
-        0
-    }
-}
-
-/// Returns the way a segment from `a` to `b` heads in x and in y, each 1, -1 or 0.
-fn heading(a: Point, b: Point) -> (i8, i8) {
-    (sign(a[0], b[0]), sign(a[1], b[1]))
+/// Returns the quadrant a segment from `a` to `b` heads into: bit 0 set when x does not fall,
+/// bit 1 when y does not fall.
+fn quadrant(a: Point, b: Point) -> u8 {
+    u8::from(b[0] >= a[0]) | (u8::from(b[1] >= a[1]) << 1)
 }
 
 /// Records the chain of segments `start..end` of ring `index`; it is monotone in x and y, so
@@ -96,15 +89,14 @@ fn close_chain(
     chains: &mut Vec<Chain>,
     ring: (usize, &Ring),
     (start, end): (usize, usize),
-    (dx, dy): (i8, i8),
+    quadrant: u8,
 ) -> CoreResult<()> {
     let (first, last) = (ring.1.vertex(start), ring.1.segment(end - 1).1);
     let chain = Chain {
         ring: ring.0,
         start,
         end,
-        dx,
-        dy,
+        quadrant,
         envelope: Envelope::of_segment(first, last),
     };
     push(chains, chain, CHAINS)
@@ -119,9 +111,9 @@ pub fn chains_of(rings: &[Ring]) -> CoreResult<Vec<Chain>> {
     let mut chains = Vec::new();
     for (index, ring) in rings.iter().enumerate() {
         let mut start = 0;
-        let mut way = (0, 0);
+        let mut way = 0;
         for (i, pair) in ring.points.windows(2).enumerate() {
-            let next = heading(pair[0], pair[1]);
+            let next = quadrant(pair[0], pair[1]);
             if i > start && (next != way || i - start == MAX_CHAIN_SEGMENTS) {
                 close_chain(&mut chains, (index, ring), (start, i), way)?;
                 start = i;
@@ -240,17 +232,38 @@ mod tests {
     }
 
     #[test]
-    fn a_square_cuts_into_one_chain_per_side() -> CoreResult<()> {
+    fn a_square_cuts_into_one_chain_per_quadrant() -> CoreResult<()> {
         let square = ring(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]])?;
         let chains = chains_of(std::slice::from_ref(&square))?;
         let runs: Vec<_> = chains
             .iter()
-            .map(|c| (c.start, c.end, c.dx, c.dy))
+            .map(|c| (c.start, c.end, c.quadrant))
             .collect();
-        assert_eq!(
-            runs,
-            vec![(0, 1, 1, 0), (1, 2, 0, 1), (2, 3, -1, 0), (3, 4, 0, -1)]
-        );
+        assert_eq!(runs, vec![(0, 2, 3), (2, 3, 2), (3, 4, 1)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_staircase_is_one_chain_whose_segments_meet_only_neighbours() -> CoreResult<()> {
+        let mut stairs: Vec<[f64; 2]> = (0..41_u32)
+            .map(|i| [f64::from(i / 2 + i % 2), f64::from(i / 2)])
+            .collect();
+        stairs.extend([[20.0, -1.0], [0.0, -1.0]]);
+        let rings = [ring(&stairs)?];
+        let chains = chains_of(&rings)?;
+        assert_eq!((chains[0].start, chains[0].end), (0, 40));
+        for i in 0..40 {
+            for j in i + 2..40 {
+                let (p, q) = (rings[0].segment(i), rings[0].segment(j));
+                let met = crate::geo::predicates::meet(p.0, p.1, q.0, q.1);
+                assert_eq!(met, crate::geo::predicates::SegmentMeet::Apart, "{i} {j}");
+            }
+        }
+        let corner = Envelope::of_segment(rings[0].vertex(0), rings[0].vertex(40));
+        let all = rings[0].points[..=40]
+            .iter()
+            .fold(Envelope::EMPTY, |acc, p| acc.with(*p));
+        assert_eq!(corner, all);
         Ok(())
     }
 }
