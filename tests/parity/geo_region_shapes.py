@@ -2,8 +2,9 @@
 
 """
 geo_region_shapes.py --- timed parity cases for regions built from outlines whose edges run
-alongside each other by the thousand (combs, crenellations, spirals and fans), and Region
-models with thousands of holes
+alongside each other by the thousand (combs, crenellations, spirals and fans), outlines whose
+edges turn by right angles or follow a grid (staircases, snapped circles), and Region models with
+thousands of holes
 
 Each outline is built the same way on both sides from numpy and math only, and `region()` is
 called on it; the verdict is the case's output, and `--speed` compares the time.
@@ -13,8 +14,11 @@ Contains:
     crenellation(): returns a row of rectangular teeth
     spiral(): returns a strip wound 30 times around a centre
     fan(): returns a star whose points alternate between radii 6 m and 5 cm
+    staircase(): returns a staircase of unit steps above a base line
+    snapped_circle(): returns a circle of radius 50 m with its points snapped to a grid
     region_combs_timed(), region_crenellations_timed(), region_spirals_timed(),
-        region_fans_timed(): build regions from those outlines at two sizes each
+        region_fans_timed(), region_staircases_timed(), region_snapped_circles_timed(): build
+        regions from those outlines at several sizes each
     region_many_holes_timed(): builds Region models holding 10,000 and 17,000 small holes
     REGION_SHAPE_CASES: the cases above
 """
@@ -38,6 +42,9 @@ FAN_SEED = 3
 COMB_SIZES = (2_000, 20_000)
 SPIRAL_SIZES = (4_000, 20_000)
 FAN_SIZES = (1_000, 4_000)
+STAIR_SIZES = (50, 200, 500, 2_000, 20_000)
+SNAP_RADIUS_M = 50.0
+SNAPPED = ((2_000, 0.1), (20_000, 0.01))
 HOLE_COUNTS = (10_000, 17_000)
 HOLE_SIDE_M = 0.5
 HOLE_PITCH_M = 2.0
@@ -105,6 +112,36 @@ def fan(n: int) -> Outline:
     return np.column_stack((radii * np.cos(angles), radii * np.sin(angles)))
 
 
+def staircase(n: int) -> Outline:
+    """Returns a staircase of n points rising by unit steps, closed along a base line.
+
+    Args:
+        n: The number of points on the stairs.
+
+    Returns:
+        outline: The staircase's points, n + 2 of them.
+    """
+    stairs = [(float(i // 2 + i % 2), float(i // 2)) for i in range(n)]
+    return np.array([*stairs, (stairs[-1][0], -1.0), (0.0, -1.0)])
+
+
+def snapped_circle(n: int, grid: float) -> Outline:
+    """Returns n points of a 50 m circle snapped to a square grid, repeated points dropped.
+
+    Args:
+        n: The number of points before snapping.
+        grid: The grid spacing in meters.
+
+    Returns:
+        outline: The snapped points.
+    """
+    t = np.arange(n) * 2 * math.pi / n
+    circle = np.column_stack((SNAP_RADIUS_M * np.cos(t), SNAP_RADIUS_M * np.sin(t)))
+    snapped = np.round(circle / grid) * grid
+    moves = np.any(np.diff(snapped, axis=0, append=snapped[:1]) != 0, axis=1)
+    return snapped[moves]
+
+
 def _built(e8s: ModuleType, make: Callable[[int], Outline], sizes: tuple[int, ...]) -> Output:
     counts: list[JsonValue] = [len(e8s.region(make(n)).exterior.coords) for n in sizes]
     return counts
@@ -158,6 +195,33 @@ def region_fans_timed(e8s: ModuleType) -> Mapping[str, Output]:
     return {"counts": _built(e8s, fan, FAN_SIZES)}
 
 
+def region_staircases_timed(e8s: ModuleType) -> Mapping[str, Output]:
+    """Builds regions from staircases of 50 to 20,000 points.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The vertex count of each region built.
+    """
+    return {"counts": _built(e8s, staircase, STAIR_SIZES)}
+
+
+def region_snapped_circles_timed(e8s: ModuleType) -> Mapping[str, Output]:
+    """Builds regions from circles of 2,000 points on a 0.1 m grid and 20,000 on a 1 cm grid.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The vertex count of each region built.
+    """
+    counts: list[JsonValue] = [
+        len(e8s.region(snapped_circle(n, grid)).exterior.coords) for n, grid in SNAPPED
+    ]
+    return {"counts": counts}
+
+
 def _holed(e8s: ModuleType, count: int) -> object:
     side = math.isqrt(count) + 1
     holes = []
@@ -195,5 +259,12 @@ REGION_SHAPE_CASES = (
     Case(area="geo", name="region_crenellations_timed", run=region_crenellations_timed, timed=True),
     Case(area="geo", name="region_spirals_timed", run=region_spirals_timed, timed=True),
     Case(area="geo", name="region_fans_timed", run=region_fans_timed, timed=True),
+    Case(area="geo", name="region_staircases_timed", run=region_staircases_timed, timed=True),
+    Case(
+        area="geo",
+        name="region_snapped_circles_timed",
+        run=region_snapped_circles_timed,
+        timed=True,
+    ),
     Case(area="geo", name="region_many_holes_timed", run=region_many_holes_timed, timed=True),
 )
