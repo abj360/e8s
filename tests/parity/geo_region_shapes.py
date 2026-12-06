@@ -19,7 +19,8 @@ Contains:
     region_combs_timed(), region_crenellations_timed(), region_spirals_timed(),
         region_fans_timed(), region_staircases_timed(), region_snapped_circles_timed(): build
         regions from those outlines at several sizes each
-    region_many_holes_timed(): builds Region models holding 10,000 and 17,000 small holes
+    hole_cells(): returns the grid cells of holes laid out on a grid, in a column or as a plus
+    region_many_holes_timed(): builds Region models holding 10,000 to 30,000 small holes
     REGION_SHAPE_CASES: the cases above
 """
 
@@ -45,7 +46,15 @@ FAN_SIZES = (1_000, 4_000)
 STAIR_SIZES = (50, 200, 500, 2_000, 20_000)
 SNAP_RADIUS_M = 50.0
 SNAPPED = ((2_000, 0.1), (20_000, 0.01))
-HOLE_COUNTS = (10_000, 17_000)
+HOLE_LAYOUTS = (
+    ("grid", 10_000),
+    ("grid", 17_000),
+    ("column", 10_000),
+    ("column", 17_000),
+    ("column", 30_000),
+    ("plus", 10_000),
+    ("plus", 30_000),
+)
 HOLE_SIDE_M = 0.5
 HOLE_PITCH_M = 2.0
 
@@ -222,20 +231,41 @@ def region_snapped_circles_timed(e8s: ModuleType) -> Mapping[str, Output]:
     return {"counts": counts}
 
 
-def _holed(e8s: ModuleType, count: int) -> object:
-    side = math.isqrt(count) + 1
+def hole_cells(layout: str, count: int) -> list[tuple[int, int]]:
+    """Returns the grid cells of `count` holes: a square grid, a column, or a plus of a column
+    and a row crossing at its middle.
+
+    Args:
+        layout: "grid", "column" or "plus".
+        count: The number of holes.
+
+    Returns:
+        cells: One (column, row) cell per hole.
+    """
+    if layout == "grid":
+        side = math.isqrt(count) + 1
+        return [(i % side, i // side) for i in range(count)]
+    if layout == "column":
+        return [(0, i) for i in range(count)]
+    half = count // 2
+    column = [(half // 2, i) for i in range(half)]
+    row = [(i, half // 2 + 1) for i in range(count - half) if i != half // 2]
+    return column + row
+
+
+def _holed(e8s: ModuleType, cells: list[tuple[int, int]]) -> object:
     holes = []
-    for i in range(count):
-        x = (i % side) * HOLE_PITCH_M + 1.0
-        y = (i // side) * HOLE_PITCH_M + 1.0
+    for i, j in cells:
+        x, y = i * HOLE_PITCH_M + 1.0, j * HOLE_PITCH_M + 1.0
         holes.append(((x, y), (x + HOLE_SIDE_M, y), (x + HOLE_SIDE_M, y + HOLE_SIDE_M)))
-    edge = side * HOLE_PITCH_M + 1.0
+    edge = max(max(i, j) for i, j in cells) * HOLE_PITCH_M + 2.0
     shell = ((0.0, 0.0), (edge, 0.0), (edge, edge), (0.0, edge))
     return e8s.Region(exterior=shell, holes=tuple(holes))
 
 
 def region_many_holes_timed(e8s: ModuleType) -> Mapping[str, Output]:
-    """Builds Region models holding 10,000 and 17,000 small triangular holes on a grid.
+    """Builds Region models holding 10,000 to 30,000 small triangular holes laid out on a
+    grid, in one column, and as a plus.
 
     Args:
         e8s: The e8s module under test.
@@ -244,9 +274,9 @@ def region_many_holes_timed(e8s: ModuleType) -> Mapping[str, Output]:
         outputs: "ok" per model, or the error's class.
     """
     outcomes: list[JsonValue] = []
-    for count in HOLE_COUNTS:
+    for layout, count in HOLE_LAYOUTS:
         try:
-            _holed(e8s, count)
+            _holed(e8s, hole_cells(layout, count))
         except Exception as error:
             outcomes.append(type(error).__name__)
         else:

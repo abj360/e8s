@@ -4,6 +4,7 @@
 //!     alloc: reserves the vectors whose size comes from input, refusing what does not fit
 //!     affine: builds affine matrices and maps points, facings and curve frames through them
 //!     arc_length: the chord table that maps arc length to a curve's native parameter
+//!     box_grid: finds, for each box, the boxes that may hold it, through a grid of cells
 //!     breaks: the arc lengths where a curve's pieces meet
 //!     build: converts the fields of each curve model into a curve
 //!     build_join: builds joins and trims of curves, with their depth and break count
@@ -37,6 +38,7 @@ pub mod alloc;
 #[cfg(test)]
 mod alloc_sites;
 pub mod arc_length;
+pub mod box_grid;
 pub mod breaks;
 pub mod budget;
 pub mod build;

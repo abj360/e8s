@@ -33,6 +33,8 @@ Contains:
         core
     test_regression_region_holds_17000_holes: accepts 17,000 small holes, as v0.4.0 did, where
         checking every pair of holes passed the step cap
+    test_regression_region_holds_30000_holes_in_one_column: accepts 30,000 small holes in one
+        column, as v0.4.0 did, where sweeping them kept every hole open
     test_regression_validity_refuses_past_its_step_cap_with_geometry_error: refuses a random
         star of 80,000 spikes, which GEOS checked in about 7 s, naming the cap
 """
@@ -60,6 +62,7 @@ REGION_MESSAGE = "a region must be a simple ring: no self-crossing, holes inside
 LINEARRING_MESSAGE = "A linearring requires at least 4 coordinates."
 CAPPED_SPIKES = 80_000
 MANY_HOLES = 17_000
+COLUMN_HOLES = 30_000
 ZERO_AREA_TRIANGLE = ((40.129, 32.756), (-23.677, -43.527), (24.1775, 13.68525))
 QUADRILATERAL = ((-3.909, 2.57), (-0.965, -2.457), (-0.282, -2.171), (1.436, -3.347))
 ON_EDGE = (0.09975, -1.86775)
@@ -215,6 +218,15 @@ def test_regression_region_holds_17000_holes() -> None:
     edge = side * 2.0 + 1.0
     shell = ((0.0, 0.0), (edge, 0.0), (edge, edge), (0.0, edge))
     assert len(Region(exterior=shell, holes=tuple(holes)).holes) == MANY_HOLES
+
+
+def test_regression_region_holds_30000_holes_in_one_column() -> None:
+    holes = tuple(
+        ((1.0, y), (1.5, y), (1.5, y + 0.5)) for y in (j * 2.0 + 1.0 for j in range(COLUMN_HOLES))
+    )
+    top = COLUMN_HOLES * 2.0 + 1.0
+    shell = ((0.0, 0.0), (3.0, 0.0), (3.0, top), (0.0, top))
+    assert len(Region(exterior=shell, holes=holes).holes) == COLUMN_HOLES
 
 
 @pytest.mark.slow

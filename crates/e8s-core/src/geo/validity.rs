@@ -17,6 +17,7 @@ use std::cmp::Ordering;
 use crate::base::CoreResult;
 
 use super::alloc::{push, vec_for};
+use super::box_grid::BoxGrid;
 use super::budget::{Budget, MAX_VALIDITY_STEPS};
 use super::chains::{Segment, chains_of};
 use super::locate::RingIndex;
@@ -234,56 +235,31 @@ fn hole_defect(rings: &[Ring], budget: &mut Budget) -> CoreResult<Option<Defect>
     nested_hole(holes, &boxes, budget)
 }
 
-/// Tells whether a hole lies inside another. Only a hole whose box holds the other's can
-/// hold it, so the holes are swept in order of their low end along the axis their boxes
-/// crowd least, each tested against the holes whose boxes still reach it there.
+/// Tells whether a hole lies inside another. Only a hole whose box holds the other's can hold
+/// it, and such a box covers the other's low corner, so each hole is tested only against the
+/// holes a grid of the boxes lists in its low corner's cell.
 fn nested_hole(
     holes: &[Ring],
     boxes: &[Envelope],
     budget: &mut Budget,
 ) -> CoreResult<Option<Defect>> {
-    let spread = |axis: usize| -> f64 {
-        boxes
-            .iter()
-            .map(|b| b.along(axis).1 - b.along(axis).0)
-            .sum()
-    };
-    let axis = usize::from(spread(1) < spread(0));
-    let mut order = vec_for(holes.len(), RINGS)?;
-    order.extend(0..holes.len());
-    let low = |i: &usize| boxes.get(*i).map_or(0.0, |b| b.along(axis).0);
-    order.sort_unstable_by(|a, b| low(a).total_cmp(&low(b)).then(a.cmp(b)));
-    let mut open: Vec<usize> = vec_for(holes.len(), RINGS)?;
-    for &next in &order {
-        let (Some(hole), Some(hole_box)) = (holes.get(next), boxes.get(next)) else {
-            continue;
-        };
-        let start = hole_box.along(axis).0;
-        let mut k = 0;
-        while let Some(&other) = open.get(k) {
-            let (Some(outer), Some(outer_box)) = (holes.get(other), boxes.get(other)) else {
-                open.swap_remove(k);
+    let grid = BoxGrid::new(boxes)?;
+    for (a, (inner, inner_box)) in holes.iter().zip(boxes).enumerate() {
+        for &b in grid.holders_of(inner_box) {
+            let (Some(outer), Some(outer_box)) = (holes.get(b), boxes.get(b)) else {
                 continue;
             };
-            if outer_box.along(axis).1 < start {
-                open.swap_remove(k);
+            if b == a {
                 continue;
             }
-            k += 1;
             budget.spend()?;
-            for (inner, inner_box, around, around_box) in [
-                (hole, hole_box, outer, outer_box),
-                (outer, outer_box, hole, hole_box),
-            ] {
-                if around_box.covers(inner_box)
-                    && side_of(inner, &RingIndex::Whole(&around.points), budget)?
-                        == Some(Location::Interior)
-                {
-                    return Ok(Some(Defect::NestedHoles));
-                }
+            if outer_box.covers(inner_box)
+                && side_of(inner, &RingIndex::Whole(&outer.points), budget)?
+                    == Some(Location::Interior)
+            {
+                return Ok(Some(Defect::NestedHoles));
             }
         }
-        open.push(next);
     }
     Ok(None)
 }
@@ -387,39 +363,62 @@ mod tests {
         assert_eq!(check(&SQUARE, &[&[]]), None);
     }
 
-    fn grid_of_holes(side: u32) -> Vec<Vec<Point>> {
-        (0..side * side)
-            .map(|i| {
-                let (x, y) = (
-                    f64::from(i % side) * 2.0 + 1.0,
-                    f64::from(i / side) * 2.0 + 1.0,
-                );
+    /// Returns small triangular holes at the given grid cells, 2 m apart.
+    fn holes_at(cells: impl Iterator<Item = (u32, u32)>) -> Vec<Vec<Point>> {
+        cells
+            .map(|(i, j)| {
+                let (x, y) = (f64::from(i) * 2.0 + 1.0, f64::from(j) * 2.0 + 1.0);
                 vec![[x, y], [x + 0.5, y], [x + 0.5, y + 0.5]]
             })
             .collect()
     }
 
-    #[test]
-    fn many_holes_are_checked_in_near_linear_steps() -> CoreResult<()> {
-        let side = 50;
-        let edge = f64::from(side) * 2.0 + 1.0;
+    /// Returns the steps checking the holes against a shell around them spends, and the verdict.
+    fn hole_steps(holes: &[Vec<Point>]) -> CoreResult<(i64, Option<Defect>)> {
+        let edge = holes
+            .iter()
+            .flatten()
+            .fold(0.0_f64, |acc, p| acc.max(p[0]).max(p[1]))
+            + 1.0;
         let shell = vec![[0.0, 0.0], [edge, 0.0], [edge, edge], [0.0, edge]];
         let mut rings = vec![Ring::from_coords(&shell)?];
-        for hole in grid_of_holes(side) {
-            rings.push(Ring::from_coords(&hole)?);
+        for hole in holes {
+            rings.push(Ring::from_coords(hole)?);
         }
         let mut budget = Budget::new(MAX_VALIDITY_STEPS);
-        assert_eq!(hole_defect(&rings, &mut budget)?, None);
+        let found = hole_defect(&rings, &mut budget)?;
         let mut left = 0_i64;
         while budget.spend().is_ok() {
             left += 1;
         }
-        let spent = MAX_VALIDITY_STEPS - left;
-        assert!(spent < 40 * i64::from(side * side), "{spent} steps");
-        let big = vec![[10.6, 10.6], [14.4, 10.6], [14.4, 14.4], [10.6, 14.4]];
-        rings.push(Ring::from_coords(&big)?);
-        let mut budget = Budget::new(MAX_VALIDITY_STEPS);
-        assert_eq!(hole_defect(&rings, &mut budget)?, Some(Defect::NestedHoles));
+        Ok((MAX_VALIDITY_STEPS - left, found))
+    }
+
+    #[test]
+    fn many_holes_are_checked_in_near_linear_steps() -> CoreResult<()> {
+        let count = 2_500_u32;
+        let half = count / 2;
+        let layouts = [
+            holes_at((0..count).map(|i| (i % 50, i / 50))),
+            holes_at((0..count).map(|i| (0, i))),
+            holes_at((0..count).map(|i| (i, 0))),
+            holes_at(
+                (0..half)
+                    .map(|i| (half / 2, i))
+                    .chain((0..half).map(|i| (i, half / 2 + 1))),
+            ),
+        ];
+        for holes in &layouts {
+            let (spent, found) = hole_steps(holes)?;
+            assert_eq!(found, None);
+            assert!(spent < 40 * i64::from(count), "{spent} steps");
+        }
+        let mut grid = layouts[0].clone();
+        grid.push(vec![[10.6, 10.6], [14.4, 10.6], [14.4, 14.4], [10.6, 14.4]]);
+        assert_eq!(hole_steps(&grid)?.1, Some(Defect::NestedHoles));
+        let mut column = layouts[1].clone();
+        column.push(vec![[0.6, 100.6], [1.9, 100.6], [1.9, 102.4], [0.6, 102.4]]);
+        assert_eq!(hole_steps(&column)?.1, Some(Defect::NestedHoles));
         Ok(())
     }
 
