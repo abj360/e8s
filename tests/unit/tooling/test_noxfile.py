@@ -236,20 +236,42 @@ FMA_STEP = "_check_no_fma"
 FMA_CHECK_SCRIPT = "FMA_CHECK_SCRIPT"
 RUST_SESSION_RUNS = [
     ["cargo", "fmt", "--all", "--check"],
+    ["cargo", "fmt", "--all", "--check", "--manifest-path", "crates/e8s-wasm/Cargo.toml"],
     ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"],
+    [
+        "cargo",
+        "clippy",
+        "--manifest-path",
+        "crates/e8s-wasm/Cargo.toml",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings",
+    ],
     ["cargo", "test", "--workspace", "--locked"],
+    ["cargo", "test", "--manifest-path", "crates/e8s-wasm/Cargo.toml", "--locked"],
     [
         "cargo",
         "build",
-        "-p",
-        "e8s-wasm",
+        "--manifest-path",
+        "crates/e8s-wasm/Cargo.toml",
         "--target",
         "wasm32-unknown-unknown",
         "--profile",
         "dist",
         "--locked",
+        "--config",
+        "_wasm_remap_config(Path.cwd())",
     ],
     ["_cargo_tool(CARGO_DENY)", "--locked", "check"],
+    [
+        "_cargo_tool(CARGO_DENY)",
+        "--manifest-path",
+        "crates/e8s-wasm/Cargo.toml",
+        "--locked",
+        "check",
+    ],
     ["cargo", "fetch", "--locked", "--manifest-path", "fuzz/Cargo.toml"],
     [
         "_cargo_tool(CARGO_DENY)",
@@ -295,9 +317,10 @@ PORTED_TESTS = (
 )
 DIST_BUILD = {BUILD_ARGS: "--locked --profile dist"}
 SDIST_THEN_WHEEL = [
-    ["uv", "build", "--sdist", "--out-dir", "str(dist)"],
-    ["uv", "build", "--wheel", "--out-dir", "str(dist)", "str(sdist)"],
+    ["uv", "build", "--sdist", "*hashed", "--out-dir", "str(dist)"],
+    ["uv", "build", "--wheel", "*hashed", "--out-dir", "str(dist)", "str(sdist)"],
 ]
+HASHED_MATURIN_SOURCE = 'hashed = ("--build-constraints", MATURIN_CONSTRAINTS, "--require-hashes")'
 PORTED_TEST_RUN = ["str(python)", "-P", "-m", "pytest", "*PORTED_TESTS", "*session.posargs"]
 SAVE_ON_MAIN_ONLY = re.compile(
     r"^\s+save-if: \$\{\{ github\.ref == 'refs/heads/main' \}\}$", re.MULTILINE
@@ -308,6 +331,11 @@ RUNS_RUST_JOB = "needs.changes.result != 'success' || needs.changes.outputs.rust
 RUST_STEP_ENV = f"${{{{ {RUNS_RUST_JOB} }}}}"
 RUST_STEP_GATE = re.compile(r"^env\.RUN_RUST_JOB [!=]= 'true'( && .+)?$")
 RUST_JOB_OSES = "[ubuntu-24.04, macos-15]"
+# The jobs whose sessions build the wasm crate, which is its own workspace with its own target.
+WASM_BUILDING_JOBS = (RUST_JOB, PARITY_JOBS[0])
+CACHED_WORKSPACES = (
+    "          workspaces: |\n            . -> target\n            crates/e8s-wasm -> target\n"
+)
 RUST_SESSION_STEP = "run: uv run --locked nox -s rust"
 RUST_OUTPUT = "rust: ${{ steps.classify.outputs.rust }}"
 CACHE_RESTORE_STEP = re.compile(r"uses: actions/cache/restore@[0-9a-f]{40}\b")
@@ -336,6 +364,8 @@ WHEELS_TRIGGERS = """on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "pyproject.toml"
+      - "scripts/maturin_build.in"
+      - "scripts/maturin_build.txt"
       - ".github/workflows/wheels.yml"
   push:
     tags: ["v*"]
@@ -363,6 +393,13 @@ PINNED_IMAGE = re.compile(r"@(?:sha256:[0-9a-f]{64}|<matrix\.digest_\d+>)$")
 IMAGE_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 IMAGE_LOOP = 'for image in "$IMAGE_313" "$IMAGE_314"; do'
 LOCK_UNCHANGED = "run: git diff --exit-code -- Cargo.lock"
+MATURIN_CONSTRAINTS = "scripts/maturin_build.txt"
+SDIST_WHEEL_RUN = (
+    f"uv build --wheel --build-constraints {MATURIN_CONSTRAINTS} --require-hashes"
+    " --out-dir sdist-wheel dist/*.tar.gz"
+)
+PINNED_HASH = re.compile(r"^    --hash=sha256:[0-9a-f]{64}", re.MULTILINE)
+SDIST_WHEEL_ARGS = "--locked --profile dist"
 ON_A_TAG = "github.ref_type == 'tag'"
 RELEASE_VERSION_RUN = 'python3 scripts/check_release_version.py "$TAG"'
 TESTS_FROM_SUITE = "run: mkdir suite && cp -R tests pyproject.toml suite/"
@@ -892,6 +929,16 @@ def test_rust_cache_saves_only_from_main() -> None:
     assert rust_caches_saved_off_main(workflow) == []
 
 
+def test_wasm_building_jobs_cache_both_cargo_workspaces() -> None:
+    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
+    for name in WASM_BUILDING_JOBS:
+        caches = [
+            step for step in job_steps(ci_job(workflow, name)) if RUST_CACHE_STEP.search(step)
+        ]
+        assert len(caches) == 1, name
+        assert CACHED_WORKSPACES in caches[0], name
+
+
 def test_rust_caches_saved_off_main_sees_a_missing_or_wrong_condition() -> None:
     cache = f"      - uses: Swatinem/rust-cache@{'a' * 40} # v2\n"
     jobs = {
@@ -1165,6 +1212,8 @@ def test_wheels_session_tests_the_wheel_on_313_and_314() -> None:
     assert module_literal(source, "PORTED_TESTS") == PORTED_TESTS
     assert module_literal(source, "DIST_BUILD") == DIST_BUILD
     assert session_runs(source, WHEEL_FROM_SDIST) == SDIST_THEN_WHEEL
+    assert module_constant(source, "MATURIN_CONSTRAINTS") == MATURIN_CONSTRAINTS
+    assert HASHED_MATURIN_SOURCE in source
     assert uv_build_envs(source, WHEEL_FROM_SDIST) == [LOCKED_BUILD, "DIST_BUILD"]
     assert WHEEL_FROM_SDIST in session_names(source, WHEELS_SESSION)
     assert "WHEEL_TEST_PYTHONS" in session_names(source, WHEELS_SESSION)
@@ -1408,6 +1457,27 @@ def test_wheels_workflow_builds_eight_wheels_and_the_sdist() -> None:
     assert step_value(sdist, "command", WITH_INDENT) == "sdist"
     assert LOCK_UNCHANGED in ci_job(workflow, SDIST_JOB)
     assert workflow.count("if-no-files-found: error") == len(WHEEL_JOBS) + 1
+
+
+def test_regression_sdist_job_builds_a_wheel_from_the_sdist_locked() -> None:
+    """The sdist job built only the sdist, so CI passed a Cargo.lock that the sdist's own
+    workspace would rewrite, while `nox -s wheels` refused it under --locked."""
+    steps = job_steps(ci_job(WHEELS_WORKFLOW.read_text(encoding="utf-8"), SDIST_JOB))
+    runs = [step_value(step, "run") for step in steps]
+    (build,) = [step for step in steps if step_value(step, "run") == SDIST_WHEEL_RUN]
+    assert step_value(build, "MATURIN_PEP517_ARGS", WITH_INDENT) == SDIST_WHEEL_ARGS
+    assert runs.index(TOOLCHAIN_STEP) < runs.index(SDIST_WHEEL_RUN)
+    uploaded = next(index for index, step in enumerate(steps) if UPLOAD_STEP in step)
+    assert uploaded < runs.index(SDIST_WHEEL_RUN)
+
+
+def test_sdist_wheel_build_installs_maturin_by_hash() -> None:
+    """uv fetched the build backend from PyPI with nothing to check it against."""
+    requires = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["build-system"]["requires"]
+    constraints = (ROOT / MATURIN_CONSTRAINTS).read_text(encoding="utf-8")
+    pinned = [line.rstrip(" \\") for line in constraints.splitlines() if line[:1].isalpha()]
+    assert pinned == requires
+    assert PINNED_HASH.search(constraints)
 
 
 def test_wheels_jobs_wait_for_the_release_version_check() -> None:
