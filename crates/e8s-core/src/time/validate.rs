@@ -1,4 +1,4 @@
-//! validate --- reports structural problems in a timeline without raising
+//! validate --- reports structural problems in a timeline as issues, not errors
 //!
 //! Contains:
 //!     Level: whether an issue blocks (`error`) or only informs (`warning`)
@@ -19,6 +19,8 @@ use super::timeline::{Hold, TempoSection, Timeline, TimelineMode};
 
 const USED_TWICE: &str = "label is used twice";
 const RENAME_ONE: &str = "rename one";
+const START_MEASURE_HINT: &str =
+    "use a start_measure from -9223372036854775808 to 9223372036854775807";
 
 /// Says whether an issue blocks (`error`) or only informs (`warning`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,13 +117,17 @@ pub struct AudioTrack {
     pub section: Option<(f64, f64)>,
 }
 
-/// Holds the measure lengths and change counts of `e8s.time.models.MeasureSetting`.
+/// Holds the measure lengths and change counts of `e8s.time.models.MeasureSetting`, and its
+/// first measure number when that does not fit in 64 bits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeasureLengths {
     /// Measure length from count 0.
     pub counts_per_measure: f64,
     /// (count, new length) pairs.
     pub changes: Vec<(f64, f64)>,
+    /// The decimal digits of a first measure number past 64 bits, which every measure lookup
+    /// refuses; None when it fits.
+    pub start_beyond_range: Option<String>,
 }
 
 /// Holds every timeline field the checks read, in stored order and unchecked, so a timeline
@@ -412,21 +418,33 @@ fn measure_issues(measures: Option<&MeasureLengths>) -> Vec<Issue> {
     let Some(measures) = measures else {
         return Vec::new();
     };
+    let mut issues = Vec::new();
     let mut lengths = std::iter::once(measures.counts_per_measure)
         .chain(measures.changes.iter().map(|&(_, length)| length));
     let mut starts = measures.changes.iter().map(|&(at, _)| at);
-    if lengths.all(|length| length > 0.0) && starts.all(|at| at >= 0.0) {
-        return Vec::new();
+    if !(lengths.all(|length| length > 0.0) && starts.all(|at| at >= 0.0)) {
+        issues.push(Issue::error(
+            ErrorCode::MeasureLength,
+            "measures",
+            "a measure length or change count is invalid",
+            "use lengths > 0 and change counts >= 0",
+        ));
     }
-    vec![Issue::error(
-        ErrorCode::MeasureLength,
-        "measures",
-        "a measure length or change count is invalid",
-        "use lengths > 0 and change counts >= 0",
-    )]
+    if let Some(digits) = &measures.start_beyond_range {
+        issues.push(Issue::error(
+            ErrorCode::Timeline,
+            "measures",
+            format!("start_measure {digits} runs past the measure numbers a show can hold"),
+            START_MEASURE_HINT,
+        ));
+    }
+    issues
 }
 
-/// Checks a timeline and reports every structural problem as an issue, never raising.
+/// Checks a timeline and reports every structural problem as an issue.
+///
+/// A timeline read from a checked Timeline model gets a report, never an error; the binding
+/// raises SchemaError before this runs for a field it cannot read.
 ///
 /// ```text
 /// >>> from e8s.time.models import TimelineMode

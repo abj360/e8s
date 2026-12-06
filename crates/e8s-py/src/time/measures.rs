@@ -139,11 +139,11 @@ pub fn label_at(tl: &Bound<'_, PyAny>, c: f64) -> PyResult<Option<MeasureLabel>>
 /// MeasureLabel(measure=33, count_in_measure=3.0)
 #[pyfunction]
 fn count_to_measure<'py>(
-    tl: &Bound<'py, PyAny>,
+    #[pyo3(from_py_with = read::timeline)] tl: Bound<'py, PyAny>,
     #[pyo3(from_py_with = read::count)] c: f64,
 ) -> PyResult<Option<Bound<'py, PyAny>>> {
     let py = tl.py();
-    let Some(label) = label_at(tl, c)? else {
+    let Some(label) = label_at(&tl, c)? else {
         return Ok(None);
     };
     let fields = PyDict::new(py);
@@ -174,7 +174,7 @@ fn whole_measure(measure: &Bound<'_, PyAny>) -> PyResult<i64> {
 #[pyfunction]
 #[pyo3(signature = (tl, measure, count_in_measure = 1.0))]
 fn measure_to_count(
-    tl: &Bound<'_, PyAny>,
+    #[pyo3(from_py_with = read::timeline)] tl: Bound<'_, PyAny>,
     measure: &Bound<'_, PyAny>,
     #[pyo3(from_py_with = read::count_in_measure)] count_in_measure: f64,
 ) -> PyResult<f64> {
@@ -184,7 +184,7 @@ fn measure_to_count(
             require_finite("count_in_measure", count_in_measure)
         })?;
     }
-    let Some((setting, measures)) = measures_of(tl)? else {
+    let Some((setting, measures)) = measures_of(&tl)? else {
         let err = core_measures::measures_off();
         return Err(with_objects(py, &err, &[(MEASURE, measure)])?);
     };

@@ -14,9 +14,10 @@ use e8s_core::time::clock::{CompiledClock, MALFORMED_SECTION_KEY};
 use e8s_core::time::timeline::{Hold, TempoSection, Timeline, TimelineMode};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyString};
 
 use super::read;
+use crate::base::host::repr_of;
 use crate::cache::{CacheStats, PartCache};
 use crate::errors::{guard, loaded, to_py_err};
 
@@ -109,6 +110,27 @@ fn refusal(part: &Bound<'_, PyAny>, err: &CoreError) -> PyResult<PyErr> {
     Ok(raised)
 }
 
+/// Reads a timeline's mode; a value that is not one of the mode texts, text or not, gets the
+/// hint that names them.
+fn read_mode(part: &Bound<'_, PyAny>) -> PyResult<TimelineMode> {
+    let py = part.py();
+    let value = part.getattr(intern!(py, "mode"))?;
+    if value.is_instance_of::<PyString>()
+        && let Some(mode) = TimelineMode::from_value(&read::text(&value, "mode")?)
+    {
+        return Ok(mode);
+    }
+    let shown = repr_of(&value);
+    let err = CoreError::new(
+        ErrorKind::Schema,
+        ErrorCode::Schema,
+        format!("timeline mode {shown} is not counts, seconds or cues"),
+        MODE_HINT,
+    )
+    .with_context("mode", shown);
+    Err(to_py_err(py, &err))
+}
+
 /// Reads the mode, tempo sections and holds of a Timeline model, refusing an unknown mode.
 ///
 /// # Errors
@@ -116,17 +138,7 @@ fn refusal(part: &Bound<'_, PyAny>, err: &CoreError) -> PyResult<PyErr> {
 /// Returns a SchemaError for an unknown mode, or the error of reading a field.
 pub fn read_timeline(part: &Bound<'_, PyAny>) -> PyResult<Timeline> {
     let py = part.py();
-    let value = read::text(&part.getattr(intern!(py, "mode"))?, "mode")?;
-    let Some(mode) = TimelineMode::from_value(&value) else {
-        let err = CoreError::new(
-            ErrorKind::Schema,
-            ErrorCode::Schema,
-            format!("timeline mode {value:?} is not counts, seconds or cues"),
-            MODE_HINT,
-        )
-        .with_context("mode", value);
-        return Err(to_py_err(py, &err));
-    };
+    let mode = read_mode(part)?;
     let mut tempos = Vec::new();
     for section in read::sequence(&part.getattr(intern!(py, "tempos"))?, "tempos")? {
         let section = section?;

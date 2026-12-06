@@ -6,7 +6,7 @@
 //!     measures: converts counts to 1-based measure labels and back, honouring length changes
 //!     pieces: the ramp and steady pieces a clock is cut into, and the seconds each one takes
 //!     timeline: the timeline fields the clock reads, and their flat encoding for the wasm build
-//!     validate: reports structural problems in a timeline without raising
+//!     validate: reports structural problems in a timeline as issues, not errors
 
 pub mod clock;
 pub mod describe;

@@ -30,9 +30,9 @@ from collections.abc import Callable
 import pytest
 
 from e8s._core import time as core_time
+from e8s._core.time import count_to_seconds, describe_count, seconds_to_count, tempo_at
 from e8s.core.errors import SchemaError, TimelineError
 from e8s.examples import two_set_show
-from e8s.time.clock import count_to_seconds, describe_count, seconds_to_count, tempo_at
 from e8s.time.models import Hold, TempoSection, Timeline, TimelineMode
 from e8s.time.timeline import new_timeline
 

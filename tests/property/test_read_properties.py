@@ -20,11 +20,11 @@ import numpy as np
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from e8s._core.time import count_to_seconds
 from e8s.choreo.engine import PathEngine
 from e8s.choreo.read import coordinate_table, describe_transition, frames
 from e8s.core.util import approx_equal
 from e8s.show.models import Show
-from e8s.time.clock import count_to_seconds
 from tests.strategies.show import shows
 
 FRAME_RATES = (1.0, 7.5, 30.0)

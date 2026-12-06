@@ -294,14 +294,15 @@ def measure_inputs_v040_mishandled(e8s: ModuleType) -> Mapping[str, Output]:
     """Records measure lookups that v0.4.0 answered oddly or failed on without an e8s error.
 
     NaN counts; counts whose measure number is not finite or passes 64 bits, at or after a
-    change whose numbers pass 64 bits, or before a change v0.4.0 could not number; and measure
-    numbers, first measures included, beyond 64 bits.
+    change whose numbers pass 64 bits, or before a change v0.4.0 could not number; measure
+    numbers, first measures included, beyond 64 bits; and the findings of a timeline whose
+    first measure passes 64 bits, which v0.4.0 reported as ok.
 
     Args:
         e8s: The e8s module under test.
 
     Returns:
-        outputs: One outcome record per lookup.
+        outputs: One outcome record per lookup, and the findings of that timeline.
     """
     off = e8s.Timeline(mode=e8s.TimelineMode.SECONDS)
     four = _seconds_with(e8s, 4.0)
@@ -330,7 +331,10 @@ def measure_inputs_v040_mishandled(e8s: ModuleType) -> Mapping[str, Output]:
         (e8s.measure_to_count, (late, 2**70)),
         (e8s.describe_count, (late, 8.0)),
     ]
-    return {"lookups": [outcome(function, *args) for function, args in calls]}
+    return {
+        "lookups": [outcome(function, *args) for function, args in calls],
+        "findings": [_findings(e8s.validate_timeline(late))],
+    }
 
 
 # Any: the models come from the e8s module under test.

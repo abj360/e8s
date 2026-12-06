@@ -11,7 +11,7 @@ use e8s_core::time::validate::{
 };
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyString, PyTuple};
+use pyo3::types::{PyDict, PyInt, PyString, PyTuple};
 
 use super::convert::read_timeline;
 use super::read;
@@ -39,6 +39,16 @@ fn items<T>(
     Ok(found)
 }
 
+/// Reads the digits of a setting's first measure number when it is an int past 64 bits; any
+/// other value is left to the lookups, which refuse it, as the checks never read it before.
+fn start_beyond_range(setting: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+    let start = setting.getattr(intern!(setting.py(), "start_measure"))?;
+    if !start.is_instance_of::<PyInt>() || start.extract::<i64>().is_ok() {
+        return Ok(None);
+    }
+    Ok(Some(start.str()?.to_string()))
+}
+
 fn read_measures(tl: &Bound<'_, PyAny>) -> PyResult<Option<MeasureLengths>> {
     let py = tl.py();
     let setting = tl.getattr(intern!(py, "measures"))?;
@@ -48,6 +58,7 @@ fn read_measures(tl: &Bound<'_, PyAny>) -> PyResult<Option<MeasureLengths>> {
     Ok(Some(MeasureLengths {
         counts_per_measure: read::field_number(&setting, intern!(py, "counts_per_measure"))?,
         changes: read::pairs(&setting.getattr(intern!(py, "changes"))?, "changes")?,
+        start_beyond_range: start_beyond_range(&setting)?,
     }))
 }
 
@@ -96,7 +107,12 @@ fn findings(part: &Bound<'_, PyAny>) -> PyResult<Vec<Issue>> {
     })
 }
 
-/// Checks a timeline and reports every structural problem as an issue, never raising.
+/// Checks a timeline and reports every structural problem as an issue.
+///
+/// A Timeline that passed its model's checks gets a report, never an error. A `tl` that is not a
+/// Timeline, or one built without its checks (`Timeline.model_construct`) whose fields hold a
+/// type the checks cannot read, such as a label that is not text or a mode outside
+/// TimelineMode, raises SchemaError.
 ///
 /// >>> from e8s._core.time import validate_timeline
 /// >>> from e8s.time.models import TimelineMode
@@ -104,9 +120,11 @@ fn findings(part: &Bound<'_, PyAny>) -> PyResult<Vec<Issue>> {
 /// >>> validate_timeline(new_timeline(TimelineMode.COUNTS, 120.0)).ok
 /// True
 #[pyfunction]
-fn validate_timeline<'py>(tl: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+fn validate_timeline<'py>(
+    #[pyo3(from_py_with = read::timeline)] tl: Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
     let py = tl.py();
-    let issues = FINDINGS.get_or_insert_with(tl, findings)?;
+    let issues = FINDINGS.get_or_insert_with(&tl, findings)?;
     let validation = loaded(py, VALIDATION_MODULE)?;
     let issue_class = validation.getattr(intern!(py, "ValidationIssue"))?;
     let mut built = Vec::with_capacity(issues.len());

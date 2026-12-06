@@ -10,7 +10,7 @@ Contains:
 """
 
 from collections.abc import Callable, Mapping
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 from pydantic import JsonValue
@@ -18,6 +18,7 @@ from pydantic import JsonValue
 from tests.parity.cases import Output
 
 PAST_FLOAT = 10**400
+NON_TIMELINES = (5, "counts", SimpleNamespace(mode="counts"))
 
 
 # Any: functions and values come from the e8s module under test.
@@ -41,9 +42,9 @@ def kind_of(function: Callable[..., Any], *args: Any) -> JsonValue:
 def time_arguments_v040_mishandled(e8s: ModuleType) -> Mapping[str, Output]:
     """Records the time functions on arguments and model fields of a type they cannot read.
 
-    Ints too large for a float, text and None as counts, seconds and counts in a measure, and
-    timelines built without their checks whose fields hold text or None. v0.4.0 raised
-    OverflowError, TypeError or AttributeError for most of them.
+    Ints too large for a float, text and None as counts, seconds and counts in a measure,
+    timelines built without their checks whose fields hold text or None, and a `tl` that is not
+    a Timeline. v0.4.0 raised OverflowError, TypeError or AttributeError for most of them.
 
     Args:
         e8s: The e8s module under test.
@@ -100,5 +101,11 @@ def time_arguments_v040_mishandled(e8s: ModuleType) -> Mapping[str, Output]:
             (e8s.validate_timeline, (timeline,)),
             (e8s.count_to_seconds, (timeline, 1.0)),
             (e8s.count_to_measure, (timeline, 1.0)),
+        ]
+    for stranger in NON_TIMELINES:
+        calls += [
+            (e8s.count_to_seconds, (stranger, 1.0)),
+            (e8s.count_to_measure, (stranger, 1.0)),
+            (e8s.validate_timeline, (stranger,)),
         ]
     return {"calls": [kind_of(function, *args) for function, args in calls]}

@@ -187,6 +187,7 @@ fn checks_report_in_their_order_and_measures_once() {
     tl.measures = Some(MeasureLengths {
         counts_per_measure: -1.0,
         changes: vec![(-2.0, 0.0)],
+        start_beyond_range: None,
     });
     tl.cues = vec![Cue {
         label: "c".to_owned(),
@@ -216,4 +217,22 @@ fn a_non_ascii_label_needs_a_host() {
         validate_timeline(&tl, &StdText).map_err(|err| err.code()),
         Err(ErrorCode::Schema)
     );
+}
+
+#[test]
+fn a_start_measure_past_64_bits_is_reported_after_the_lengths() {
+    let mut tl = steady();
+    tl.measures = Some(MeasureLengths {
+        counts_per_measure: 0.0,
+        changes: Vec::new(),
+        start_beyond_range: Some("1180591620717411303424".to_owned()),
+    });
+    let found = issues(&tl);
+    assert_eq!(codes(&tl), ["MEASURE_LENGTH", "TIMELINE"]);
+    assert_eq!(found[1].place, "measures");
+    assert_eq!(
+        found[1].message,
+        "start_measure 1180591620717411303424 runs past the measure numbers a show can hold"
+    );
+    assert_eq!(found[1].hint, START_MEASURE_HINT);
 }
