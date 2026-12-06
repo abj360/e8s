@@ -5,13 +5,14 @@ kept_comparisons.py --- runs library code with every comparison's result kept al
 
 The storage fuzz job's comparison hook (atheris' `_trace_cmp`) returns each comparison's result
 with one reference too many, so every object that `<`, `<=`, `==`, `!=`, `>` or `>=` returns in
-instrumented code stays alive for the rest of the process. Bools are immortal, so that costs
-nothing for them; an elementwise array comparison leaks its whole result array on every call.
-This fixture routes the comparisons of loaded library modules through such a hook, so a test can
-count what a long fuzz run would pile up. Chained comparisons (`a < b < c`) are not routed.
+instrumented code stays alive for the rest of the process. Bools, numpy's two bool scalars and
+NotImplemented are singletons, so that costs nothing for them; an elementwise array comparison
+leaks its whole result array on every call. This fixture routes the comparisons of loaded library
+modules through such a hook, so a test can count what a long fuzz run would pile up. Chained
+comparisons (`a < b < c`) are not routed, and neither are modules imported after the hook is set.
 
 Contains:
-    KeptComparisons: the comparison hook, holding every non-bool result it was handed
+    KeptComparisons: the comparison hook, holding every result that is not a singleton
     keep_comparison_results(): swaps the code of the functions and methods of loaded modules for
         code that routes each comparison through a KeptComparisons hook
 """
@@ -26,8 +27,10 @@ from functools import cached_property
 from pathlib import Path
 from types import CodeType, FunctionType, ModuleType
 
+import numpy as np
 import pytest
 
+SINGLETON_RESULTS = (True, False, np.True_, np.False_, NotImplemented)
 HOOK_NAME = "__kept_comparison__"
 COMPARE_OPERATORS: dict[type[ast.cmpop], str] = {
     ast.Lt: "lt",
@@ -40,11 +43,11 @@ COMPARE_OPERATORS: dict[type[ast.cmpop], str] = {
 
 
 class KeptComparisons:
-    """Compares two values and keeps the result alive unless it is a bool.
+    """Compares two values and keeps the result alive unless it is one of SINGLETON_RESULTS.
 
     Attributes:
         compared: How many comparisons went through the hook.
-        results: Every non-bool result, in the order the comparisons ran.
+        results: Every result that a leaked reference would keep alive, in comparison order.
     """
 
     def __init__(self) -> None:
@@ -52,11 +55,11 @@ class KeptComparisons:
         self.results: list[object] = []
 
     def __call__(self, left: object, name: str, right: object) -> object:
-        """Returns `left <name> right`, keeping the result when it is not a bool."""
+        """Returns `left <name> right`, keeping the result unless it is a singleton."""
         compare: Callable[[object, object], object] = getattr(operator, name)
         result = compare(left, right)
         self.compared += 1
-        if type(result) is not bool:
+        if not any(result is singleton for singleton in SINGLETON_RESULTS):
             self.results.append(result)
         return result
 
