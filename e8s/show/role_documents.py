@@ -76,6 +76,9 @@ def _role_fields(roles: tuple[str, ...]) -> frozenset[str]:
 ROLE_FIELDS: Mapping[str, frozenset[str]] = MappingProxyType(
     {name: _role_fields(roles) for name, roles in DOCUMENT_ROLES.items()}
 )
+_SORTED_ROLE_FIELDS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {name: tuple(sorted(fields)) for name, fields in ROLE_FIELDS.items()}
+)
 
 
 def set_documents(current: Set) -> dict[str, JsonObject]:
@@ -98,9 +101,9 @@ def set_documents(current: Set) -> dict[str, JsonObject]:
     rows = [row for row in stored if isinstance(row, dict)] if isinstance(stored, list) else []
     order: list[JsonValue] = [row[ENTITY_FIELD] for row in rows]
     documents: dict[str, JsonObject] = {SET_DOC_NAME: {**dumped, PLACEMENT_ORDER_FIELD: order}}
-    for name, fields in ROLE_FIELDS.items():
+    for name, fields in _SORTED_ROLE_FIELDS.items():
         role_rows: JsonObject = {
-            str(row[ENTITY_FIELD]): {field: row[field] for field in sorted(fields)} for row in rows
+            str(row[ENTITY_FIELD]): {field: row[field] for field in fields} for row in rows
         }
         documents[name] = role_rows
     return documents
@@ -148,10 +151,12 @@ def read_set_object(source: Source, key: str) -> JsonObject:
         )
     order = _placement_order(path, raw)
     rows = [_role_rows(source, p, order) for p in present]
-    placements: list[JsonValue] = [
-        {ENTITY_FIELD: spot, **{f: v for row in rows for f, v in row[spot].items()}}
-        for spot in order
-    ]
+    placements: list[JsonValue] = []
+    for spot in order:
+        placement: JsonObject = {ENTITY_FIELD: spot}
+        for row in rows:
+            placement.update(row[spot])
+        placements.append(placement)
     rest = {field: value for field, value in raw.items() if field != PLACEMENT_ORDER_FIELD}
     return {**rest, PLACEMENTS_FIELD: placements}
 
@@ -226,9 +231,10 @@ def _bad_spot_id(path: str, spot: str, reason: str) -> SchemaError:
 def _role_rows(source: Source, path: str, order: list[str]) -> dict[str, JsonObject]:
     """Reads one role document, refusing other spots than `order` or fields of other roles."""
     document = load_object(source, path)
-    missing = sorted(set(order) - document.keys())
-    extra = sorted(document.keys() - set(order))
-    if missing or extra:
+    listed = set(order)
+    if document.keys() != listed:
+        missing = sorted(listed - document.keys())
+        extra = sorted(document.keys() - listed)
         raise SchemaError(
             f"{path} names other spots than its set's {PLACEMENT_ORDER_FIELD}: {len(missing)}"
             f" missing ({_listed(missing)}), {len(extra)} extra ({_listed(extra)})",
@@ -246,8 +252,8 @@ def _role_rows(source: Source, path: str, order: list[str]) -> dict[str, JsonObj
     for spot, row in document.items():
         if not isinstance(row, dict):
             raise shape_error(path, f"object under spot {spot!r}", row)
-        stray = sorted(row.keys() - fields)
-        if stray:
+        if not row.keys() <= fields:
+            stray = sorted(row.keys() - fields)
             raise SchemaError(
                 f"{path} holds {_listed(stray)} for spot {spot!r}, which it does not store",
                 hint=f"store only {', '.join(sorted(fields))} in {path}",

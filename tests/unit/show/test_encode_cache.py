@@ -317,7 +317,7 @@ def test_regression_seeding_never_stores_bytes_a_decoded_spec_does_not_encode_to
     cache = EncodeCache()
     for stored in (docs, stale, stale):
         decoded = decode_show(stored)
-        cache.seed(decoded, stored, _digests(stored))
+        cache.seed(decoded, _digests(stored))
         assert _rebuilt(cache, decoded, stored) == encode_show(decoded)
     assert decode_show(stale).transitions[0].counts == spec.counts
     retimed = docs | {
@@ -326,7 +326,7 @@ def test_regression_seeding_never_stores_bytes_a_decoded_spec_does_not_encode_to
         ]
     }
     decoded = decode_show(retimed)
-    cache.seed(decoded, retimed, _digests(retimed))
+    cache.seed(decoded, _digests(retimed))
     assert _rebuilt(cache, decoded, retimed) == encode_show(decoded)
 
 
@@ -336,7 +336,7 @@ def test_regression_seeding_skips_documents_that_do_not_encode_back() -> None:
     reformatted = {**docs, SHEET_DOC: json.dumps(json.loads(docs[SHEET_DOC]), indent=4).encode()}
     decoded = decode_show(reformatted)
     cache = EncodeCache()
-    cache.seed(decoded, reformatted, _digests(reformatted))
+    cache.seed(decoded, _digests(reformatted))
     before = cache.misses
     assert cache.changed(decoded, _digests(reformatted)).changed == {SHEET_DOC: docs[SHEET_DOC]}
     assert cache.misses - before == 1
@@ -348,10 +348,10 @@ def test_checked_contents_stay_under_the_group_cap() -> None:
     for cap, is_rechecked in ((SMALL_CAP_GROUPS, True), (None, False)):
         cache = EncodeCache() if cap is None else EncodeCache(cap)
         first = decode_show(docs)
-        cache.seed(first, docs, digests)
+        cache.seed(first, digests)
         checks = cache.checks
         second = decode_show(docs)
-        cache.seed(second, docs, digests)
+        cache.seed(second, digests)
         assert (cache.checks > checks) is is_rechecked
 
 
@@ -363,7 +363,7 @@ def test_normalizing_check_finds_the_same_documents_with_and_without_a_cache() -
     tree = LazyBlobs(digests, by_digest.__getitem__)
     stored = decode_show(reformatted)
     cache = EncodeCache()
-    cache.seed(stored, reformatted, digests)
+    cache.seed(stored, digests)
     before = cache.misses
     expected = {SHEET_DOC: docs[SHEET_DOC]}
     assert _normalizing_changes(stored, tree, list(reformatted), cache) == expected
@@ -397,10 +397,10 @@ def test_regression_seeding_reads_the_forms_document_a_set_is_relisted_from() ->
     forms = json.loads(docs[path])
     relisted = {**docs, path: dump_json([*forms, {**forms[0], "id": "unlisted"}])}
     cache = EncodeCache()
-    cache.seed(decode_show(docs), docs, _digests(docs))
+    cache.seed(decode_show(docs), _digests(docs))
     decoded = decode_show(relisted)
     assert "unlisted" in next(s for s in decoded.sets if s.id == owner.id).forms
-    cache.seed(decoded, relisted, _digests(relisted))
+    cache.seed(decoded, _digests(relisted))
     assert _rebuilt(cache, decoded, relisted) == encode_show(decoded)
 
 

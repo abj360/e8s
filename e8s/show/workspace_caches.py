@@ -5,6 +5,7 @@ Contains:
     RevisionCache: bounded LRU of values keyed by revision ID
     BlobCache: byte-bounded LRU of blob contents keyed by digest
     BlobCache.read(): returns a cached blob or loads and stores it
+    BlobCache.held(): returns a cached blob without loading it, or None
 """
 
 from collections import OrderedDict
@@ -84,6 +85,16 @@ class BlobCache:
         if len(blob) <= self.max_bytes:
             self._store(digest, blob)
         return blob
+
+    def held(self, digest: str) -> bytes | None:
+        """Returns the blob cached under `digest`, or None; never loads and keeps the order.
+
+        >>> cache = BlobCache(10)
+        >>> _ = cache.read("d", lambda digest: b"hi")
+        >>> cache.held("d"), cache.held("e")
+        (b'hi', None)
+        """
+        return self._entries.get(digest)
 
     def _store(self, digest: str, blob: bytes) -> None:
         if digest in self._entries:

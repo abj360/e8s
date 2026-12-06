@@ -27,11 +27,18 @@ Contains:
         trees and refusals over random reloading and carried sessions
     test_every_edit_on_every_base_kind_stores_alike: compares the two repositories on each edit
         kind at each set, on each base kind
+    test_held_bytes_then_digest_seed_stores_as_a_byte_comparing_seed: compares sessions whose
+        loads seed the encode cache by the blob bytes the workspace holds, else by digest, with
+        sessions whose loads compare encodings with stored bytes
+    test_held_bytes_then_digest_seed_saves_every_base_kind_as_the_byte_seed: compares both seeds
+        over a move, a count change and a paths edit on each base kind, with and without blob
+        bytes kept
 """
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from hypothesis import event, given, settings
 from hypothesis import strategies as st
 
@@ -39,9 +46,12 @@ from e8s.choreo.form_models import Form
 from e8s.choreo.path_models import TransitionSpec
 from e8s.core.errors import E8sError
 from e8s.core.ids import FormId, TransitionId
+from e8s.show import show_io, workspace
 from e8s.show.commit_decode import DecodedBases
+from e8s.show.document_grouping import document_groups
 from e8s.show.document_paths import is_show_doc
-from e8s.show.documents import decode_show, encode_show
+from e8s.show.document_repository import encode_cache_of
+from e8s.show.documents import decode_show, encode_show, is_older_tree
 from e8s.show.encode_cache import EncodeCache
 from e8s.show.files import show_changes
 from e8s.show.history_models import Revision
@@ -212,7 +222,7 @@ def _compare(show: Show, edits: list[tuple[str, int, int]]) -> bool:
     digests = {path: blob_digest(raw) for path, raw in docs.items()}
     base = decode_show(docs, cache=None)
     cache = EncodeCache()
-    assert cache.seed(base, docs, digests)
+    assert cache.seed(base, digests)
     edited = base
     for kind, position, other in edits:
         edited = _edited(edited, kind, position, other)
@@ -391,3 +401,64 @@ def test_every_edit_on_every_base_kind_stores_alike() -> None:
         for kind in EDIT_KINDS:
             steps = [[(kind, position, 0)] for position in range(SWEEP_SETS)]
             _both_sessions(docs, steps)
+
+
+def _byte_seed(ws: Workspace, show: Show, revision: str) -> None:
+    """Seeds the encode cache as the load does, but compares each encoding with the stored bytes."""
+    cache = encode_cache_of(ws.repo)
+    tree = ws.tree_at(revision)
+    if cache is None or not isinstance(tree, LazyBlobs) or is_older_tree(tree):
+        return
+    digests = tree.digests
+    is_exact = True
+    encoded = 0
+    for group in document_groups(show):
+        encoded += len(group.paths)
+        stored = tuple(tree.get(path) for path in group.paths)
+        if None in stored or group.encode() != stored:
+            is_exact = False
+            continue
+        with cache._lock:
+            cache._store(group, tuple(digests[path] for path in group.paths))
+    exact_count = encoded == sum(1 for path in digests if is_show_doc(path))
+    if is_exact and exact_count and show_io._places_its_forms(show):
+        ws._remember_exact(revision, show)
+
+
+def _seeds_alike(
+    docs: dict[str, bytes], steps: list[list[tuple[str, int, int]]], *, keeps_blobs: bool = True
+) -> None:
+    """Runs reloading and kept sessions with the load's seed and with the byte seed; compares.
+
+    Workspaces that keep no blob bytes make the load's seed hash every encoding.
+    """
+    for session in (_session, _kept_session):
+        by_load_seed, by_bytes = InMemoryRepository(), InMemoryRepository()
+        _stored(by_load_seed, docs)
+        _stored(by_bytes, docs)
+        with pytest.MonkeyPatch.context() as patched:
+            if not keeps_blobs:
+                patched.setattr(workspace, "WORKSPACE_BLOB_BYTES", 0)
+            expected = session(by_load_seed, steps, is_whole=False)
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(show_io, "_seed_encode_cache", _byte_seed)
+            assert session(by_bytes, steps, is_whole=False) == expected
+
+
+@settings(max_examples=SESSION_EXAMPLES, deadline=None)
+@given(st.data())
+def test_held_bytes_then_digest_seed_stores_as_a_byte_comparing_seed(data: st.DataObject) -> None:
+    show = seeded_show(data.draw(st.integers(0, 50)), 6, data.draw(st.integers(2, 4)))
+    docs = _base_documents(show, data.draw(st.sampled_from(BASE_KINDS)))
+    steps = data.draw(st.lists(_edit_sequence(len(show.sets)), min_size=1, max_size=MAX_SAVES))
+    _seeds_alike(docs, steps)
+
+
+@pytest.mark.parametrize("keeps_blobs", [True, False])
+@pytest.mark.parametrize("base_kind", BASE_KINDS)
+def test_held_bytes_then_digest_seed_saves_every_base_kind_as_the_byte_seed(
+    base_kind: str, *, keeps_blobs: bool
+) -> None:
+    show = seeded_show(3, 6, SWEEP_SETS)
+    steps = [[("move", 0, 0)], [("counts", 1, 0)], [("paths_edit", 1, 0)]]
+    _seeds_alike(_base_documents(show, base_kind), steps, keeps_blobs=keeps_blobs)

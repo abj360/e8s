@@ -92,7 +92,7 @@ def _seed_encode_cache(ws: Workspace, show: Show, revision: str) -> None:
     tree = ws.tree_at(revision)
     if cache is None or not isinstance(tree, LazyBlobs) or is_older_tree(tree):
         return
-    if cache.seed(show, tree, tree.digests) and _places_its_forms(show):
+    if cache.seed(show, tree.digests, held=ws._blobs.held) and _places_its_forms(show):
         ws._remember_exact(revision, show)
 
 
