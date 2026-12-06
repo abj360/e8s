@@ -33,11 +33,11 @@ from e8s.show.revalidate import revalidate
 from e8s.show.validate import skips_transition, transition_issues, validate_paths, validate_show
 from e8s.show.validate_values import non_finite_issues
 from tests.fixtures import validate_reference as reference
-from tests.property.test_revalidate_properties import (
+from tests.fixtures.revalidate_edits import (
     SEED_COUNT,
     Step,
-    _applied,
-    _base,
+    applied_edits,
+    base_show,
     earlier_edits,
     edits,
     seeds,
@@ -64,7 +64,7 @@ corruptions = st.lists(
 def _built_bases() -> None:
     """Builds every seeded base show before the properties run, so no timed example builds one."""
     for seed in range(SEED_COUNT):
-        _base(seed)
+        base_show(seed)
 
 
 def _bad_placement(placement: Placement, pick: int) -> Placement:
@@ -173,7 +173,7 @@ def test_validate_show_equals_the_reference(
     seed: int, later: list[Step], bad: list[Corruption]
 ) -> None:
     """Gives the reference's reports for the whole show and each consecutive transition."""
-    show = _corrupted(_applied(_base(seed), later), bad)
+    show = _corrupted(applied_edits(base_show(seed), later), bad)
     assert validate_show(show) == reference.validate_show(show)
     assert non_finite_issues(show) == reference.non_finite_issues(show)
     _assert_transitions_match(show)
@@ -189,8 +189,8 @@ def test_revalidate_equals_the_reference(
     seed: int, earlier: list[Step], later: list[Step], bad: list[Corruption]
 ) -> None:
     """Gives the reference's report after an edit, and its searches that skip shared values."""
-    before = _applied(_base(seed), earlier)
-    after = _corrupted(_applied(before, later), bad)
+    before = applied_edits(base_show(seed), earlier)
+    after = _corrupted(applied_edits(before, later), bad)
     expected = reference.validate_show(after)
     assert revalidate(reference.validate_show(before), before, after) == expected
     assert non_finite_issues(after, known=before) == reference.non_finite_issues(
