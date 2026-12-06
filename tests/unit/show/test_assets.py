@@ -13,6 +13,8 @@ Contains:
     test_put_leaves_no_temp_file: the temp folder holds nothing after a put
     test_symlinked_asset_is_refused: a symlink named like an asset raises CORRUPT
     test_put_falls_back_without_hard_links: EPERM from os.link uses an exclusive create
+    test_regression_asset_created_in_place_is_private: an asset created without hard links is
+        readable and writable by its owner only, as a linked one is, under any umask
     test_put_maps_os_errors_to_storage_error: an OS failure becomes StorageError with IO
     test_put_refuses_oversized_asset: bytes over the cap raise TOO_LARGE
     test_regression_failed_in_place_write_leaves_no_torn_file: a failed write is removed
@@ -22,6 +24,8 @@ Contains:
 
 import errno
 import os
+import stat
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -36,6 +40,7 @@ from e8s.show.integrity import blob_digest
 from tests.fixtures.layout1 import stored_layout1
 
 LAYOUT_1_AT = datetime(2026, 11, 27, tzinfo=UTC)
+OWNER_ONLY_MODE = 0o600
 
 
 def test_file_asset_store_round_trips_and_dedupes(tmp_path: Path) -> None:
@@ -114,6 +119,33 @@ def test_put_falls_back_without_hard_links(tmp_path: Path, monkeypatch: pytest.M
     assert store.get(uri) == b"no links here"
     assert store.put(b"no links here") == uri
     assert list((tmp_path / "tmp").iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX mode bits")
+@pytest.mark.parametrize(
+    "umask", [0o022, 0o000, 0o077], ids=["umask_022", "umask_000", "umask_077"]
+)
+def test_regression_asset_created_in_place_is_private(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, umask: int
+) -> None:
+    """An asset created in place is no wider than a linked one, whatever the umask allows."""
+    previous = os.umask(umask)
+    try:
+        linked = FileAssetStore(tmp_path / "linked")
+        linked_path = tmp_path / "linked" / "assets" / blob_digest(b"linked")
+        linked.put(b"linked")
+
+        def refuse(*_args: object, **_kwargs: object) -> None:
+            raise OSError(errno.EXDEV, "no links")
+
+        monkeypatch.setattr(os, "link", refuse)
+        in_place = FileAssetStore(tmp_path / "in_place")
+        in_place_path = tmp_path / "in_place" / "assets" / blob_digest(b"in place")
+        in_place.put(b"in place")
+    finally:
+        os.umask(previous)
+    assert stat.S_IMODE(linked_path.stat().st_mode) == OWNER_ONLY_MODE
+    assert stat.S_IMODE(in_place_path.stat().st_mode) == OWNER_ONLY_MODE
 
 
 def test_put_maps_os_errors_to_storage_error(tmp_path: Path) -> None:

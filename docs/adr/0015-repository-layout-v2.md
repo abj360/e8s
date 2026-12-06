@@ -1496,3 +1496,36 @@ empty asset under its final name, stayed behind.
   with hard links, and 3, 3, 1 and 1 without, as before.
 - **Found, not changed.** A linked asset keeps the temp file's mode 0o600, while one created in
   place gets `ASSET_FILE_MODE` (0o644 less the umask). The write keeps both as they were.
+
+### Addendum 2026-12-06: an asset created in place is readable by its owner only
+
+The previous addendum found a linked asset at the temp file's mode 0o600 and one created in place
+(where the file system has no hard links) at `ASSET_FILE_MODE`, 0o644 less the umask. Every other
+file the repository creates in place already takes `CREATED_FILE_MODE` (0o600) from
+`durable_io`, the mode a linked temp file has, since `367075d1`; the asset store, from
+`ca3265bc`, was the one exception.
+
+- **Rule.** Every file the repository creates gets the least-privilege mode 0o600, less the
+  umask, whether it is linked from a temp file or created in place. `_create_in_place` opens the
+  asset with `CREATE_FLAGS` and `durable_io.CREATED_FILE_MODE`; `ASSET_FILE_MODE` is removed. It
+  was never a public name and nothing outside `assets.py`, its test file and its fixture read it.
+- **Changed.** One behaviour: a new asset written without hard links is 0o600 instead of 0o644.
+  Bytes, errors, opens (path and flags), `fsync` calls, closes and links are as before. Files
+  already stored are not touched: no migration and no `chmod`.
+- **Measured.** `FileAssetStore.put` with `os.link` refused with `EXDEV`, and a linked put beside
+  it, on macOS (APFS):
+
+  | umask | linked, before | in place, before | linked, after | in place, after |
+  | ----- | -------------- | ---------------- | ------------- | --------------- |
+  | 0o022 | 0o600          | 0o644            | 0o600         | 0o600           |
+  | 0o000 | 0o600          | 0o644            | 0o600         | 0o600           |
+  | 0o077 | 0o600          | 0o600            | 0o600         | 0o600           |
+
+- **Tested.** `test_regression_asset_created_in_place_is_private` runs under the three umasks and
+  requires 0o600 for both a linked asset and one created in place (POSIX only); it failed under
+  0o022 and 0o000 before the change. The earlier-form oracle of the descriptor tests creates in
+  place at 0o600 too, so its sweep still compares every other outcome byte for byte.
+- **What would change our mind.** A host that needs group-readable assets, such as a media
+  server running as another user in a shared group. That host would widen access at the folder
+  level, through its own umask, default ACLs or group ownership, rather than the library
+  creating every asset wider than its owner.

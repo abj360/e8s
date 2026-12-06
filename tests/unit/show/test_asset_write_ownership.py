@@ -39,7 +39,8 @@ import pytest
 
 from e8s.core.errors import StorageError
 from e8s.show import assets
-from e8s.show.assets import ASSET_FILE_MODE, FileAssetStore
+from e8s.show.assets import FileAssetStore
+from e8s.show.durable_io import CREATED_FILE_MODE
 from e8s.show.integrity import blob_digest
 from e8s.show.layout1 import TEMP_PREFIX
 from tests.fixtures import assets_reference
@@ -277,7 +278,7 @@ def _stored_mode(faults: _Faults) -> int:
         return TEMP_FILE_MODE
     mask = os.umask(0)
     os.umask(mask)
-    return ASSET_FILE_MODE & ~mask
+    return CREATED_FILE_MODE & ~mask
 
 
 @dataclass(frozen=True)
