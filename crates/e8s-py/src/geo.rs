@@ -1,6 +1,6 @@
 //! geo --- bindings of the geo area: curve evaluation, arc-length tables, flattening,
-//! projection, SVG path data, text, affine maps, transforms, snapping and region checks, which
-//! fill `e8s._core.geo`
+//! projection, SVG path data, text, affine maps, transforms, snapping, region checks, spacing
+//! and scatter, which fill `e8s._core.geo`
 //!
 //! Every function takes a curve model and evaluates the core curve converted from it, cached
 //! per model instance, so a curve's tables are built once while the model lives.
@@ -15,6 +15,7 @@
 //!     maps: binds the point maps of transforms and snapping
 //!     regions: binds polygon validity, area and point location
 //!     simplex: binds the built-in simplex font
+//!     spacing: binds spacing along curves, area fills, blocks, rings and scatters
 //!     svg: binds SVG path data parsing and piece evaluation
 //!     curve_length(): returns a curve's arc length
 //!     curve_point_at(): returns points at arc lengths, wrapping closed curves
@@ -35,6 +36,7 @@ mod layout;
 mod maps;
 mod regions;
 mod simplex;
+mod spacing;
 mod svg;
 
 use e8s_core::geo::arc_length::TABLE_SAMPLES;
@@ -248,5 +250,6 @@ pub fn add_all(module: &Bound<'_, PyModule>) -> PyResult<()> {
     checks::add_all(module)?;
     fonts::add_all(module)?;
     simplex::add_all(module)?;
+    spacing::add_all(module)?;
     layout::add_all(module)
 }

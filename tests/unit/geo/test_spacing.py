@@ -63,11 +63,6 @@ Contains:
         area
     test_regression_spacing_rejects_empty_area: raises SpacingError for an empty area in scatter
         and fill
-    test_scatter_sample_bound_counts_the_exact_multiple_cell: bounds samples by floor(w / cell) + 1
-        per axis
-    test_regression_fill_estimate_bounds_the_lattice: estimates at least the lattice the builder
-        generates
-    test_regression_fill_refuses_a_lattice_just_over_the_cap: refuses a 1,162,049-point lattice
     test_regression_space_by_interval_rejects_non_finite_start: names a non-finite start
     test_regression_fill_rejects_non_finite_angle: raises E8sError for NaN or inf angle_deg
         (UP-9.1-68)
@@ -97,14 +92,9 @@ from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import E8sError, SpacingError, UnknownRefError
 from e8s.core.util import approx_equal
 from e8s.geo.curves import Segment
-from e8s.geo.regions import region
+from e8s.geo.regions import region, union
 from e8s.geo.shapes import arc, circle, line, rect
 from e8s.geo.spacing import (
-    FillPattern,
-    _lattice_axes,
-    _lattice_estimate,
-    _poisson_sample_bound,
-    _require_lattice_size,
     apportion,
     block,
     concentric,
@@ -117,7 +107,7 @@ from e8s.geo.spacing import (
     space_proportional,
     space_with_gaps,
 )
-from tests.helpers import capped_address_space, defect, fails_after
+from tests.helpers import capped_address_space, fails_after
 
 SIGNAL_TIMEOUT_S = 5
 HUGE_SIDE_M = 1e308
@@ -452,8 +442,6 @@ def test_regression_space_along_caps_the_point_count() -> None:
     assert len(space_along(LINE, 3)) == 3
 
 
-@pytest.mark.defect("UP-9.1-26")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-26")
 def test_regression_space_by_interval_closed_curve_has_no_seam_duplicate() -> None:
     """Places L/10 spots on a circle without a coincident first and last spot (audit 9.1)."""
     ring = circle((0.0, 0.0), 1.0)
@@ -461,16 +449,12 @@ def test_regression_space_by_interval_closed_curve_has_no_seam_duplicate() -> No
     assert float(np.linalg.norm(pts[0] - pts[-1])) > CLEAR_SEPARATION_M
 
 
-@pytest.mark.defect("UP-9.1-27")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-27")
 def test_regression_space_with_gaps_closed_curve_does_not_repeat_start() -> None:
     """Keeps the last spot off the first spot on a closed curve (audit 9.1)."""
     pts = space_with_gaps(circle((0.0, 0.0), 1.0), 5, [(0, GAP_EXTRA_M)])
     assert float(np.linalg.norm(pts[0] - pts[-1])) > CLEAR_SEPARATION_M
 
 
-@pytest.mark.defect("UP-9.1-29")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-29")
 def test_regression_space_along_closed_curve_wraps_from_a_later_start() -> None:
     """Spaces spots evenly around a circle even when start > 0 (audit 9.1)."""
     pts = space_along(circle((0.0, 0.0), 1.0), RING_SPOTS, start=RING_START_M)
@@ -478,27 +462,21 @@ def test_regression_space_along_closed_curve_wraps_from_a_later_start() -> None:
     assert approx_equal(gaps, [math.sqrt(2.0)] * RING_SPOTS, abs_tol=1e-9)
 
 
-@pytest.mark.defect("UP-9.1-30")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-30")
 def test_regression_space_along_rejects_end_before_start() -> None:
     """Rejects end < start instead of silently reversing the spots (audit 9.1)."""
     with pytest.raises(SpacingError):
         space_along(LINE, 3, start=8.0, end=2.0)
 
 
-@pytest.mark.defect("UP-9.1-31")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-31")
 def test_regression_space_along_rejects_end_past_length() -> None:
     """Rejects end > L instead of stacking spots on the clamped end (audit 9.1)."""
     with pytest.raises(SpacingError):
         space_along(LINE, 3, end=20.0)
 
 
-@pytest.mark.defect("UP-9.1-32")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-32")
 def test_regression_scatter_reaches_every_polygon_component() -> None:
     """Seeds each component of a MultiPolygon so the second square gets spots (audit 9.1)."""
-    two_squares = shapely.MultiPolygon([_square(), _square(SECOND_SQUARE_SHIFT_M)])
+    two_squares = union(_square(), _square(SECOND_SQUARE_SHIFT_M))
     pts = scatter(two_squares, SECOND_SQUARE_SPOTS, 1.0)
     in_second = int((pts[:, 0] > SQUARE_SIDE_M).sum())
     assert in_second >= SECOND_SQUARE_SPOTS // 4
@@ -659,38 +637,6 @@ def test_regression_spacing_rejects_empty_area() -> None:
         fill(shapely.Polygon(), 1.0, anchor=(0.0, 0.0))
 
 
-def test_scatter_sample_bound_counts_the_exact_multiple_cell() -> None:
-    """Bounds samples by floor(w / cell) + 1 per axis, so an exact multiple gains a cell."""
-    cell_m = 2.0
-    assert _poisson_sample_bound(_square(side=4.0), cell_m * math.sqrt(2)) == 3 * 3
-
-
-LATTICE_BOUNDS = [
-    (-0.01, -0.01, 2.01, 2.01),
-    (-0.001, -0.001, 997.9, 997.9),
-    (0.5, 0.5, 1.5, 1.5),
-    (-3.2, -7.9, 11.1, 5.05),
-    (0.0, 0.0, 3.0, 3.0),
-    (-0.01, -0.01, 166000.01, 2.01),
-]
-
-
-@pytest.mark.parametrize("pattern", ["grid", "offset", "hex"])
-@pytest.mark.parametrize("bounds", LATTICE_BOUNDS)
-def test_regression_fill_estimate_bounds_the_lattice(
-    bounds: tuple[float, ...], pattern: FillPattern
-) -> None:
-    """Estimates at least the rows times columns that the lattice builder generates."""
-    _, rows, cols = _lattice_axes(bounds, 1.0, pattern)
-    assert _lattice_estimate(bounds, 1.0, pattern) >= len(rows) * len(cols)
-
-
-def test_regression_fill_refuses_a_lattice_just_over_the_cap() -> None:
-    """Refuses bounds whose lattice has 1,162,049 points, over the cap of 1,000,000."""
-    with pytest.raises(SpacingError):
-        _require_lattice_size((-0.01, -0.01, 166000.01, 2.01), 1.0, "grid")
-
-
 NON_FINITE_PARAMETER = [math.nan, math.inf, -math.inf]
 SCATTER_DEADLINE_S = 10
 FIELD_LENGTH_M = 109.7
@@ -739,7 +685,6 @@ def test_regression_block_rejects_nan_facing() -> None:
         block((0.0, 0.0), 2, 2, 1.0, facing=math.nan)
 
 
-@defect("UP-9.1-72")
 @pytest.mark.slow
 @pytest.mark.timing
 @fails_after(SCATTER_DEADLINE_S)

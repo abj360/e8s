@@ -79,6 +79,13 @@ LANE_G_FLIPS = {
     "geo.offset_closed_ring_outward": "UP-9.1-15",
     "geo.svg_outline_degenerate_span": "UP-9.1-37",
     "geo.svg_outline_data_d": "UP-9.1-38",
+    "geo.space_along_closed_later_start": "UP-9.1-29",
+    "geo.space_along_end_before_start": "UP-9.1-30",
+    "geo.space_along_end_past_length": "UP-9.1-31",
+    "geo.space_by_interval_closed_seam": "UP-9.1-26",
+    "geo.space_with_gaps_closed": "UP-9.1-27",
+    "geo.scatter_two_squares": "UP-9.1-32",
+    "geo.scatter_two_discs": "UP-E-04",
 }
 
 

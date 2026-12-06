@@ -7,6 +7,7 @@
 //! Contains:
 //!     SeedSequence: the mixed entropy pool of one seed
 //!     SeedSequence::from_seed(): hashes a seed into the pool
+//!     SeedSequence::from_words(): hashes a seed given as 32-bit words into the pool
 //!     SeedSequence::generate_state_u64(): draws 64-bit words of starting state from the pool
 
 const INIT_A: u32 = 0x43b0_d7e5;
@@ -58,7 +59,13 @@ impl SeedSequence {
     /// Hashes a seed into the entropy pool, as numpy's `SeedSequence(seed)` does.
     #[must_use]
     pub fn from_seed(seed: u64) -> Self {
-        let entropy = entropy_words(seed);
+        Self::from_words(&entropy_words(seed))
+    }
+
+    /// Hashes a seed of any size, given as its 32-bit words least significant first (zero as
+    /// one zero word), into the entropy pool, as numpy's `SeedSequence(seed)` does.
+    #[must_use]
+    pub fn from_words(entropy: &[u32]) -> Self {
         let mut hash_const = INIT_A;
         let mut pool = [0_u32; POOL_SIZE];
         for (index, slot) in pool.iter_mut().enumerate() {

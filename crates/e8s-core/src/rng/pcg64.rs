@@ -6,6 +6,7 @@
 //! Contains:
 //!     Pcg64: a PCG64 generator and its pending 32-bit half-word
 //!     Pcg64::from_seed(): seeds the generator as `PCG64(SeedSequence(seed))` does
+//!     Pcg64::from_seed_words(): seeds it from a seed of any size given as 32-bit words
 //!     Pcg64::next_u64(): draws 64 random bits
 //!     Pcg64::next_u32(): draws 32 random bits, using the kept half of a 64-bit draw first
 //!     Pcg64::random(): draws a float in [0, 1) as `Generator.random()` does
@@ -39,7 +40,18 @@ impl Pcg64 {
     /// The seed sequence's first two words seed the state and the last two the stream.
     #[must_use]
     pub fn from_seed(seed: u64) -> Self {
-        let words = SeedSequence::from_seed(seed).generate_state_u64(STATE_WORDS);
+        Self::seeded(&SeedSequence::from_seed(seed))
+    }
+
+    /// Seeds a generator from a seed of any size, given as its 32-bit words least significant
+    /// first, as numpy's `PCG64(SeedSequence(seed))` does for a Python int that large.
+    #[must_use]
+    pub fn from_seed_words(words: &[u32]) -> Self {
+        Self::seeded(&SeedSequence::from_words(words))
+    }
+
+    fn seeded(sequence: &SeedSequence) -> Self {
+        let words = sequence.generate_state_u64(STATE_WORDS);
         let joined = |high: usize, low: usize| {
             words
                 .get(high)
@@ -191,6 +203,22 @@ mod tests {
             (seeded.random(), seeded.random()),
             (0.773_956_048_555_963_3, 0.438_878_439_752_052_3)
         );
+    }
+
+    #[test]
+    fn seeds_past_64_bits_draw_numpys_stream() {
+        // numpy: np.random.PCG64(2**70).random_raw(2) and PCG64(2**200 + 5).random_raw(2)
+        let mut wide = Pcg64::from_seed_words(&[0, 0, 64]);
+        assert_eq!(
+            (wide.next_u64(), wide.next_u64()),
+            (0x8af7_9fb2_a29e_6055, 0xeee0_7c98_c30e_bfef)
+        );
+        let mut longer = Pcg64::from_seed_words(&[5, 0, 0, 0, 0, 0, 256]);
+        assert_eq!(
+            (longer.next_u64(), longer.next_u64()),
+            (0x7b59_46ab_989d_4273, 0x83b7_ac00_b24c_75de)
+        );
+        assert_eq!(Pcg64::from_seed_words(&[3]), Pcg64::from_seed(3));
     }
 
     #[test]
