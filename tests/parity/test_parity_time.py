@@ -42,6 +42,7 @@ VALUE_KEYS = ("val:seconds", "val:tempo")
 STEADY_ROUND_TRIP = "val:counts_back_steady"
 FLAT_MODES = {"counts": 0.0, "seconds": 1.0, "cues": 2.0}
 WASM_TARGET = "wasm32-unknown-unknown"
+WASM_MANIFEST = "crates/e8s-wasm/Cargo.toml"
 WASM_PROFILE = "dist"
 WASM_FILE = "e8s_wasm.wasm"
 GLUE_FILE = "e8s_wasm.js"
@@ -193,9 +194,12 @@ def wasm_glue(out: Path) -> Path:
         glue: The path of the glue's CommonJS module.
     """
     assert WASM_BINDGEN.is_file(), f"E: {WASM_BINDGEN} is missing; run `nox -s parity -- time`"
-    build = ["cargo", "build", "-p", "e8s-wasm", "--target", WASM_TARGET, "--profile"]
+    manifest = ["--manifest-path", WASM_MANIFEST]
+    build = ["cargo", "build", *manifest, "--target", WASM_TARGET, "--profile"]
     _run([*build, WASM_PROFILE, "--locked"])
-    metadata = json.loads(_run(["cargo", "metadata", "--format-version", "1", "--no-deps"]))
+    metadata = json.loads(
+        _run(["cargo", "metadata", *manifest, "--format-version", "1", "--no-deps"])
+    )
     wasm = Path(metadata["target_directory"]) / WASM_TARGET / WASM_PROFILE / WASM_FILE
     _run([str(WASM_BINDGEN), "--target", "nodejs", "--out-dir", str(out), str(wasm)])
     return out / GLUE_FILE

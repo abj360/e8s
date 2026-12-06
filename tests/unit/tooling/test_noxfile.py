@@ -236,13 +236,26 @@ FMA_STEP = "_check_no_fma"
 FMA_CHECK_SCRIPT = "FMA_CHECK_SCRIPT"
 RUST_SESSION_RUNS = [
     ["cargo", "fmt", "--all", "--check"],
+    ["cargo", "fmt", "--all", "--check", "--manifest-path", "crates/e8s-wasm/Cargo.toml"],
     ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"],
+    [
+        "cargo",
+        "clippy",
+        "--manifest-path",
+        "crates/e8s-wasm/Cargo.toml",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings",
+    ],
     ["cargo", "test", "--workspace", "--locked"],
+    ["cargo", "test", "--manifest-path", "crates/e8s-wasm/Cargo.toml", "--locked"],
     [
         "cargo",
         "build",
-        "-p",
-        "e8s-wasm",
+        "--manifest-path",
+        "crates/e8s-wasm/Cargo.toml",
         "--target",
         "wasm32-unknown-unknown",
         "--profile",
@@ -250,6 +263,13 @@ RUST_SESSION_RUNS = [
         "--locked",
     ],
     ["_cargo_tool(CARGO_DENY)", "--locked", "check"],
+    [
+        "_cargo_tool(CARGO_DENY)",
+        "--manifest-path",
+        "crates/e8s-wasm/Cargo.toml",
+        "--locked",
+        "check",
+    ],
     ["cargo", "fetch", "--locked", "--manifest-path", "fuzz/Cargo.toml"],
     [
         "_cargo_tool(CARGO_DENY)",
