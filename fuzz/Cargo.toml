@@ -1,6 +1,7 @@
 # cargo-fuzz targets for every parser of the core, built with the dated nightly that noxfile.py
 # pins in FUZZ_TOOLCHAIN. The crate stays out of the workspace: the nightly-only build and
-# libfuzzer-sys never reach the stable gates, the wheel or its notices.
+# libfuzzer-sys never reach the stable gates, the wheel or its notices. The empty workspace table
+# makes it its own root, so a Cargo workspace above a nested checkout never claims it.
 [package]
 name = "e8s-fuzz"
 version = "0.0.0"
@@ -66,3 +67,5 @@ path = "fuzz_targets/timeline.rs"
 test = false
 doc = false
 bench = false
+
+[workspace]

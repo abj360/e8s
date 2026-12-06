@@ -582,7 +582,7 @@ def in_region(set_: Set, shape: RegionLike) -> Selection:
     placed = _on_field(set_)
     if not placed:
         return Selection(ids=(), description="region")
-    inside = shapely.covers(area, shapely.points([p.point for p in placed]))
+    inside = np.asarray(shapely.covers(area, shapely.points([p.point for p in placed])), dtype=bool)
     return Selection(
         ids=tuple(p.entity for p, hit in zip(placed, inside, strict=True) if hit),
         description="region",

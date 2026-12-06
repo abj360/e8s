@@ -7,6 +7,7 @@
 //!     Curve.chord_error(): returns the largest gap between a piece and its chord at 3 probes
 //!     Curve.to_polyline(): returns vertices from start to end within a chord tolerance
 
+use super::alloc::{collect, push, reserve, vec_for};
 use super::curve::{Curve, Shape};
 use super::errors::{non_finite, require_geometry_size};
 use super::numeric::{Point, is_finite_point, linspace, norm, unique_sorted};
@@ -20,6 +21,8 @@ pub const MAX_SUBDIVISION_DEPTH: u32 = 24;
 pub const POLYLINE_HINT: &str = "pass a larger tol";
 const POLYLINE_WHAT: &str = "polyline points";
 const OPERATION: &str = "to_polyline";
+const STATIONS_WHAT: &str = "polyline stations";
+const BREAKS_WHAT: &str = "break arc lengths";
 
 impl Curve {
     /// Returns the largest distance, at a quarter, half and three quarters of the arc lengths
@@ -74,13 +77,14 @@ impl Curve {
             ));
         }
         if let Shape::Polyline { vertices, .. } = &self.shape {
-            return Ok(vertices.clone());
+            return collect(vertices.iter().copied(), POLYLINE_WHAT);
         }
         let length = self.require_finite_length(OPERATION)?;
-        let mut breaks = self.breaks();
+        let mut breaks = self.breaks()?;
+        reserve(&mut breaks, 2, BREAKS_WHAT)?;
         breaks.extend([0.0, length]);
         let breaks = unique_sorted(breaks);
-        let mut stations = Vec::new();
+        let mut stations = vec_for(1, STATIONS_WHAT)?;
         stations.extend(breaks.first().copied());
         for span in breaks.windows(2) {
             let edges = linspace(span[0], span[1], INITIAL_SPLITS + 1);
@@ -90,7 +94,7 @@ impl Curve {
                 }
             }
         }
-        let vertices: Vec<Point> = stations.into_iter().map(|s| self.point(s)).collect();
+        let vertices = collect(stations.iter().map(|s| self.point(*s)), POLYLINE_WHAT)?;
         if vertices.iter().all(|vertex| is_finite_point(*vertex)) {
             Ok(vertices)
         } else {
@@ -118,7 +122,7 @@ impl Curve {
                 return Err(non_finite(self.kind.name(), OPERATION));
             }
             if error <= tol {
-                stations.push(hi);
+                push(stations, hi, STATIONS_WHAT)?;
                 let count = i64::try_from(stations.len()).unwrap_or(i64::MAX);
                 require_geometry_size(count, cap, POLYLINE_WHAT, Some(POLYLINE_HINT))?;
                 continue;
@@ -127,6 +131,23 @@ impl Curve {
             pending.push((mid, hi, depth + 1));
             pending.push((lo, mid, depth + 1));
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::alloc::TEST_LIMIT_BYTES;
+    use super::*;
+
+    #[test]
+    fn stations_past_the_test_limit_are_refused_with_out_of_memory() -> CoreResult<()> {
+        let circle = Curve::circle([0.0, 0.0], 1.0, 0.0, true)?;
+        let Err(err) = circle.to_polyline(1e-12, i64::MAX) else {
+            unreachable!("more than {TEST_LIMIT_BYTES} bytes of stations were kept");
+        };
+        assert!(err.is_out_of_memory(), "{err}");
+        assert!(err.message().contains(STATIONS_WHAT), "{err}");
         Ok(())
     }
 }

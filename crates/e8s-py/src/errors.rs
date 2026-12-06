@@ -4,7 +4,8 @@
 //!     PANIC_HINT: the hint of every CORE_PANIC error
 //!     PANIC_DETAIL_CHARS: caps the panic payload a CORE_PANIC message repeats
 //!     guard(): runs one core call, raising its error, or a panic it caught, as an e8s exception
-//!     to_py_err(): builds the e8s exception a core error names
+//!     to_py_err(): builds the e8s exception a core error names, or MemoryError for a refused
+//!         allocation
 //!     loaded(): finds a loaded module by its current entry in `sys.modules`
 //!     py_int(): builds a Python int from decimal digits
 //!     add_probes(): adds the private boundary hook `_finite_probe` to a module
@@ -16,6 +17,7 @@ use std::panic::{self, PanicHookInfo, UnwindSafe};
 use std::sync::{Mutex, Once};
 
 use e8s_core::base::{ContextValue, CoreError, CoreResult, ErrorCode, ErrorKind, require_finite};
+use pyo3::exceptions::PyMemoryError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
@@ -48,9 +50,10 @@ static NAMES: Mutex<Option<HashMap<&'static str, Py<PyString>>>> = Mutex::new(No
 /// Runs one core call and raises its error, or a panic it caught, as an e8s exception.
 ///
 /// A `CoreError` becomes the class its kind names, with the same code, message, context and
-/// hint. An unwinding panic becomes `E8sError` with code `CORE_PANIC`, context
-/// `{"function": name}` and `PANIC_HINT`, never `PanicException`. The panic's message and
-/// location go into the error's message instead of onto stderr.
+/// hint; an out-of-memory error becomes MemoryError. An unwinding panic becomes `E8sError`
+/// with code `CORE_PANIC`, context `{"function": name}` and `PANIC_HINT`, never
+/// `PanicException`. The panic's message and location go into the error's message instead of
+/// onto stderr.
 ///
 /// # Errors
 ///
@@ -66,10 +69,14 @@ pub fn guard<T>(name: &'static str, f: impl FnOnce() -> CoreResult<T> + UnwindSa
         .map_err(|err| Python::attach(|py| to_py_err(py, &err)))
 }
 
-/// Builds the e8s exception a core error names, with the same code, message, context and hint.
+/// Builds the e8s exception a core error names, with the same code, message, context and hint;
+/// an out-of-memory error becomes MemoryError with its message, importing nothing.
 ///
 /// Returns the import or construction error instead when the exception cannot be built.
 pub fn to_py_err(py: Python<'_>, err: &CoreError) -> PyErr {
+    if err.is_out_of_memory() {
+        return PyMemoryError::new_err(err.message().to_owned());
+    }
     build_exception(py, err).unwrap_or_else(|failure| failure)
 }
 

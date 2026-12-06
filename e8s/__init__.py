@@ -40,6 +40,16 @@ if TYPE_CHECKING:
         format_number,
         require_size,
     )
+    from e8s._core.time import (
+        count_to_measure,
+        count_to_seconds,
+        describe_count,
+        measure_to_count,
+        seconds_per_count,
+        seconds_to_count,
+        tempo_at,
+        validate_timeline,
+    )
     from e8s.cast.models import (
         Cast,
         Group,
@@ -807,17 +817,6 @@ if TYPE_CHECKING:
         Workspace,
         open_workspace,
     )
-    from e8s.time.clock import (
-        count_to_seconds,
-        describe_count,
-        seconds_per_count,
-        seconds_to_count,
-        tempo_at,
-    )
-    from e8s.time.measures import (
-        count_to_measure,
-        measure_to_count,
-    )
     from e8s.time.models import (
         AudioTrack,
         Cue,
@@ -850,9 +849,6 @@ if TYPE_CHECKING:
         set_measures,
         set_sync,
         to_json,
-    )
-    from e8s.time.validate import (
-        validate_timeline,
     )
 
 _EXPORTS: dict[str, tuple[str, str]] = {
@@ -1157,8 +1153,8 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "convert": ("e8s.core.units", "convert"),
     "coordinate_table": ("e8s.choreo.read", "coordinate_table"),
     "cost_matrix": ("e8s.choreo.match", "cost_matrix"),
-    "count_to_measure": ("e8s.time.measures", "count_to_measure"),
-    "count_to_seconds": ("e8s.time.clock", "count_to_seconds"),
+    "count_to_measure": ("e8s._core.time", "count_to_measure"),
+    "count_to_seconds": ("e8s._core.time", "count_to_seconds"),
     "counter_march": ("e8s.choreo.routes", "counter_march"),
     "counts_from_markers": ("e8s.time.timeline", "counts_from_markers"),
     "coverage": ("e8s.choreo.set_analysis", "coverage"),
@@ -1176,7 +1172,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "delay": ("e8s.choreo.paths", "delay"),
     "delete_spots": ("e8s.cast.spots", "delete_spots"),
     "density_map": ("e8s.choreo.set_analysis", "density_map"),
-    "describe_count": ("e8s.time.clock", "describe_count"),
+    "describe_count": ("e8s._core.time", "describe_count"),
     "describe_transition": ("e8s.choreo.read", "describe_transition"),
     "detect_form": ("e8s.choreo.form_fit", "detect_form"),
     "diff_paths": ("e8s.show.history", "diff_paths"),
@@ -1275,7 +1271,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "marker_to_count": ("e8s.time.timeline", "marker_to_count"),
     "match": ("e8s.choreo.match", "match"),
     "match_by_order": ("e8s.choreo.match", "match_by_order"),
-    "measure_to_count": ("e8s.time.measures", "measure_to_count"),
+    "measure_to_count": ("e8s._core.time", "measure_to_count"),
     "merge": ("e8s.show.merge", "merge"),
     "merge_forms": ("e8s.choreo.form_ops", "merge_forms"),
     "migrate_documents": ("e8s.show.documents", "migrate_documents"),
@@ -1367,8 +1363,8 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "scatter": ("e8s.geo.spacing", "scatter"),
     "scatter_form": ("e8s.choreo.forms", "scatter_form"),
     "schema_path": ("e8s.core.resources", "schema_path"),
-    "seconds_per_count": ("e8s.time.clock", "seconds_per_count"),
-    "seconds_to_count": ("e8s.time.clock", "seconds_to_count"),
+    "seconds_per_count": ("e8s._core.time", "seconds_per_count"),
+    "seconds_to_count": ("e8s._core.time", "seconds_to_count"),
     "seeded_rng": ("e8s.core.util", "seeded_rng"),
     "select": ("e8s.cast.select", "select"),
     "selection": ("e8s.show.collab", "selection"),
@@ -1422,7 +1418,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "symmetry_error": ("e8s.choreo.set_measure", "symmetry_error"),
     "symmetry_score": ("e8s.choreo.set_analysis", "symmetry_score"),
     "template_ref": ("e8s.sheet.surfaces", "template_ref"),
-    "tempo_at": ("e8s.time.clock", "tempo_at"),
+    "tempo_at": ("e8s._core.time", "tempo_at"),
     "text_form": ("e8s.choreo.forms", "text_form"),
     "text_outline": ("e8s.geo.shapes", "text_outline"),
     "text_report": ("e8s.choreo.form_text", "text_report"),
@@ -1448,7 +1444,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "validate_paths": ("e8s.show.validate", "validate_paths"),
     "validate_set": ("e8s.show.validate", "validate_set"),
     "validate_show": ("e8s.show.validate", "validate_show"),
-    "validate_timeline": ("e8s.time.validate", "validate_timeline"),
+    "validate_timeline": ("e8s._core.time", "validate_timeline"),
     "vector_facing": ("e8s.core.units", "vector_facing"),
     "walkable": ("e8s.sheet.bounds", "walkable"),
     "weave": ("e8s.choreo.motion", "weave"),

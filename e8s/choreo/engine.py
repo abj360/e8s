@@ -32,6 +32,7 @@ from collections.abc import Iterable, Iterator, Sequence
 
 import numpy as np
 
+from e8s._core.time import count_to_seconds, seconds_to_count
 from e8s.cast.select import select
 from e8s.choreo.engine_compile import DEFAULT_SEGMENT_TOL as DEFAULT_SEGMENT_TOL
 from e8s.choreo.engine_compile import (
@@ -62,7 +63,6 @@ from e8s.core.validation import require_finite
 from e8s.geo.curves import Polyline
 from e8s.geo.models import SpeedStats
 from e8s.show.models import Show
-from e8s.time.clock import count_to_seconds, seconds_to_count
 
 DEFAULT_CURVE_TOL = 0.01
 VELOCITY_STEP = 1e-4

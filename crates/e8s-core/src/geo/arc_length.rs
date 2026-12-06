@@ -46,7 +46,7 @@ impl Table {
         require_table_size(samples)?;
         let t = linspace(0.0, 1.0, usize::try_from(samples).unwrap_or_default());
         let points: Vec<_> = t.iter().map(|&at| native.evaluate(at)).collect();
-        let s = cumulative(&points);
+        let s = cumulative(&points)?;
         Ok(Self { t, s })
     }
 

@@ -28,9 +28,9 @@ import math
 import pytest
 from pydantic import ValidationError as PydanticValidationError
 
+from e8s._core.time import count_to_measure, measure_to_count
 from e8s.core.errors import E8sError, TimelineError, TimeRangeError
 from e8s.core.util import approx_equal
-from e8s.time.measures import count_to_measure, measure_to_count
 from e8s.time.models import MeasureLabel, MeasureSetting, Timeline, TimelineMode
 from e8s.time.timeline import new_timeline, set_measures
 

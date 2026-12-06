@@ -18,6 +18,7 @@ from functools import cache
 import numpy as np
 
 import e8s
+from e8s._core.time import count_to_measure
 from e8s.cast.spots import rename_spots
 from e8s.choreo.avoid import min_gaps
 from e8s.choreo.engine import PathEngine
@@ -123,7 +124,6 @@ from e8s.show.storage_models import (
     UpgradeReport,
 )
 from e8s.show.workspace import open_workspace
-from e8s.time.measures import count_to_measure
 from e8s.time.models import AudioTrack, Cue, Hold, Marker, MeasureSetting
 from e8s.time.timeline import set_measures
 from tests.fixtures.generators import seeded_show
