@@ -4,10 +4,11 @@
 geo_spacing.py --- parity cases for spacing along curves, area fills, blocks, rings, Bridson
 scatter and the picks that thin it
 
-Bridson's samples are compared point for point for seeds 0 to 99: every sample a seed keeps,
+Bridson's samples are compared sample by sample for seeds 0 to 99: every sample a seed keeps,
 in the order it was kept, found by asking scatter for more spots than fit and then for exactly
-as many as the error names. Positions differ only in the last bits of sin and cos (the
-platform's libm against the core's), far inside the 1e-9 m gate, and the counts are discrete.
+as many as the error names. Counts and every keep or drop decision are identical; positions
+differ only in the last bits of sin and cos (the platform's libm against the core's), at most
+3.55e-15 m, far inside the 1e-9 m gate.
 Fills that keep the n spots nearest the anchor turn by 0 degrees only: a turned lattice breaks
 exact distance ties by last bits, which differ between BLAS kernels even in v0.4.0.
 
