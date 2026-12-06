@@ -5,18 +5,21 @@
 //! coordinates as given, so repeated points change nothing; a signed area takes its sign from
 //! the exact turn at the ring's lowest vertex, as Shapely's `is_ccw` does for simple rings.
 //! Locating a point counts the ring's crossings of a ray toward +x with exact orientations, so a
-//! point on an edge or a vertex is on the boundary, as GEOS `covers` treats it.
+//! point on an edge or a vertex is on the boundary, as GEOS `covers` treats it. A point beyond
+//! a ring's box is outside before any edge is tested, as in GEOS.
 //!
 //! Contains:
 //!     Envelope: the bounding box of a ring
 //!     Ring: a ring's vertices without consecutive repeats, closed once
 //!     Ring::from_coords(): cleans a ring's coordinates, refusing NaN
+//!     Envelope::of_points(): returns the box of a run of points
 //!     Ring::vertex_count(), vertex(), segment(), neighbours(), envelope(): read the cleaned ring
 //!     Location: where a point lies against an area: inside, on the boundary or outside
 //!     ring_signed_area(): returns a ring's area, positive when it runs counter-clockwise
 //!     polygon_area(): returns a polygon's area: its shell's less its holes'
 //!     closed_at(), closed_len(): read a ring's coordinates as closed back to the first
 //!     locate_in_ring(): tells where a point lies against the area a ring encloses
+//!     locate_in_boxed_ring(): does so given the ring's box, outside for a point beyond it
 //!     parity(): turns a count of ray crossings into inside or outside
 //!     ray_step(): steps the ray-crossing count over one edge
 //!     locate_in_polygon(): tells where a point lies against a polygon with holes
@@ -68,6 +71,12 @@ impl Envelope {
     #[must_use]
     pub fn of_segment(a: Point, b: Point) -> Self {
         Self::EMPTY.with(a).with(b)
+    }
+
+    /// Returns the box of a run of points; empty when there are none.
+    #[must_use]
+    pub fn of_points(points: &[Point]) -> Self {
+        points.iter().fold(Self::EMPTY, |acc, p| acc.with(*p))
     }
 
     /// Returns the smallest box holding both boxes.
@@ -159,9 +168,7 @@ impl Ring {
     /// Returns the box of the vertices.
     #[must_use]
     pub fn envelope(&self) -> Envelope {
-        self.points
-            .iter()
-            .fold(Envelope::EMPTY, |acc, p| acc.with(*p))
+        Envelope::of_points(&self.points)
     }
 
     /// Returns how many distinct vertices, and so segments, the ring has.
@@ -292,6 +299,18 @@ pub enum Location {
 /// first point; repeated points are harmless.
 #[must_use]
 pub fn locate_in_ring(p: Point, coords: &[Point]) -> Location {
+    locate_in_boxed_ring(p, coords, &Envelope::of_points(coords))
+}
+
+/// Tells where `p` lies against the area a ring encloses, given the ring's box: a point beyond
+/// the box is outside before any edge is tested. Orientation products underflow to zero for
+/// sides under about 1e-154 m, which would put such a point on an edge it does not touch; GEOS
+/// tests each ring's box first too.
+#[must_use]
+pub fn locate_in_boxed_ring(p: Point, coords: &[Point], envelope: &Envelope) -> Location {
+    if !envelope.holds(p) {
+        return Location::Exterior;
+    }
     let n = closed_len(coords);
     let mut crossings = 0_usize;
     for i in 0..n.saturating_sub(1) {
