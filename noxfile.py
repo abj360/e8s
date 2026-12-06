@@ -80,6 +80,9 @@ LOCKED_BUILD = {"MATURIN_PEP517_ARGS": "--locked"}
 # Release wheels use the dist profile. A `build-args` config setting would replace these
 # arguments, dropping --locked, so the profile goes here too.
 DIST_BUILD = {"MATURIN_PEP517_ARGS": "--locked --profile dist"}
+# maturin, the build backend, installs only at the hashes this file pins, as the wheels workflow
+# installs it.
+MATURIN_CONSTRAINTS = "scripts/maturin_build.txt"
 WHEEL_TEST_PYTHONS = ("3.13", "3.14")
 # The tests of the packages the compiled core takes over; the parity harness needs the source.
 PORTED_TESTS = (
@@ -396,6 +399,8 @@ def _build_wheel(session: nox.Session, work: Path) -> Path:
 def _build_wheel_from_sdist(session: nox.Session, work: Path) -> Path:
     """Builds the sdist, then a wheel from that sdist with the dist profile, as releases are.
 
+    Both builds install maturin only at the hashes MATURIN_CONSTRAINTS pins.
+
     Args:
         session: The running nox session.
         work: The session's scratch folder.
@@ -405,10 +410,21 @@ def _build_wheel_from_sdist(session: nox.Session, work: Path) -> Path:
     """
     dist = work / "dist"
     shutil.rmtree(dist, ignore_errors=True)
-    session.run("uv", "build", "--sdist", "--out-dir", str(dist), external=True, env=LOCKED_BUILD)
+    hashed = ("--build-constraints", MATURIN_CONSTRAINTS, "--require-hashes")
+    session.run(
+        "uv", "build", "--sdist", *hashed, "--out-dir", str(dist), external=True, env=LOCKED_BUILD
+    )
     sdist = _only_file(session, dist, "*.tar.gz")
     session.run(
-        "uv", "build", "--wheel", "--out-dir", str(dist), str(sdist), external=True, env=DIST_BUILD
+        "uv",
+        "build",
+        "--wheel",
+        *hashed,
+        "--out-dir",
+        str(dist),
+        str(sdist),
+        external=True,
+        env=DIST_BUILD,
     )
     return _only_file(session, dist, "*.whl")
 

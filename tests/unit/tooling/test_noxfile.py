@@ -317,9 +317,10 @@ PORTED_TESTS = (
 )
 DIST_BUILD = {BUILD_ARGS: "--locked --profile dist"}
 SDIST_THEN_WHEEL = [
-    ["uv", "build", "--sdist", "--out-dir", "str(dist)"],
-    ["uv", "build", "--wheel", "--out-dir", "str(dist)", "str(sdist)"],
+    ["uv", "build", "--sdist", "*hashed", "--out-dir", "str(dist)"],
+    ["uv", "build", "--wheel", "*hashed", "--out-dir", "str(dist)", "str(sdist)"],
 ]
+HASHED_MATURIN_SOURCE = 'hashed = ("--build-constraints", MATURIN_CONSTRAINTS, "--require-hashes")'
 PORTED_TEST_RUN = ["str(python)", "-P", "-m", "pytest", "*PORTED_TESTS", "*session.posargs"]
 SAVE_ON_MAIN_ONLY = re.compile(
     r"^\s+save-if: \$\{\{ github\.ref == 'refs/heads/main' \}\}$", re.MULTILINE
@@ -1211,6 +1212,8 @@ def test_wheels_session_tests_the_wheel_on_313_and_314() -> None:
     assert module_literal(source, "PORTED_TESTS") == PORTED_TESTS
     assert module_literal(source, "DIST_BUILD") == DIST_BUILD
     assert session_runs(source, WHEEL_FROM_SDIST) == SDIST_THEN_WHEEL
+    assert module_constant(source, "MATURIN_CONSTRAINTS") == MATURIN_CONSTRAINTS
+    assert HASHED_MATURIN_SOURCE in source
     assert uv_build_envs(source, WHEEL_FROM_SDIST) == [LOCKED_BUILD, "DIST_BUILD"]
     assert WHEEL_FROM_SDIST in session_names(source, WHEELS_SESSION)
     assert "WHEEL_TEST_PYTHONS" in session_names(source, WHEELS_SESSION)
