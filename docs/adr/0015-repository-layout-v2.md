@@ -1176,7 +1176,7 @@ check stops a worker at the first wrong mark), and none after the fix.
 the encode seed, which encodes every document to learn whether the stored tree is exactly the show's
 encoding; the rest was the decode, more than half of it model validation in the choreography models.
 
-- **Seed by digest, else by held bytes.** The seed compared each group's encoding with the stored
+- **Seed by held bytes, else by digest.** The seed compared each group's encoding with the stored
   bytes, looked up again through the workspace's blob cache. Past that cache's 64 MiB, at 300 x
   1,000, it re-read and re-hashed about 4,000 blobs: 10,006 blob reads for 6,004 documents.
   Comparing the digest of each encoding with the tree's digest instead fixed that, but hashing every
