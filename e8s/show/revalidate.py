@@ -1,10 +1,11 @@
 """
 revalidate.py --- revalidates an edited show, rechecking only what the edit can have changed
 
-`revalidate(previous, before, after)` returns exactly `validate_show(after)` (no sheet store, no
-comments), issue for issue and in the same order, when `previous` is `validate_show(before)` run
-the same way. The edit is read from `changes(before, after)`; each previous issue is matched to
-the stored item it names in `context["item"]`. Issues of items the edit cannot reach are kept.
+`revalidate(previous, before, after, motions=m)` returns exactly `validate_show(after, motions=m)`
+(no sheet store, no comments), issue for issue and in the same order, when `previous` is
+`validate_show(before, motions=m)` run the same way. The edit is read from
+`changes(before, after)`; each previous issue is matched to the stored item it names in
+`context["item"]`. Issues of items the edit cannot reach are kept.
 A check is rerun when any item it reads changed, not only the item it reports: a set's checks
 when its placements or the forms it lists or stamps change, a form's member check when its
 set's placements change, a pin when the placements, forms or rows it covers change, facing
@@ -30,6 +31,7 @@ from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from e8s.choreo.models import Set
+from e8s.choreo.motion import DEFAULT_MOTIONS, MotionRegistry
 from e8s.core.errors import E8sError
 from e8s.core.ids import FormId, TransitionId
 from e8s.core.validation import ValidationIssue, ValidationReport
@@ -139,6 +141,7 @@ class _Run:
         forms: Keys of forms whose reference checks rerun.
         pinned_sets: Keys of sets whose set pins rerun.
         moved: Spots with a changed placement in any set.
+        motions: The custom motions that paths compile with.
     """
 
     before: Show
@@ -150,6 +153,7 @@ class _Run:
     forms: frozenset[str]
     pinned_sets: frozenset[str]
     moved: frozenset[str]
+    motions: MotionRegistry
 
     def previous(self, bucket: str, unit: Hashable) -> Sequence[ValidationIssue]:
         """Returns the previous issues of one unit."""
@@ -173,7 +177,7 @@ def _referring_sets(kept: Mapping[str, Kept], forms: frozenset[str]) -> set[str]
     }
 
 
-def _run(previous: ValidationReport, before: Show, after: Show) -> _Run:
+def _run(previous: ValidationReport, before: Show, after: Show, motions: MotionRegistry) -> _Run:
     """Reads the edit and the previous report into the units each check reruns.
 
     Sets rerun when their placements or form list changed, when they own a changed form, or
@@ -184,6 +188,7 @@ def _run(previous: ValidationReport, before: Show, after: Show) -> _Run:
         previous: validate_show's report of `before`.
         before: The show before the edit.
         after: The edited show.
+        motions: The custom motions that paths compile with.
 
     Returns:
         run: Both shows, the kept issues by bucket and unit, and the units to recheck.
@@ -208,6 +213,7 @@ def _run(previous: ValidationReport, before: Show, after: Show) -> _Run:
         forms=touched.forms | {k for k, form in after.forms.items() if form.set in edited_ids},
         pinned_sets=frozenset(edited | owners),
         moved=frozenset(spot for spots in touched.placements.values() for spot in spots),
+        motions=motions,
     )
 
 
@@ -250,7 +256,8 @@ def _recompiled(run: _Run, tid: TransitionId, spots: frozenset[str]) -> list[Val
     old = _by_spot(kept[len(head) :])
     spec = run.after.transition(tid)
     cast = run.after.cast.ids()
-    new = _by_spot(compile_issues(run.after, spec, [spot for spot in cast if spot in spots]))
+    recompiled = [spot for spot in cast if spot in spots]
+    new = _by_spot(compile_issues(run.after, spec, recompiled, motions=run.motions))
     compiled = [i for spot in cast for i in (new if spot in spots else old).get(spot, ())]
     return path_checks(run.after, spec) + compiled
 
@@ -283,7 +290,7 @@ def _transition_issues(run: _Run, tid: TransitionId) -> Sequence[ValidationIssue
     if skips_transition(run.after, tid, run.before):
         return []
     if whole:
-        return validate_paths(run.after, run.after.transition(tid)).issues
+        return validate_paths(run.after, run.after.transition(tid), motions=run.motions).issues
     return _recompiled(run, tid, spots)
 
 
@@ -389,10 +396,12 @@ def _placements(run: _Run) -> list[ValidationIssue]:
     return inactive + _per_set(run, FAR_OFF, far_off_issues)
 
 
-def _checks(previous: ValidationReport, before: Show, after: Show) -> ShowChecks:
+def _checks(
+    previous: ValidationReport, before: Show, after: Show, motions: MotionRegistry
+) -> ShowChecks:
     if too_long_issues(before) and not too_long_issues(after):
         raise UnboundedError
-    run = _run(previous, before, after)
+    run = _run(previous, before, after, motions)
     folders = [transition_key(run.keys, tid) for tid in after.transition_ids()]
     if len(set(folders)) < len(folders):
         raise UnboundedError
@@ -405,14 +414,21 @@ def _checks(previous: ValidationReport, before: Show, after: Show) -> ShowChecks
     )
 
 
-def revalidate(previous: ValidationReport, before: Show, after: Show) -> ValidationReport:
+def revalidate(
+    previous: ValidationReport,
+    before: Show,
+    after: Show,
+    *,
+    motions: MotionRegistry = DEFAULT_MOTIONS,
+) -> ValidationReport:
     """Returns validate_show's report for an edited show, rechecking only what the edit reached.
 
     The result equals `validate_show(after)`, order included. Issues of items the edit did not
     reach are taken from `previous`; edits that cannot be bounded by item rerun the whole check.
 
-    That holds only when `previous` is `validate_show(before)` run with no sheet store and no
-    comments; the result has no sheet dependency or comment anchor issues either. A `previous`
+    That holds only when `previous` is `validate_show(before)` run with no sheet store, no
+    comments and the same `motions`; the result has no sheet dependency or comment anchor
+    issues either. A `previous`
     from another show or another run is not detected. The one check: a transition rechecked
     spot by spot falls back to a full validation when its kept issues do not start with its
     path checks in `before`. Every other stale issue is returned as it is. Issues that name no
@@ -426,16 +442,27 @@ def revalidate(previous: ValidationReport, before: Show, after: Show) -> Validat
     >>> after = before.replace(sets=(before.sets[0], moved))
     >>> revalidate(validate_show(before), before, after) == validate_show(after)
     True
+    >>> import numpy as np
+    >>> from e8s.choreo.motion import DEFAULT_MOTIONS, register_motion
+    >>> from e8s.choreo.paths import custom_path
+    >>> glide = lambda u, start, end, params: np.linspace(start, end, len(u))
+    >>> motions = register_motion(DEFAULT_MOTIONS, "glide", glide)
+    >>> spec = custom_path(before.transition(("1", "2")), ["T1"], "glide", motions)
+    >>> gliding = before.replace(transitions=(spec,))
+    >>> revalidate(validate_show(before, motions=motions), before, gliding, motions=motions).ok
+    True
 
     Args:
-        previous: `validate_show(before)`, run with no sheet store and no comments.
+        previous: `validate_show(before, motions=motions)`, run with no sheet store and no
+            comments.
         before: The show before the edit.
         after: The show after the edit.
+        motions: The custom motions that paths compile with; the same that `previous` used.
 
     Returns:
         report: The same report `validate_show(after)` returns.
     """
     try:
-        return run_checks(after, _checks(previous, before, after))
+        return run_checks(after, _checks(previous, before, after, motions))
     except UnboundedError:
-        return validate_show(after)
+        return validate_show(after, motions=motions)

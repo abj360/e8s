@@ -24,6 +24,7 @@ from typing import NamedTuple
 
 from e8s.choreo.engine import PathEngine
 from e8s.choreo.models import Placement, Set
+from e8s.choreo.motion import DEFAULT_MOTIONS, MotionRegistry
 from e8s.choreo.path_models import TransitionSpec
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import ContinuityError, E8sError
@@ -204,31 +205,47 @@ def _compile_issue(error: E8sError, where: str, item: ItemKey) -> ValidationIssu
 
 
 def compile_issues(
-    show: Show, spec: TransitionSpec, entities: Iterable[str]
+    show: Show,
+    spec: TransitionSpec,
+    entities: Iterable[str],
+    *,
+    motions: MotionRegistry = DEFAULT_MOTIONS,
 ) -> list[ValidationIssue]:
     """Compiles each given spot's path through the engine and reports the ones that fail.
 
-    A spot not placed in both sets of the transition is skipped.
+    A spot not placed in both sets of the transition is skipped. A custom row compiles with the
+    motion `motions` holds under its name; a name it lacks is reported as UNKNOWN_REF.
 
     Args:
         show: The show the transition belongs to.
         spec: The transition's paths, stored or candidate.
         entities: The spots to compile, in report order.
+        motions: The custom motions that custom rows may name.
 
     Returns:
         issues: One issue per spot whose path does not compile, in the order given.
 
+    >>> import numpy as np
+    >>> from e8s.choreo.motion import DEFAULT_MOTIONS, register_motion
+    >>> from e8s.choreo.paths import custom_path
     >>> from e8s.examples import two_set_show
     >>> show = two_set_show()
     >>> compile_issues(show, show.transition(("1", "2")), show.cast.ids())
     []
+    >>> glide = lambda u, start, end, params: np.linspace(start, end, len(u))
+    >>> motions = register_motion(DEFAULT_MOTIONS, "glide", glide)
+    >>> spec = custom_path(show.transition(("1", "2")), ["T1"], "glide", motions)
+    >>> compile_issues(show, spec, show.cast.ids(), motions=motions)
+    []
+    >>> [str(issue.code) for issue in compile_issues(show, spec, show.cast.ids())]
+    ['UNKNOWN_REF']
     """
     trial = _with_spec(show, spec)
     where = format_tid(spec.id)
     issues = []
     a, b = trial.set(spec.id[0]), trial.set(spec.id[1])
     placed = frozenset(a.entity_ids()) & frozenset(b.entity_ids())
-    engine = PathEngine(trial, cache=False)
+    engine = PathEngine(trial, cache=False, motions=motions)
     folder = _folder(show, spec.id)
     for entity in entities:
         if entity not in placed:
@@ -276,15 +293,34 @@ def path_checks(show: Show, spec: TransitionSpec) -> list[ValidationIssue]:
     return issues
 
 
-def validate_paths(show: Show, spec: TransitionSpec) -> ValidationReport:
+def validate_paths(
+    show: Show, spec: TransitionSpec, *, motions: MotionRegistry = DEFAULT_MOTIONS
+) -> ValidationReport:
     """Checks a transition's paths: known spots, counts, windows, style params, continuity.
 
+    >>> import numpy as np
+    >>> from e8s.choreo.motion import DEFAULT_MOTIONS, register_motion
+    >>> from e8s.choreo.paths import custom_path
     >>> from e8s.examples import two_set_show
     >>> show = two_set_show()
     >>> validate_paths(show, show.transition(("1", "2"))).ok
     True
+    >>> glide = lambda u, start, end, params: np.linspace(start, end, len(u))
+    >>> motions = register_motion(DEFAULT_MOTIONS, "glide", glide)
+    >>> spec = custom_path(show.transition(("1", "2")), ["T1"], "glide", motions)
+    >>> validate_paths(show, spec, motions=motions).ok
+    True
+
+    Args:
+        show: The show the transition belongs to.
+        spec: The transition's paths, stored or candidate.
+        motions: The custom motions that custom rows may name.
+
+    Returns:
+        report: The path checks' issues, then one issue per spot whose path does not compile.
     """
-    issues = path_checks(show, spec) + compile_issues(show, spec, show.cast.ids())
+    entities = show.cast.ids()
+    issues = path_checks(show, spec) + compile_issues(show, spec, entities, motions=motions)
     return ValidationReport(issues=tuple(issues))
 
 
@@ -363,7 +399,11 @@ def skips_transition(
 
 
 def transition_issues(
-    show: Show, tid: TransitionId, *, scan: NonFiniteScan | None = None
+    show: Show,
+    tid: TransitionId,
+    *,
+    scan: NonFiniteScan | None = None,
+    motions: MotionRegistry = DEFAULT_MOTIONS,
 ) -> list[ValidationIssue]:
     """Checks one consecutive transition's paths as validate_show does.
 
@@ -376,13 +416,14 @@ def transition_issues(
         show: The show the transition belongs to.
         tid: One of the show's consecutive transitions.
         scan: A scan shared with other searches of the same show; a fresh one by default.
+        motions: The custom motions that custom rows may name.
 
     Returns:
         issues: The paths' issues; none when skips_transition says the paths go unchecked.
     """
     if skips_transition(show, tid, scan=scan):
         return []
-    return list(validate_paths(show, show.transition(tid)).issues)
+    return list(validate_paths(show, show.transition(tid), motions=motions).issues)
 
 
 class ShowChecks(NamedTuple):
@@ -406,18 +447,25 @@ class ShowChecks(NamedTuple):
     placements: Callable[[], Sequence[ValidationIssue]]
 
 
-def whole_show_checks(show: Show) -> ShowChecks:
+def whole_show_checks(show: Show, *, motions: MotionRegistry = DEFAULT_MOTIONS) -> ShowChecks:
     """Returns the checks that read the whole show, as validate_show runs them.
 
     >>> from e8s.examples import two_set_show
     >>> show = two_set_show()
     >>> list(whole_show_checks(show).set_issues(show.sets[0]))
     []
+
+    Args:
+        show: The show to check.
+        motions: The custom motions that custom rows may name.
+
+    Returns:
+        checks: The per-set, per-transition and per-area checks of the whole show.
     """
     scan = NonFiniteScan()
     return ShowChecks(
         set_issues=lambda candidate: validate_set(show, candidate).issues,
-        transition_issues=lambda tid: transition_issues(show, tid, scan=scan),
+        transition_issues=lambda tid: transition_issues(show, tid, scan=scan, motions=motions),
         non_finite=lambda: non_finite_issues(show, scan=scan),
         references=lambda: reference_issues(show),
         placements=lambda: placement_issues(show),
@@ -461,25 +509,44 @@ def run_checks(
 
 
 def validate_show(
-    show: Show, store: SheetStore | None = None, *, comments: Sequence[Comment] = ()
+    show: Show,
+    store: SheetStore | None = None,
+    *,
+    comments: Sequence[Comment] = (),
+    motions: MotionRegistry = DEFAULT_MOTIONS,
 ) -> ValidationReport:
     """Checks sets, paths, dependencies (when a store is given), sequence and timeline.
 
     Comments live outside the show, so their anchors are checked only for the comments given.
+    A show stores only a custom row's motion name, so paths compile with the motions passed;
+    a name they lack is reported as UNKNOWN_REF.
 
+    >>> import numpy as np
+    >>> from e8s.choreo.motion import DEFAULT_MOTIONS, register_motion
+    >>> from e8s.choreo.paths import custom_path
     >>> from e8s.examples import two_set_show
     >>> validate_show(two_set_show()).ok
     True
+    >>> glide = lambda u, start, end, params: np.linspace(start, end, len(u))
+    >>> motions = register_motion(DEFAULT_MOTIONS, "glide", glide)
+    >>> show = two_set_show()
+    >>> spec = custom_path(show.transition(("1", "2")), ["T1"], "glide", motions)
+    >>> show = show.replace(transitions=(spec,))
+    >>> validate_show(show, motions=motions).ok
+    True
+    >>> validate_show(show).ok
+    False
 
     Args:
         show: The show to check.
         store: Sheet store that resolves the sheet reference; None skips that check.
         comments: Review comments whose anchors must resolve in the show.
+        motions: The custom motions that custom rows may name.
 
     Returns:
         report: Every issue found; validation never raises on bad data.
     """
-    report = run_checks(show, whole_show_checks(show), comments=comments)
+    report = run_checks(show, whole_show_checks(show, motions=motions), comments=comments)
     if store is None:
         return report
     return ValidationReport.merge(report, validate_dependencies(show, store))
