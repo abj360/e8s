@@ -102,11 +102,14 @@ impl PyCompiledClock {
     }
 }
 
-/// Compiles a clock from a flat timeline, to unpickle a CompiledClock.
+/// Compiles a clock from a flat timeline, to unpickle a CompiledClock; the numbers are read as
+/// a batch reads them, item by item.
 #[pyfunction(name = "_clock_from_flat")]
-fn clock_from_flat(flat: Vec<f64>) -> PyResult<PyCompiledClock> {
-    let compiled = guard(CLOCK_FROM_FLAT, || {
-        Compiled::new(Timeline::from_flat(&flat)?)
+fn clock_from_flat(flat: &Bound<'_, PyAny>) -> PyResult<PyCompiledClock> {
+    let compiled = read::with_numbers(flat, "flat", |flat| {
+        guard(CLOCK_FROM_FLAT, || {
+            Compiled::new(Timeline::from_flat(flat)?)
+        })
     })?;
     Ok(PyCompiledClock {
         clock: Arc::new(compiled),

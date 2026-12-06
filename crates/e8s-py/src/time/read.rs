@@ -26,7 +26,9 @@ use numpy::{
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyByteArray, PyBytes, PyFloat, PyInt, PyIterator, PyString, PyType};
+use pyo3::types::{
+    PyByteArray, PyBytes, PyFloat, PyInt, PyIterator, PyList, PyString, PyTuple, PyType,
+};
 
 use crate::base::host::read_text;
 use crate::errors::to_py_err;
@@ -60,6 +62,17 @@ fn masked_error(value: &Bound<'_, PyAny>, what: &str, problem: &str) -> PyErr {
     .with_context("field", what)
     .with_context("type", found);
     to_py_err(value.py(), &err)
+}
+
+/// Returns the length of an exact list or tuple, whose length is its item count, or 0 for any
+/// other value: a `__len__` or length hint is never trusted to size an allocation.
+fn known_len(values: &Bound<'_, PyAny>) -> usize {
+    if let Ok(list) = values.cast_exact::<PyList>() {
+        return list.len();
+    }
+    values
+        .cast_exact::<PyTuple>()
+        .map_or(0, PyTupleMethods::len)
 }
 
 /// Reads one item of a batch: a float as it is, an int that fits in 64 bits rounded to the
@@ -146,7 +159,8 @@ pub fn field_number(part: &Bound<'_, PyAny>, name: &Bound<'_, PyString>) -> PyRe
     number(&part.getattr(name)?, &name.to_string_lossy())
 }
 
-/// Iterates the items of a sequence.
+/// Iterates the items of a sequence. Callers loop over it item by item, so no length or
+/// length hint it reports sizes an allocation.
 ///
 /// # Errors
 ///
@@ -169,17 +183,23 @@ pub fn text(value: &Bound<'_, PyAny>, what: &str) -> PyResult<String> {
     Ok(read_text(text).into_owned())
 }
 
-/// Reads two numbers, given as a tuple or list of two.
+/// Reads two numbers, given as a tuple or list of two; it stops reading at a third item.
 ///
 /// # Errors
 ///
 /// Returns a SchemaError naming `what` for anything else.
 pub fn pair(value: &Bound<'_, PyAny>, what: &str) -> PyResult<(f64, f64)> {
     let expected = "a pair of numbers";
-    let items: Vec<Bound<'_, PyAny>> = match value.try_iter() {
-        Ok(items) => items.collect::<PyResult<_>>()?,
-        Err(_) => return Err(wrong_kind(value, what, expected)),
+    let Ok(found) = value.try_iter() else {
+        return Err(wrong_kind(value, what, expected));
     };
+    let mut items = Vec::new();
+    for item in found {
+        items.push(item?);
+        if items.len() > 2 {
+            return Err(wrong_kind(value, what, expected));
+        }
+    }
     let [first, second] = items.as_slice() else {
         return Err(wrong_kind(value, what, expected));
     };
@@ -195,7 +215,11 @@ pub fn pairs(value: &Bound<'_, PyAny>, what: &str) -> PyResult<Vec<(f64, f64)>> 
     let Ok(items) = value.try_iter() else {
         return Err(wrong_kind(value, what, "a sequence of pairs of numbers"));
     };
-    items.map(|item| pair(&item?, what)).collect()
+    let mut read = Vec::new();
+    for item in items {
+        read.push(pair(&item?, what)?);
+    }
+    Ok(read)
 }
 
 /// Reads a count argument.
@@ -281,7 +305,7 @@ pub fn with_numbers<T>(
     let Ok(items) = values.try_iter() else {
         return Err(wrong_kind(values, what, A_SEQUENCE));
     };
-    let mut read = Vec::with_capacity(values.len().unwrap_or(0));
+    let mut read = Vec::with_capacity(known_len(values));
     for item in items {
         let item = item?;
         if let Ok(float) = item.cast_exact::<PyFloat>() {
