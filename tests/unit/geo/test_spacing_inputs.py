@@ -20,6 +20,8 @@ Contains:
         round a circle from a start of 1e17 m or 1e308 m instead of stacking them on one point
     test_regression_space_along_refuses_a_negative_start_on_an_open_curve: raises SpacingError
         instead of stacking spots on the curve's first point
+    test_regression_scatter_locates_nested_parts_by_crossing_parity: keeps only its seed when
+        an invalid area's nested parts both hold it, where v0.4.0's GEOS kept 166 samples
 """
 
 import math
@@ -29,6 +31,7 @@ from typing import cast
 import numpy as np
 import numpy.ma as ma
 import pytest
+import shapely
 
 from e8s.core.errors import SchemaError, SpacingError
 from e8s.core.util import approx_equal
@@ -41,6 +44,7 @@ SQUARE = region([(0, 0), (10, 0), (10, 10), (0, 10)])
 CANDIDATES = [(0.0, 0.0), (1.0, 0.0), (9.0, 0.0)]
 HUGE_COUNT = 2**70
 RING_SPOTS = 4
+NESTED_GAP_M = 0.6
 
 
 @pytest.mark.parametrize("count", [3.0, np.float32(3.0), 2.5, math.nan, np.array([3]), -1])
@@ -127,3 +131,17 @@ def test_regression_space_along_refuses_a_negative_start_on_an_open_curve(start:
     with pytest.raises(SpacingError, match="start"):
         space_along(LINE, 3, start=start)
     assert len(space_along(circle((0.0, 0.0), 1.0), 3, start=start)) == 3
+
+
+def test_regression_scatter_locates_nested_parts_by_crossing_parity() -> None:
+    """Keeps only its seed when an invalid area's parts nest and the seed lies in both.
+
+    A point inside a part and a part nested in it is inside two rings, which crossing parity
+    puts outside on every query, so no candidate around the seed fits. v0.4.0's prepared GEOS
+    geometry answered its first query with union semantics, accepted a candidate there and
+    kept 166 samples for this seed.
+    """
+    nested = shapely.MultiPolygon([shapely.box(0, 0, 10, 10), shapely.box(3, 3, 7, 7)])
+    with pytest.raises(SpacingError) as refused:
+        scatter(nested, 2, NESTED_GAP_M, 0)
+    assert refused.value.context["max_fit"] == 1

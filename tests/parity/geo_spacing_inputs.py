@@ -18,6 +18,8 @@ Contains:
     space_along_huge_start(): records 4 spots spaced round a circle from starts of 1e17 m and
         1e308 m
     space_along_negative_start(): records spots spaced on a line and a circle from -10 m
+    scatter_nested_parts(): records a scatter seeded inside both of an invalid area's nested
+        parts
     INPUT_CASES: the cases above
 """
 
@@ -30,6 +32,7 @@ from types import ModuleType
 
 import numpy as np
 import numpy.ma as ma
+import shapely
 from pydantic import JsonValue
 
 from tests.parity.cases import Case, Output
@@ -234,6 +237,23 @@ def space_along_negative_start(e8s: ModuleType) -> Mapping[str, Output]:
     }
 
 
+NESTED_GAP_M = 0.6
+
+
+def scatter_nested_parts(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records 2 spots asked of a square nested in another, whose seed lies in both.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The call's record.
+    """
+    outer, inner = shapely.box(0, 0, 10, 10), shapely.box(3, 3, 7, 7)
+    nested = shapely.MultiPolygon([outer, inner])
+    return {"nested": [outcome(e8s.scatter, nested, 2, NESTED_GAP_M, 0)]}
+
+
 INPUT_CASES = (
     Case(area="geo", name="spacing_count_types", run=spacing_count_types),
     Case(area="geo", name="spacing_real_types", run=spacing_real_types),
@@ -241,4 +261,5 @@ INPUT_CASES = (
     Case(area="geo", name="spacing_work_caps", run=spacing_work_caps),
     Case(area="geo", name="space_along_huge_start", run=space_along_huge_start),
     Case(area="geo", name="space_along_negative_start", run=space_along_negative_start),
+    Case(area="geo", name="scatter_nested_parts", run=scatter_nested_parts),
 )

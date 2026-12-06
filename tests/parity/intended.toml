@@ -1658,3 +1658,13 @@ reason = """\
   end past the curve's length; v0.4.0 clamped the spots before the curve's first point onto \
   it, stacking them there (a closed curve still wraps any start round its loop)"""
 expect = { windows = [{ error = "SpacingError", code = "SPACING" }, { spots = 3 }] }
+
+[[case]]
+name = "geo.scatter_nested_parts"
+reason = """\
+  scatter locates points in an invalid area by the parity of their ray crossings over every \
+  ring, on every query: a point inside a part and a part nested in it is outside, so a seed \
+  there keeps only itself; v0.4.0's prepared GEOS geometry answered its first query with union \
+  semantics and later ones by parity, so it accepted a first candidate there and grew 166 \
+  samples for seed 0 (valid areas locate alike)"""
+expect = { nested = [{ error = "SpacingError", code = "SPACING" }] }

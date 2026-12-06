@@ -1,11 +1,15 @@
-//! area --- locates points against an area of many rings, as a prepared GEOS geometry does
+//! area --- locates points against an area of many rings by the parity of their ray crossings
 //!
 //! A point lies on the area's boundary when it lies on any ring, and inside when it lies inside
-//! an odd number of rings: the parity of ray crossings over every ring of every polygon, which
-//! is how GEOS locates a point in a prepared polygon or multipolygon, valid or not. For a valid
-//! area that is the usual answer: inside a shell and outside its holes. Each ring is indexed by
-//! height. An area of many rings also lists each ring in the bands of height its box reaches,
-//! so a point is tested against the rings of its own band only, as GEOS's interval index does.
+//! an odd number of rings: the parity of ray crossings over every ring of every polygon. For a
+//! valid area that is the usual answer, inside a shell and outside its holes, and it is GEOS's.
+//! For an invalid area it is not always GEOS's: a prepared GEOS geometry answers its first
+//! query with union semantics and later ones, once its index is built, with crossing parity, so
+//! where two parts overlap or nest GEOS's answer depends on the query's order, and this one
+//! never does: a point inside two overlapping parts, or a part and a part nested in it, is
+//! outside. Each ring is indexed by height. An area of many rings also lists each ring in the
+//! bands of height its box reaches, so a point is tested against the rings of its own band
+//! only.
 //!
 //! Contains:
 //!     MIN_BANDED_RINGS: the ring count from which an area lists its rings by band
