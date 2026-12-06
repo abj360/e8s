@@ -1508,7 +1508,7 @@ file the repository creates in place already takes `CREATED_FILE_MODE` (0o600) f
 - **Rule.** Every file the repository creates gets the least-privilege mode 0o600, less the
   umask, whether it is linked from a temp file or created in place. `_create_in_place` opens the
   asset with `CREATE_FLAGS` and `durable_io.CREATED_FILE_MODE`; `ASSET_FILE_MODE` is removed. It
-  was never a public name and nothing outside `assets.py` and its two test files read it.
+  was never a public name and nothing outside `assets.py`, its test file and its fixture read it.
 - **Changed.** One behaviour: a new asset written without hard links is 0o600 instead of 0o644.
   Bytes, errors, opens (path and flags), `fsync` calls, closes and links are as before. Files
   already stored are not touched: no migration and no `chmod`.
