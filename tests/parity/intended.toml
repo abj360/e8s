@@ -1081,6 +1081,38 @@ cap = 100000
 distinct = 128
 
 [[case]]
+name = "time.clock_ramp_round_trips_on_10000_seeded_timelines"
+reason = """\
+  the count round trip through a ramp is ill-conditioned: a 1-ulp libm difference in the \
+  running seconds can move a value across a piece boundary, so the inverse picks the \
+  neighbouring piece (fed identical seconds, v0.4.0's own inverse lands up to 68,792 ulp from \
+  the core's on 3 of 240,102 queries), and a fast ramp's steep inverse adds a few ulp; the \
+  core's round trips are pinned by their SHA-256, and the largest error matches v0.4.0's"""
+expect = { ramp_queries = 206406, round_trip_sha256 = "c0fc1bc32f6a57774ef139f62a2c16c3be256b5d1fb793968b6a4dd3aa31714d", "val:max_round_trip_error" = [
+  0.0023247217177413404,
+] }
+
+[[case]]
+name = "time.compiled_clock_objects"
+reason = """\
+  a compiled clock is the core's opaque, immutable object: its own tempo_at, seconds_at and \
+  count_at refuse NaN and infinities with SchemaError, where v0.4.0's dataclass answered (120 \
+  cpm for every one; seconds 0.0 for NaN and -inf, inf for inf; counts 16.0 for NaN, inf for \
+  inf, 0.0 for -inf), and two clocks compare equal only when they are one object, where \
+  v0.4.0 compared their pieces; the conversion functions refuse NaN and infinities as before"""
+expect = { equal_by_value = false, non_finite_inputs = [
+  { error = "SchemaError" },
+  { error = "SchemaError" },
+  { error = "SchemaError" },
+  { error = "SchemaError" },
+  { error = "SchemaError" },
+  { error = "SchemaError" },
+  { error = "SchemaError" },
+  { error = "SchemaError" },
+  { error = "SchemaError" },
+] }
+
+[[case]]
 name = "forms.solver_refusals"
 reason = """\
   the min-sum solver refuses the matrices SciPy refused, with E8sError subclasses instead of \
