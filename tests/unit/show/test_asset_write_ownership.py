@@ -353,6 +353,11 @@ def test_regression_put_closes_or_hands_over_each_descriptor_once(
 
     A descriptor leaked when building its file object fails keeps Windows from removing the
     file, and that refusal would replace the original error and leave the file behind.
+
+    The `fails_unbuilt` cases fail before the opener runs, so the library opens nothing there and
+    passes them trivially; they carry the failure of the earlier form, which had already opened
+    the descriptor. The `closes_built` and `drops_built` cases check the library's own hand-over:
+    the file object took the descriptor, so no `os.close` may follow.
     """
     ledger = _record(monkeypatch, case.faults)
     with _closing_leaks(ledger):
@@ -462,6 +467,7 @@ def test_put_stores_and_refuses_as_before(
 def test_put_makes_the_same_calls_as_before(
     tmp_path: Path, link: str, expected: tuple[int, ...]
 ) -> None:
+    """A put that succeeds opens, syncs, closes, links and hands over as often as before."""
     counts = []
     for name, link_from_temp in (
         ("library", assets._link_from_temp),
