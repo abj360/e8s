@@ -33,7 +33,8 @@ Contains:
         ported packages keep in mutants-summary.json, failing only when a tool cannot run;
         `-- --only rust|python [--shard K/N]` runs one tool or one Rust shard
     parity: compares the working tree's case outputs with a v0.4.0 oracle built into .parity/,
-        failing on a gate; `--speed` also fails a timed case that is slower than the oracle
+        failing on a gate; `--speed` also fails a timed case that is slower than the oracle; for
+        an area with a wasm check, first installs the pinned wasm-bindgen
     bench: runs the budget benchmarks; at tier M fails on a >20% min-time regression
     api_changes: checks that each commit since the last release names the API names it changes
     changelog: regenerates CHANGELOG.md with git-cliff and formats it with Prettier at release time
@@ -127,6 +128,14 @@ CARGO_MUTANTS = "cargo-mutants"
 CARGO_MUTANTS_VERSION = "27.1.0"
 # cargo-mutants reads its version flag only after its cargo subcommand name.
 CARGO_MUTANTS_VERSION_ARGS = ("mutants", "--version")
+# wasm-bindgen-cli writes the Node glue of the wasm crate for the parity check. It must be the
+# exact version of the wasm-bindgen crate that crates/e8s-wasm/Cargo.toml pins, or it refuses
+# the build. Its executable is named wasm-bindgen, not after the crate.
+WASM_BINDGEN = "wasm-bindgen-cli"
+WASM_BINDGEN_VERSION = "0.2.130"
+WASM_BINDGEN_EXECUTABLE = "wasm-bindgen"
+# The parity areas whose tests run the wasm build under Node.
+WASM_PARITY_AREAS = ("time", "all")
 # cargo-fuzz needs a nightly compiler for its sanitizer flags; a dated one keeps runs repeatable.
 FUZZ_TOOLCHAIN = "nightly-2026-11-20"
 # rustup picks this toolchain over rust-toolchain.toml's pin for every cargo and rustc call.
@@ -157,6 +166,7 @@ LICENSE_EXPRESSION = " AND ".join(
         "OFL-1.1",
         "LicenseRef-Hershey-Fonts",
         "BSD-2-Clause",
+        "BSD-3-Clause",
     )
 )
 WHEEL_CHECK = f"""
@@ -561,20 +571,24 @@ def _install_cargo_tool(
     version: str,
     *features: str,
     version_args: tuple[str, ...] = ("--version",),
+    executable: str | None = None,
 ) -> None:
     """Installs one cargo tool, locked, into CARGO_TOOLS_ROOT unless that version is there.
 
     Args:
         session: The running nox session.
-        name: The crate that ships the tool, which is also the executable's name.
+        name: The crate that ships the tool.
         version: The exact version to install.
         features: Extra `cargo install` arguments that select the crate's features.
         version_args: The arguments that make the installed executable print its version.
+        executable: The executable's name, which prints it before its version; the crate's
+            name when None.
     """
-    tool = _cargo_tool(name)
+    program = executable or name
+    tool = _cargo_tool(program)
     if Path(tool).is_file():
         installed = subprocess.run([tool, *version_args], capture_output=True, encoding="utf-8")
-        if installed.stdout.strip() == f"{name} {version}":
+        if installed.stdout.strip() == f"{program} {version}":
             session.log(f"Found {name} {version}")
             return
     session.run(
@@ -793,13 +807,18 @@ def parity(session: nox.Session) -> None:
     """Compares the working tree with the v0.4.0 oracle: `nox -s parity -- <area> [--speed]`.
 
     Builds the oracle's venv into .parity/ once (reused while its READY stamp matches), runs the
-    area's cases under both interpreters, prints the table and fails on any gate. `--digest
+    area's cases under both interpreters, prints the table and fails on any gate. An area in
+    WASM_PARITY_AREAS first installs the pinned wasm-bindgen into CARGO_TOOLS_ROOT. `--digest
     PATH` writes the SHA-256 of every core output. Runs under PYTHONHASHSEED 0 unless one is
     set. Not a default session: the first run builds the oracle.
     """
     if not session.posargs:
         session.error(PARITY_USAGE)
     _require_same_python(session)
+    if session.posargs[0] in WASM_PARITY_AREAS:
+        _install_cargo_tool(
+            session, WASM_BINDGEN, WASM_BINDGEN_VERSION, executable=WASM_BINDGEN_EXECUTABLE
+        )
     if "PYTHONHASHSEED" not in os.environ:
         session.env["PYTHONHASHSEED"] = DEFAULT_HASH_SEED
     _uv_run(session, "python", "-m", PARITY_MODULE, *session.posargs)

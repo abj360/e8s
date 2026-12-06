@@ -90,11 +90,11 @@ def test_binding_build_script_reruns_on_pyo3_python_and_keeps_the_rpath_whole() 
 
 
 def _stub_names(area: str) -> set[str]:
-    """Lists the functions and constants a submodule's stub declares."""
+    """Lists the functions, classes and constants a submodule's stub declares."""
     tree = ast.parse((CORE_STUB_ROOT / f"{area}.pyi").read_text(encoding="utf-8"))
     names: set[str] = set()
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef):
+        if isinstance(node, ast.FunctionDef | ast.ClassDef):
             names.add(node.name)
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             names.add(node.target.id)
@@ -141,6 +141,7 @@ LICENSE_EXPRESSION = " AND ".join(
         "OFL-1.1",
         "LicenseRef-Hershey-Fonts",
         "BSD-2-Clause",
+        "BSD-3-Clause",
     )
 )
 LICENSE_FILES = {

@@ -4,12 +4,14 @@ storable.py --- refuses a show whose IDs, keys, paths, forms or pins the stored 
 Contains:
     BaseRevision: reads a set as the base revision of a save holds it
     ShowBase: a BaseRevision over a base show already decoded
+    ChangedSetsOnly: a BaseRevision that reads only the sets a save changes
     require_storable(): refuses a show whose set IDs, keys, paths, forms or pins cannot be stored
     require_placed_forms(): refuses a set listing a form it does not place: stale, missing or
         another set's
 """
 
 from collections import Counter
+from collections.abc import Collection
 from typing import Protocol
 
 from e8s.choreo.form_models import Form
@@ -84,6 +86,29 @@ class ShowBase:
         ('2', None)
         """
         return self._by_key.get(set_key(owner))
+
+
+class ChangedSetsOnly:
+    """Reads base sets only for the sets whose stored documents a save writes or deletes.
+
+    A set the save leaves unchanged stands as it stood at the base revision, so no form can
+    have lost its spots there since.
+    """
+
+    def __init__(self, base: BaseRevision, changes: Collection[str]) -> None:
+        self._base = base
+        self._keys = {path.split("/")[2] for path in changes if path.startswith("/sets/")}
+
+    def stored_set(self, owner: Set) -> Set | None:
+        """Returns the base's set under `owner`'s key when the save changes that set, else None.
+
+        >>> from e8s.examples import two_set_show
+        >>> show = two_set_show()
+        >>> changed = ChangedSetsOnly(ShowBase(show), ["/sets/2/drill.json"])
+        >>> changed.stored_set(show.sets[1]).id, changed.stored_set(show.sets[0])
+        ('2', None)
+        """
+        return self._base.stored_set(owner) if set_key(owner) in self._keys else None
 
 
 def _left_since_base(form_id: FormId, form: Form, owner: Set, base: BaseRevision) -> bool:

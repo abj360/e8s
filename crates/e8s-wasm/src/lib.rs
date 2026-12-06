@@ -1,6 +1,8 @@
 //! e8s-wasm --- WebAssembly bindings of the e8s core, built for `wasm32-unknown-unknown`
+//!
+//! Contains:
+//!     time: the clock's batch conversion of counts to seconds
 
 #![forbid(unsafe_code)]
 
-// Linked before the first export calls it, so the wasm build compiles the core.
-use e8s_core as _;
+pub mod time;

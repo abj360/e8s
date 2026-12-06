@@ -14,9 +14,9 @@ import math
 from hypothesis import given
 from hypothesis import strategies as st
 
+from e8s._core.time import count_to_seconds, seconds_to_count
 from e8s.core.caps import MAX_COUNTS, MIN_TEMPO
 from e8s.core.types import Count, Seconds
-from e8s.time.clock import count_to_seconds, seconds_to_count
 from e8s.time.models import Hold, TempoSection, Timeline, TimelineMode
 from tests.helpers import only_e8s_errors
 
