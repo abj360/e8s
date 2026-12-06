@@ -5,10 +5,11 @@ test_validate_motions.py --- checks validation with a caller's motions against f
 
 Shows come from the seeded bases and random edits of the revalidation property. On top, random
 motion edits give a spot's row in one transition a custom motion: the weave function registered
-under a user name, a registered motion that returns too few samples at compile, or a name no
-registry holds; or drop the row. With the user registry, revalidation must equal a full
-validation; with the default registry, the library must equal the reference written before the
-registry was threaded through, issue order and fields included.
+under a user name, the built-in weave with valid parameters, a registered motion that returns
+too few samples at compile, or a name no registry holds; or drop the row. With the user
+registry, revalidation must equal a full validation; with the default registry, the library
+must equal the reference written before the registry was threaded through, issue order and
+fields included.
 
 Contains:
     test_revalidate_with_motions_equals_validate_show: revalidate from validate_show's report of
@@ -25,7 +26,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from e8s.choreo.motion import DEFAULT_MOTIONS, FloatArray, register_motion, weave
-from e8s.choreo.path_models import PathRow, PathStyle
+from e8s.choreo.path_models import PathRow
 from e8s.core.error_codes import ErrorCode
 from e8s.core.ids import SpotId
 from e8s.core.json_types import JsonValue
@@ -49,7 +50,9 @@ GLIDE = "glide"
 SHORT = "short"
 UNREGISTERED = "ghost"
 SHORT_SAMPLES = 9
-ROW_MOTIONS = (GLIDE, SHORT, UNREGISTERED, None)
+WEAVE = "weave"
+WEAVE_PARAMS: dict[str, JsonValue] = {"amplitude": 0.5, "cycles": 2.0}
+ROW_MOTIONS = (GLIDE, SHORT, UNREGISTERED, None, WEAVE)
 UNKNOWN_MOTION = "unknown motion"
 type MotionStep = tuple[int, int]
 
@@ -95,7 +98,10 @@ def _with_motion(show: Show, step: MotionStep) -> Show:
     rows = {entity: row for entity, row in spec.rows.items() if entity != spot}
     motion = ROW_MOTIONS[kind]
     if motion is not None:
-        rows[spot] = PathRow(entity=spot, style=PathStyle.CUSTOM, motion_fn=motion)
+        params = WEAVE_PARAMS if motion == WEAVE else {}
+        rows[spot] = PathRow.from_json(
+            {"entity": spot, "style": "custom", "motion_fn": motion, "motion_params": params}
+        )
     others = tuple(t for t in show.transitions if t.id != spec.id)
     return show._copied(update={"transitions": (*others, spec.replace(rows=rows))})
 
@@ -145,9 +151,11 @@ def test_revalidate_with_motions_equals_validate_show(
     assert not _unknown_motions(expected) & set(MOTIONS.names())
 
 
-# In order: a clean seeded show with a user motion; a bad-shape motion beside an unknown name.
+# In order: a clean seeded show with a user motion; a bad-shape motion beside an unknown name;
+# the built-in weave with valid parameters, which compiles, beside a user motion.
 @example(seed=0, later=[(0, 7, 3.0)], rows=[(0, 0)])
 @example(seed=2, later=[(0, 7, 3.0)], rows=[(1, 2), (2, 3)])
+@example(seed=1, later=[(0, 7, 3.0)], rows=[(4, 1), (4, 9), (0, 2)])
 @given(seed=seeds, later=edits, rows=motion_steps)
 def test_default_motions_equal_the_reference(
     seed: int, later: list[Step], rows: list[MotionStep]
