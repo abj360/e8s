@@ -4,14 +4,16 @@
 //! `integers(len(active))`, each of its 30 candidates by two `random()` draws (radius, then
 //! angle), a candidate is kept when it lies in the box, inside the area and at least the gap
 //! from every sample in the 5 x 5 cells around its own, and a sample with no kept candidate
-//! leaves the active list, which keeps its order. A seeded generator therefore yields
-//! v0.4.0's samples point for point. The active list is held as alive flags over the samples
+//! leaves the active list, which keeps its order. A seeded generator therefore keeps v0.4.0's
+//! samples in the same order with identical counts and decisions, their positions within the
+//! last bits of the platform's sine and cosine (3.55e-15 m over seeds 0 to 99). The active list is held as alive flags over the samples
 //! in a Fenwick tree, so drawing and dropping its k-th member take logarithmic time.
 //!
 //! Contains:
 //!     BRIDSON_ATTEMPTS: the candidates tried around an active sample before it is dropped
-//!     SCATTER_STEPS_PER_TRY: the average steps one try may spend within the scatter cap
-//!     MAX_SCATTER_STEPS: bounds the operations one scatter may spend
+//!     MAX_SCATTER_STEPS: bounds the weighted work one scatter may spend
+//!     TRY_WEIGHT, RING_WEIGHT, SCANNED_EDGE_WEIGHT, BANDED_EDGE_WEIGHT, CELL_WEIGHT: the
+//!         measured cost of each counted operation, in quarter nanoseconds
 //!     sample_bound(): bounds the samples a gap allows in a box: its cells, one sample each
 //!     require_sample_bound(): refuses a box and gap whose sample bound is over MAX_POINTS
 //!     py_floor_div(): divides and floors as Python's `//` does for floats
@@ -19,12 +21,11 @@
 
 use std::f64::consts::{PI, SQRT_2};
 
-use crate::base::caps::MAX_POINTS;
 use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 use crate::rng::Pcg64;
 
 use super::alloc::{push, vec_for};
-use super::area::AreaIndex;
+use super::area::{AreaIndex, LocateWork};
 use super::errors::reject_nan;
 use super::numeric::{Point, dist};
 use super::rings::Location;
@@ -32,20 +33,30 @@ use super::spacing::require_estimate;
 
 /// The candidates tried around an active sample before it is dropped.
 pub const BRIDSON_ATTEMPTS: usize = 30;
-/// The steps one Bridson try may spend on average within MAX_SCATTER_STEPS: its 25 grid cells
-/// and the area's rings and edges that its height reaches.
-pub const SCATTER_STEPS_PER_TRY: u64 = 256;
-/// Bounds the operations one scatter may spend: a step per box test, per ring and edge a point
-/// location tests, and per grid cell a gap test reads. It is MAX_POINTS samples, each with up to
-/// BRIDSON_ATTEMPTS tries and the one that drops it, at SCATTER_STEPS_PER_TRY steps a try:
-/// 7,936,000,000. Measured on macOS arm64: a 109.7 x 48.8 m field at the smallest gap the
-/// sample cap allows (0.11 m) spends 323 million (4% of the cap), a regular 10,000-gon of
-/// radius 50 m at 0.15 m 244 million (3%), 10,000 unit squares at 0.3 m 857 million (11%),
-/// and a 10,000-vertex star of radial spikes (radii 40 and 50 m) at 0.15 m 5.0 billion (63%),
-/// the most of any outline measured. A 200,000-vertex star at 0.05 m, which ran for 110 s
-/// uncapped, is refused at the cap after about 17 s.
-pub const MAX_SCATTER_STEPS: u64 =
-    MAX_POINTS as u64 * (BRIDSON_ATTEMPTS as u64 + 1) * SCATTER_STEPS_PER_TRY;
+/// Bounds the work one scatter may spend, in quarter-nanosecond steps: each counted operation
+/// weighs what it measured on macOS arm64 (a fit of the core's time to its counts over ten
+/// outlines, within 20% on each). A try (two draws, sine, cosine, box test) weighs 40, a ring
+/// whose box is tested 1, an edge of a ring scanned whole 2, an edge read through a ring's
+/// height bands 7, a grid cell a gap test reads 18. The cap is 13 s of that work,
+/// 52,000,000,000 steps. A 109.7 x 48.8 m field at the smallest gap the sample cap allows
+/// (0.11 m, 1.3 s) spends 9.7% of it, a regular 10,000-gon of radius 50 m at 0.15 m (1.2 s)
+/// 7.9%, 10,000 unit squares at 0.3 m (0.7 s) 4.3%. These finish: a field cut by 300 slits at
+/// 0.12 m (4.4 s, 35%), by 1,000 slits (12.0 s, 99%), a 10,000-vertex star of radii 40 and
+/// 50 m at 0.15 m (9.3 s, 72%). These are refused at the cap, after 11.5 s to 15.8 s, where
+/// uncapped they ran for longer: a 500-tooth comb on a field at 0.12 m (13.0 s), a
+/// 20,000-vertex star of radii 40 and 50 m (17.4 s), a 10,000-vertex star of radii 10 and 50 m
+/// (29.8 s), a 2,500-tooth comb (79 s) and a 200,000-vertex star at 0.05 m (110 s).
+pub const MAX_SCATTER_STEPS: u64 = 52_000_000_000;
+/// The weight of one try: its two draws, sine, cosine and box test, about 10 ns.
+pub const TRY_WEIGHT: u64 = 40;
+/// The weight of testing one ring's box against a point, about 0.25 ns.
+pub const RING_WEIGHT: u64 = 1;
+/// The weight of testing one edge of a ring scanned whole, read in order, about 0.5 ns.
+pub const SCANNED_EDGE_WEIGHT: u64 = 2;
+/// The weight of testing one edge read through a ring's height bands, about 1.75 ns.
+pub const BANDED_EDGE_WEIGHT: u64 = 7;
+/// The weight of reading one grid cell in a gap test, about 4.5 ns.
+pub const CELL_WEIGHT: u64 = 18;
 /// The cells searched on each side of a candidate's own: two, since a sample closer than the
 /// gap lies at most two cells of `gap / sqrt(2)` away.
 const REACH: i64 = 2;
@@ -269,19 +280,46 @@ impl Active {
     }
 }
 
-/// Counts the operations one scatter spends and refuses it once they pass its cap.
-struct Steps {
-    count: u64,
+/// Counts the operations one scatter spends and refuses it once their weighted sum passes its
+/// cap.
+#[derive(Debug, Default)]
+struct Work {
+    tries: u64,
+    cells: u64,
+    located: LocateWork,
     cap: u64,
 }
 
-impl Steps {
+impl Work {
     const fn new(cap: u64) -> Self {
-        Self { count: 0, cap }
+        Self {
+            tries: 0,
+            cells: 0,
+            located: LocateWork {
+                rings: 0,
+                scanned_edges: 0,
+                banded_edges: 0,
+            },
+            cap,
+        }
+    }
+
+    /// Returns the weighted steps spent so far, saturating rather than wrapping.
+    const fn steps(&self) -> u64 {
+        self.tries
+            .saturating_mul(TRY_WEIGHT)
+            .saturating_add(self.located.rings.saturating_mul(RING_WEIGHT))
+            .saturating_add(
+                self.located
+                    .scanned_edges
+                    .saturating_mul(SCANNED_EDGE_WEIGHT),
+            )
+            .saturating_add(self.located.banded_edges.saturating_mul(BANDED_EDGE_WEIGHT))
+            .saturating_add(self.cells.saturating_mul(CELL_WEIGHT))
     }
 
     fn check(&self) -> CoreResult<()> {
-        if self.count <= self.cap {
+        if self.steps() <= self.cap {
             return Ok(());
         }
         Err(CoreError::new(
@@ -320,21 +358,21 @@ pub fn bridson(
     require_sample_bound(bounds, min_gap)?;
     let area = AreaIndex::of(rings)?;
     let mut grid = Grid::new(bounds, min_gap)?;
-    let mut steps = Steps::new(MAX_SCATTER_STEPS_IN_USE);
-    let fits = |grid: &Grid, p: Point, steps: &mut Steps| {
-        steps.count += 1;
+    let mut work = Work::new(MAX_SCATTER_STEPS_IN_USE);
+    let fits = |grid: &Grid, p: Point, work: &mut Work| {
+        work.tries += 1;
         if !grid.in_box(p) {
             return false;
         }
-        if area.locate_counting(p, &mut steps.count) != Location::Interior {
+        if area.locate_counting(p, &mut work.located) != Location::Interior {
             return false;
         }
-        steps.count += NEIGHBOUR_CELLS + grid.outside.len() as u64;
+        work.cells += NEIGHBOUR_CELLS + grid.outside.len() as u64;
         grid.clear_of_neighbours(p)
     };
     let mut active = Active::new();
     for (index, &seed) in seeds.iter().enumerate() {
-        if index == 0 || fits(&grid, seed, &mut steps) {
+        if index == 0 || fits(&grid, seed, &mut work) {
             grid.add(seed)?;
             active.push()?;
         }
@@ -353,8 +391,8 @@ pub fn bridson(
                 base[0] + radius * libm::cos(theta),
                 base[1] + radius * libm::sin(theta),
             ];
-            let kept_here = fits(&grid, p, &mut steps);
-            steps.check()?;
+            let kept_here = fits(&grid, p, &mut work);
+            work.check()?;
             if kept_here {
                 grid.add(p)?;
                 active.push()?;
@@ -419,7 +457,23 @@ mod tests {
 
     #[test]
     fn the_scatter_cap_holds_its_derivation() {
-        assert_eq!(MAX_SCATTER_STEPS, 7_936_000_000);
+        assert_eq!(MAX_SCATTER_STEPS, 13 * 4 * 1_000_000_000);
+    }
+
+    #[test]
+    fn work_weighs_each_operation_by_its_cost() {
+        let mut work = Work::new(1_000);
+        work.tries = 2;
+        work.cells = 3;
+        work.located = LocateWork {
+            rings: 5,
+            scanned_edges: 7,
+            banded_edges: 11,
+        };
+        assert_eq!(work.steps(), 2 * 40 + 3 * 18 + 5 + 7 * 2 + 11 * 7);
+        assert!(work.check().is_ok());
+        work.located.banded_edges += 200;
+        assert!(work.check().is_err());
     }
 
     #[test]

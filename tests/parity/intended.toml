@@ -1623,10 +1623,13 @@ name = "geo.spacing_work_caps"
 reason = """\
   farthest-point selection (distribute_on_points, and scatter's final pick) refuses n picks \
   of N candidates with GeometryError when n * N passes MAX_THINNING_STEPS = 5,000,000,000 (a \
-  cast's MAX_SPOTS from MAX_POINTS candidates), before allocating; scatter refuses with \
-  GeometryError once Bridson spends more than MAX_SCATTER_STEPS = 7,936,000,000 counted \
-  operations (MAX_POINTS samples x 31 tries x 256 steps); v0.4.0 had no cap and ran for \
-  minutes (a 200,000-vertex star at 0.05 m took 110 s in the uncapped core), so the oracle side \
-  does not make these calls"""
-expect = { caps = [7936000000, 5000000000], refused = { error = "GeometryError", code = "GEOMETRY" } }
+  cast's MAX_SPOTS from MAX_POINTS candidates, about 8 s), before allocating; scatter refuses \
+  with GeometryError once its counted work passes MAX_SCATTER_STEPS = 52,000,000,000 \
+  quarter-nanosecond steps, about 13 s on macOS arm64 (each try, ring box test, scanned edge, \
+  banded edge and grid cell weighs its measured cost). A field at 0.11 m spends 9.7% of it, a \
+  10,000-gon 7.9%, 10,000 squares 4.3%; a field cut by 300 slits (4.4 s) and a 40/50 m \
+  10,000-vertex star (9.3 s) finish; a 500-tooth comb, a 20,000-vertex star, a 10/50 m \
+  10,000-vertex star, a 2,500-tooth comb and a 200,000-vertex star are refused after 11.5 s to \
+  15.8 s. v0.4.0 had no cap and ran for minutes, so the oracle side does not make these calls"""
+expect = { caps = [52000000000, 5000000000], refused = { error = "GeometryError", code = "GEOMETRY" } }
 
