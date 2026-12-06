@@ -3,9 +3,10 @@ name = "e8s"
 dynamic = ["version"]
 description = "Choreography library: sheets, spots, sets, forms and motion."
 readme = "README.md"
-# The project licence, then the bundled fonts and schemas, then the linked Rust crates' licences.
+# The project licence, then the bundled fonts and schemas, then the licences of the linked Rust
+# crates and of the upstream code the Rust core ports.
 license = """PolyForm-Noncommercial-1.0.0 AND MIT AND OFL-1.1 AND LicenseRef-Hershey-Fonts \
-    AND BSD-2-Clause"""
+    AND BSD-2-Clause AND BSD-3-Clause"""
 license-files = [
     "LICENSE",
     "e8s/schemas/LICENSE-MIT.txt",
@@ -68,7 +69,7 @@ cache-keys = [
 [dependency-groups]
 wheel-test = [
     "e8s[all]",
-    "hypothesis==6.170.17",
+    "hypothesis==6.170.23",
     "jsonschema==4.26.0",
     "pytest==9.2.0",
     "rfc8785==0.1.4",
