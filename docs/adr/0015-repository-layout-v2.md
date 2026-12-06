@@ -1156,10 +1156,13 @@ check stops a worker at the first wrong mark), and none after the fix.
   counts stores the destination counts in its paths document, the bytes the normalizing revision
   used to write later. That normalizing revision no longer lands, so the revision count, and the IDs
   of later revisions, change in that case only.
+- **Refusals.** Unchanged, except one moment: a set whose counts exceed `MAX_COUNTS` and that has a
+  stored paths entry into it is refused by the encoder, with SchemaError
+  `TransitionSpec rejects 1 field(s): counts`, before the commit check would refuse it.
 - **Checks.** Both session properties now require, after every save, that the saved revision stores
   its own decode's encoding and that a save after a save lands as one revision whose parent is that
-  save. Reverting the encoder, dropping the re-encode of recounted paths, keying paths groups without
-  the counts, or listing recounted paths out of show order each fails a test.
+  save. Reverting the encoder, dropping the re-encode of recounted paths, keying paths groups
+  without the counts, or listing recounted paths out of show order each fails a test.
 - **Numbers** (`session_save.py` and `strict_save.py`, min of 7 over three alternating passes, load
   3.8 to 38): 300 x 60 memory session 2.7 ms before and 3.3 ms after, a quieter rerun (min of 15,
   load 5.8 to 7.4) 2.8 ms and 2.7 ms; new workspace 17.3 ms and 19.6 ms, rerun 20.0 ms and 16.7 ms.
