@@ -32,14 +32,17 @@ Contains:
     EncodeCache: bounded, thread-safe cache of document digests keyed by source identity
     EncodeCache.changed(): encodes only the documents of a show that differ from stored digests,
         optionally among named paths
-    EncodeCache.seed(): records the digests of a decoded show, where its documents encode back
+    EncodeCache.encode_probes(): encodes the documents of some groups that differ from stored
+        digests
+    EncodeCache.seed(): records the digests of a decoded show, where its documents encode back,
+        and tells whether the stored tree holds exactly the show's encoding
 """
 
 import operator
 import threading
 import weakref
 from collections import OrderedDict, deque
-from collections.abc import Collection, Hashable, Mapping
+from collections.abc import Collection, Hashable, Mapping, Sequence
 from functools import partial
 from typing import NamedTuple
 
@@ -51,6 +54,7 @@ from e8s.show.document_grouping import (
     document_groups,
     group_probes,
 )
+from e8s.show.document_paths import is_show_doc
 from e8s.show.models import Show
 
 ENCODE_CACHE_GROUPS = 4 * MAX_SHOW_GROUPS
@@ -155,12 +159,37 @@ class EncodeCache:
         >>> cache.changed(show, digests).changed, cache.misses
         ({}, 12)
         """
+        wanted = None if only is None else frozenset(only)
+        return self.encode_probes(group_probes(show, only=wanted), stored, only=wanted)
+
+    def encode_probes(
+        self,
+        probes: Sequence[GroupProbe],
+        stored: Mapping[str, str],
+        *,
+        only: frozenset[str] | None = None,
+    ) -> ShowEncoding:
+        """Encodes the documents of some groups whose digests differ from the stored ones.
+
+        Args:
+            probes: The groups, unbuilt.
+            stored: Path to the stored blob digest.
+            only: Paths to encode; None for every path of the groups.
+
+        Returns:
+            encoding: The paths of the groups, among `only`, and the documents that differ.
+
+        >>> from e8s.examples import two_set_show
+        >>> from e8s.show.document_grouping import group_probes
+        >>> encoded = EncodeCache().encode_probes(group_probes(two_set_show())[:1], {})
+        >>> sorted(encoded.changed)
+        ['/show/show.json']
+        """
         with self._lock:
             self._purge()
         paths: list[str] = []
         changed: dict[str, bytes] = {}
-        wanted = None if only is None else frozenset(only)
-        probes = group_probes(show, only=wanted)
+        wanted = only
         with self._lock:
             hits = [self._stored_hit(probe, stored) for probe in probes]
         for probe, hit in zip(probes, hits, strict=True):
@@ -183,7 +212,7 @@ class EncodeCache:
             )
         return ShowEncoding(frozenset(paths), changed)
 
-    def seed(self, show: Show, stored: Mapping[str, bytes], digests: Mapping[str, str]) -> None:
+    def seed(self, show: Show, stored: Mapping[str, bytes], digests: Mapping[str, str]) -> bool:
         """Records a decoded show's stored digests under its sources, where they encode back.
 
         A group is recorded only when its encoding equals the stored bytes: checked by encoding
@@ -195,6 +224,10 @@ class EncodeCache:
             stored: Stored path to the bytes the show was decoded from.
             digests: Stored path to the blob digest of each of those documents.
 
+        Returns:
+            is_exact: Whether the stored show documents are exactly the show's encoding: every
+                group encodes to its stored bytes and no other show document is stored.
+
         >>> from e8s.examples import two_set_show
         >>> from e8s.show.documents import decode_show, encode_show
         >>> from e8s.show.integrity import blob_digest
@@ -202,31 +235,44 @@ class EncodeCache:
         >>> digests = {p: blob_digest(raw) for p, raw in docs.items()}
         >>> cache, show = EncodeCache(), decode_show(docs)
         >>> cache.seed(show, docs, digests)
+        True
         >>> cache.changed(show, digests).changed, cache.misses
         ({}, 0)
         """
         with self._lock:
             self._purge()
+        encoded = 0
+        is_exact = True
         for group in document_groups(show):
-            content = _content(group, digests)
-            if content is None:
-                continue
-            with self._lock:
-                if self._cached(group) is not None:
-                    continue
-            recorded = tuple(digests[path] for path in group.paths)
-            with self._lock:
-                is_checked = content in self._checked
-                if is_checked:
-                    self._store(group, recorded, content)
+            encoded += len(group.paths)
+            is_exact = self._seed_group(group, stored, digests) and is_exact
+        return is_exact and encoded == sum(1 for path in digests if is_show_doc(path))
+
+    def _seed_group(
+        self, group: DocumentGroup, stored: Mapping[str, bytes], digests: Mapping[str, str]
+    ) -> bool:
+        """Records one group's stored digests where it encodes back; True when it does."""
+        content = _content(group, digests)
+        if content is None:
+            return False
+        with self._lock:
+            entry = self._cached(group)
+            if entry is not None:
+                return _is_stored(entry.paths, entry.digests, digests)
+        recorded = tuple(digests[path] for path in group.paths)
+        with self._lock:
+            is_checked = content in self._checked
             if is_checked:
-                continue
-            documents = group.encode()
-            matches = documents == tuple(stored[path] for path in group.paths)
-            with self._lock:
-                self.checks += len(documents)
-                if matches:
-                    self._store(group, recorded, content)
+                self._store(group, recorded, content)
+        if is_checked:
+            return True
+        documents = group.encode()
+        matches = documents == tuple(stored[path] for path in group.paths)
+        with self._lock:
+            self.checks += len(documents)
+            if matches:
+                self._store(group, recorded, content)
+        return matches
 
     def _cached(self, group: DocumentGroup | GroupProbe) -> _Entry | None:
         """Returns the entry cached for a group's very sources, or None; holds the lock."""

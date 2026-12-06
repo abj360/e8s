@@ -4,15 +4,19 @@ document_repository.py --- implements the Repository protocol over a storage bac
 Contains:
     SHOW_ID_PATTERN: matches the show IDs a repository can store
     REVISION_HASH_DOMAIN: names the hash domain every stored revision ID is computed under
+    FOLDER_INDEXES: bound on the shows whose head folder index a repository keeps
     revision_id(): computes a revision's ID from its parent, time and changed digests
     require_new_show_id(): refuses an ID no new show may take
     DocumentRepository: implements Repository over a backend of revisions, trees and blobs
     encode_cache_of(): returns the encode cache a repository shares across its saves
     decode_cache_of(): returns the decode cache a repository's commit check reads through
+    decoded_bases_of(): returns the shows a repository's commit check may assemble a commit from
 """
 
 import functools
 import re
+import threading
+from collections import OrderedDict
 from collections.abc import Collection, Mapping
 from datetime import datetime
 
@@ -29,6 +33,7 @@ from e8s.show.backend import (
     conflict_error,
     digest,
 )
+from e8s.show.commit_decode import DecodedBases
 from e8s.show.decode_cache import DecodeCache
 from e8s.show.documents import (
     decode_show,
@@ -43,12 +48,15 @@ from e8s.show.integrity import (
     require_valid_digests,
 )
 from e8s.show.models import Show
+from e8s.show.set_folder_checks import FolderChange, SetFolderIndex
 from e8s.show.storage import ROOT_REVISION
 from e8s.show.tree_parts import TreeParts
 
 SHOW_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
 # Frozen at the old library name: every stored revision ID is hashed under it.
 REVISION_HASH_DOMAIN = "showpy.revision"
+# Shows whose head folder index a repository keeps; each holds a few counters per set.
+FOLDER_INDEXES = 64
 
 
 def revision_id(parent: str, at: datetime, changes: Mapping[str, str | None]) -> str:
@@ -168,6 +176,9 @@ class DocumentRepository:
         self._backend = backend
         self._decode_cache = DecodeCache()
         self._encode_cache = EncodeCache()
+        self._decoded_bases = DecodedBases()
+        self._folder_indexes: OrderedDict[str, tuple[str, SetFolderIndex]] = OrderedDict()
+        self._index_lock = threading.Lock()
         self._heads: dict[str, Revision] = {}
 
     @property
@@ -273,7 +284,11 @@ class DocumentRepository:
         new: Mapping[str, str],
         added: Mapping[str, bytes],
         changed: Collection[str] | None = None,
-    ) -> None:
+        base_revision: str | None = None,
+        folders: FolderChange | None = None,
+    ) -> Show | None:
+        """Checks a commit's trees; returns the show it leaves when a show document changed."""
+
         def blob(blob_digest: str) -> bytes:
             return (
                 added[blob_digest]
@@ -281,7 +296,10 @@ class DocumentRepository:
                 else self._backend.blob(show_id, blob_digest)
             )
 
-        require_valid_digests(old, new, blob, self._decode_cache, changed=changed)
+        base = None if base_revision is None else self._decoded_bases.get(show_id, base_revision)
+        return require_valid_digests(
+            old, new, blob, self._decode_cache, changed=changed, base=base, folders=folders
+        )
 
     def transaction(
         self,
@@ -339,10 +357,46 @@ class DocumentRepository:
             at=at,
             changed=changed,
         )
-        self._require_valid_tree(show_id, old, new, blobs, changed=changed)
+        index = self._folder_index(show_id, expected_revision, old)
+        folders = index.change(old, new, changed)
+        checked = self._require_valid_tree(
+            show_id,
+            old,
+            new,
+            blobs,
+            changed=changed,
+            base_revision=expected_revision,
+            folders=folders,
+        )
         self._backend.commit(show_id, revision, new, blobs)
         self._heads[show_id] = revision
+        is_checked = checked is not None
+        self._decoded_bases.carry(show_id, expected_revision, revision.id, is_checked=is_checked)
+        if checked is not None:
+            self._decoded_bases.remember_checked(show_id, revision.id, checked)
+        folders.apply()
+        self._keep_folder_index(show_id, revision.id, index)
         return revision
+
+    def _folder_index(self, show_id: str, revision: str, tree: Mapping[str, str]) -> SetFolderIndex:
+        """Takes the set folder index of a show's tree at a revision, building it when absent.
+
+        The index is taken out while a commit uses it, so a commit that fails leaves none and a
+        commit running beside it builds its own; a landed commit puts back the moved index.
+        """
+        with self._index_lock:
+            kept = self._folder_indexes.pop(show_id, None)
+        if kept is not None and kept[0] == revision:
+            return kept[1]
+        return SetFolderIndex.of(tree)
+
+    def _keep_folder_index(self, show_id: str, revision: str, index: SetFolderIndex) -> None:
+        """Keeps a show's moved folder index; past FOLDER_INDEXES shows, the oldest leaves."""
+        with self._index_lock:
+            self._folder_indexes[show_id] = (revision, index)
+            self._folder_indexes.move_to_end(show_id)
+            while len(self._folder_indexes) > FOLDER_INDEXES:
+                self._folder_indexes.popitem(last=False)
 
     def get_show(self, show_id: str, revision: str | None = None) -> Show:
         """Returns the whole show at a revision (default head)."""
@@ -403,3 +457,13 @@ def decode_cache_of(repo: object) -> DecodeCache | None:
     (True, None)
     """
     return repo._decode_cache if isinstance(repo, DocumentRepository) else None
+
+
+def decoded_bases_of(repo: object) -> DecodedBases | None:
+    """Returns the decoded shows a DocumentRepository's commit check builds on, else None.
+
+    >>> from e8s.show.memory_backend import InMemoryRepository
+    >>> decoded_bases_of(InMemoryRepository()) is not None, decoded_bases_of(object())
+    (True, None)
+    """
+    return repo._decoded_bases if isinstance(repo, DocumentRepository) else None
