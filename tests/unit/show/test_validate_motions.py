@@ -226,7 +226,11 @@ def _compile_error(show: Show, spot: str) -> E8sError | RuntimeError | None:
 
 
 def test_raising_user_motion_behaves_as_the_engine_compile() -> None:
-    """Reports the engine's error as an issue, or raises what the engine's compile raises."""
+    """Reports the engine's error as an issue, or raises what the engine's compile raises.
+
+    Today the engine lets the motion's RuntimeError escape, so only that branch runs. Once the
+    engine wraps a raising user motion in PathError, the E8sError branch runs instead, by design.
+    """
     show = seeded_show(SEED, SPOTS, SETS)
     spot = show.cast.ids()[0]
     edited = _with_rows(show, {spot: RAISING})
