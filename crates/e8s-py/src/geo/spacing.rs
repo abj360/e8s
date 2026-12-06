@@ -22,7 +22,8 @@
 
 use std::panic::AssertUnwindSafe;
 
-use e8s_core::base::{CoreError, ErrorCode, ErrorKind};
+use e8s_core::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
+use e8s_core::geo::alloc::{push, vec_for};
 use e8s_core::geo::errors::reject_nan;
 use e8s_core::geo::lattice::{self, Fill, HEX_ROW_FACTOR, Pattern};
 use e8s_core::geo::numeric::Point;
@@ -33,13 +34,15 @@ use e8s_core::rng::Pcg64;
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArrayDyn};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::PyInt;
+use pyo3::types::{PyBytes, PyInt};
 
 use super::arrays::{pair, points_of, real};
 use crate::errors::{guard, to_py_err};
 
 type Bounds = (f64, f64, f64, f64);
 const WORD_BYTES: usize = 4;
+const RINGS: &str = "area rings";
+const SEED_WORDS: &str = "seed words";
 
 fn points_array(py: Python<'_>, points: Vec<Point>) -> PyResult<Bound<'_, PyArray2<f64>>> {
     let rows = points.len();
@@ -63,13 +66,30 @@ fn slice_of<'a>(array: &'a PyReadonlyArrayDyn<'_, f64>) -> PyResult<&'a [Point]>
     Ok(array.as_slice()?.as_chunks::<2>().0)
 }
 
-/// Reads a sequence of rings, each an array-like of points.
+fn core_err<T>(py: Python<'_>, result: CoreResult<T>) -> PyResult<T> {
+    result.map_err(|err| to_py_err(py, &err))
+}
+
+/// Reads a sequence of rings, each an array-like of points, holding them fallibly.
 fn rings_of<'py>(rings: &Bound<'py, PyAny>) -> PyResult<Vec<PyReadonlyArrayDyn<'py, f64>>> {
+    let py = rings.py();
     let mut read = Vec::new();
     for ring in rings.try_iter()? {
-        read.push(readonly_points(&ring?)?);
+        core_err(py, push(&mut read, readonly_points(&ring?)?, RINGS))?;
     }
     Ok(read)
+}
+
+/// Returns each ring's points as a slice, in a list reserved fallibly.
+fn slices_of<'a>(
+    py: Python<'_>,
+    read: &'a [PyReadonlyArrayDyn<'_, f64>],
+) -> PyResult<Vec<&'a [Point]>> {
+    let mut slices = core_err(py, vec_for(read.len(), RINGS))?;
+    for ring in read {
+        slices.push(slice_of(ring)?);
+    }
+    Ok(slices)
 }
 
 /// Returns the 32-bit words of a non-negative int seed, least significant first, as numpy's
@@ -87,15 +107,13 @@ fn seed_words(seed: &Bound<'_, PyInt>) -> PyResult<Vec<u32>> {
         return Err(to_py_err(py, &err));
     }
     let size = bits.div_ceil(8).max(1).next_multiple_of(WORD_BYTES);
-    let bytes: Vec<u8> = seed
+    let bytes = seed
         .call_method1(intern!(py, "to_bytes"), (size, intern!(py, "little")))?
-        .extract()?;
-    Ok(bytes
-        .as_chunks::<WORD_BYTES>()
-        .0
-        .iter()
-        .map(|word| u32::from_le_bytes(*word))
-        .collect())
+        .cast_into::<PyBytes>()?;
+    let chunks = bytes.as_bytes().as_chunks::<WORD_BYTES>().0;
+    let mut words = core_err(py, vec_for(chunks.len(), SEED_WORDS))?;
+    words.extend(chunks.iter().map(|word| u32::from_le_bytes(*word)));
+    Ok(words)
 }
 
 fn generator(seed: &Bound<'_, PyInt>) -> PyResult<Pcg64> {
@@ -258,7 +276,7 @@ fn fill_points<'py>(
     limit: Option<usize>,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
     let read = rings_of(rings)?;
-    let slices = read.iter().map(slice_of).collect::<PyResult<Vec<_>>>()?;
+    let slices = slices_of(rings.py(), &read)?;
     let fill = Fill {
         bounds: box_of(bounds),
         origin: pair(origin, "anchor")?,
@@ -320,7 +338,7 @@ fn bridson_samples<'py>(
     seed: &Bound<'py, PyInt>,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
     let read = rings_of(rings)?;
-    let slices = read.iter().map(slice_of).collect::<PyResult<Vec<_>>>()?;
+    let slices = slices_of(rings.py(), &read)?;
     let starts = readonly_points(seeds)?;
     let starts = slice_of(&starts)?;
     let mut rng = generator(seed)?;

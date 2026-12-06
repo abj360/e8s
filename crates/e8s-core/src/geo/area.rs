@@ -104,7 +104,8 @@ impl RingBands {
                 *slot += before;
             }
         }
-        let mut next = starts.clone();
+        let mut next = vec_for(starts.len(), BANDS)?;
+        next.extend_from_slice(&starts);
         let mut members = vec_for(total, BANDS)?;
         members.resize(total, 0);
         for (ring, env) in envelopes.iter().enumerate() {

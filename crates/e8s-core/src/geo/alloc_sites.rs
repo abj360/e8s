@@ -7,12 +7,18 @@
 //!     stroke_samples_past_the_limit_are_refused: sampling reserves 9 points per piece fallibly
 //!     parsed_strokes_past_the_limit_are_refused: a font check reserves its parsed strokes
 //!     laid_glyphs_past_the_limit_are_refused: text layout reserves one entry per placed glyph
+//!     spacing_stations_past_the_limit_are_refused: spacing reserves one arc length per spot
+//!     nearest_picks_past_the_limit_are_refused: a nearest-n pick reserves its keyed order
+//!     area_rings_past_the_limit_are_refused: an area reserves one box and index per ring
 
 use super::alloc::TEST_LIMIT_BYTES;
+use super::area::AreaIndex;
 use super::font_strokes::sample_subpaths;
 use super::fonts::check_font_strokes;
 use super::native::SvgPiece;
 use super::numeric::Point;
+use super::select::nearest_points;
+use super::spacing::along_stations;
 use super::svg::{Subpath, parse_path};
 use super::svg_tokens::Token;
 use super::text_layout::{LayoutFrame, LayoutGlyph, Placed, lay_out_strokes};
@@ -92,4 +98,28 @@ fn laid_glyphs_past_the_limit_are_refused() -> CoreResult<()> {
         "laid glyphs",
     );
     Ok(())
+}
+
+#[test]
+fn spacing_stations_past_the_limit_are_refused() {
+    assert_refused(
+        along_stations(1.0, false, past_limit::<f64>(), 0.0, None, true),
+        "arc lengths",
+    );
+}
+
+#[test]
+fn nearest_picks_past_the_limit_are_refused() {
+    let points = vec![[0.0, 0.0]; past_limit::<(f64, Point, usize)>()];
+    assert_refused(
+        nearest_points(&points, [0.0, 0.0], 1),
+        "candidate distances",
+    );
+}
+
+#[test]
+fn area_rings_past_the_limit_are_refused() {
+    let ring: Vec<Point> = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
+    let rings: Vec<&[Point]> = vec![ring.as_slice(); past_limit::<(Point, Point)>()];
+    assert_refused(AreaIndex::of(&rings).map(|_| ()), "area rings");
 }

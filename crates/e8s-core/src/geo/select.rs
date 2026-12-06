@@ -176,7 +176,8 @@ pub fn nearest_points(points: &[Point], anchor: Point, n: usize) -> CoreResult<V
             .then_with(|| by_value(a.1[0], b.1[0]))
             .then_with(|| a.2.cmp(&b.2))
     });
-    let picked = keyed.iter().take(n).map(|&(_, _, index)| index).collect();
+    let mut picked = vec_for(n, PICKED)?;
+    picked.extend(keyed.iter().take(n).map(|&(_, _, index)| index));
     in_order(points, picked)
 }
 
