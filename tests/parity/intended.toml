@@ -1139,9 +1139,10 @@ reason = """\
   orientation mixes coordinates more than about 32 orders of magnitude apart: it refused these \
   valid triangles and this spike as self-intersecting and accepted this crossing outline. Where \
   GEOS finds nothing wrong, the GeometryError message is the core's name of the defect, \
-  'Self-intersection', with no location. Outlines within 1e154 m and 32 orders of magnitude \
-  get v0.4.0's verdicts, messages included, and GEOS's underflow (sides under about 1e-154 m \
-  count as collinear) is kept"""
+  'Self-intersection', with no location. Exactly collinear and exactly-on-an-edge inputs at \
+  ordinary magnitudes are recorded in geo.region_exact_degenerate_inputs. Near underflow \
+  (sides about 1e-154 m) the core and GEOS also differ: of 60,000 seeded triangles, 629 that \
+  GEOS refused are accepted and 28 that it accepted are refused"""
 expect = { verdicts = ["ok", "ok", "ok", "ok", "ok", "GeometryError:GEOMETRY"] }
 
 [[case]]
@@ -1154,3 +1155,20 @@ reason = """\
   in GEOS. Regular polygons, crenellations, combs and spirals spend 0.3 to 14 steps per \
   point, a random star of 8,000 spikes about 720"""
 expect = { refused = ["GeometryError:GEOMETRY", 268435456] }
+
+[[case]]
+name = "geo.region_exact_degenerate_inputs"
+reason = """\
+  validity and point location are exact. GEOS's double-double orientation misjudges inputs \
+  that are exactly collinear or exactly on an edge whenever the coordinate differences need \
+  more than 53 bits, which ordinary millimetre values do: the triangle (40.129, 32.756), \
+  (-23.677, -43.527), (24.1775, 13.68525) has a determinant of exactly 0, and v0.4.0 accepted \
+  it in region() and Region, while the core refuses it (GeometryError 'Self-intersection', \
+  SchemaError); the point (0.09975, -1.86775) lies exactly on the closing edge of this \
+  quadrilateral, and GEOS covers called it outside, while the core puts it on the boundary. \
+  No public e8s function locates points yet; the parity case asks Shapely and the core"""
+
+[case.expect]
+region = "GeometryError:GEOMETRY"
+model = "SchemaError:SCHEMA"
+location = [0]

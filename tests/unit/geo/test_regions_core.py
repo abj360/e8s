@@ -14,6 +14,11 @@ Contains:
     test_regression_region_decides_overflowing_orientations_exactly: accepts and refuses
         outlines past 1e154 m, or 32 orders of magnitude wide, by their exact geometry, where
         v0.4.0's rounded orientations did not, and names the defect when GEOS finds none
+    test_regression_millimetre_zero_area_triangle_is_refused: refuses a triangle whose
+        determinant is exactly 0 at millimetre coordinates, which v0.4.0's rounded orientation
+        accepted
+    test_regression_millimetre_point_exactly_on_an_edge_is_covered: puts a point exactly on an
+        edge on the boundary, which GEOS covers called outside
     test_polygon_defect_names_each_rule_as_geos: names every defect class as GEOS does
     test_regression_holes_of_one_or_two_points_keep_shapely_message: refuses a hole of one or
         two points with the message Shapely's ring constructor gave
@@ -30,6 +35,7 @@ Contains:
 
 import math
 from collections.abc import Sequence
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -49,6 +55,9 @@ REGION_MESSAGE = "a region must be a simple ring: no self-crossing, holes inside
 LINEARRING_MESSAGE = "A linearring requires at least 4 coordinates."
 CAPPED_SPIKES = 80_000
 MANY_HOLES = 17_000
+ZERO_AREA_TRIANGLE = ((40.129, 32.756), (-23.677, -43.527), (24.1775, 13.68525))
+QUADRILATERAL = ((-3.909, 2.57), (-0.965, -2.457), (-0.282, -2.171), (1.436, -3.347))
+ON_EDGE = (0.09975, -1.86775)
 CAPPED_SEED = 7
 OVERFLOWING_TRIANGLE = ((4e300, 3e300), (2e300, 1e300), (0.0, 0.0))
 WIDE_SPIKE = ((1.0, 4e150), (4e150, 1.0), (2e150, 2e150), (1e150, 1e150))
@@ -93,6 +102,27 @@ def test_regression_region_decides_overflowing_orientations_exactly() -> None:
     assert shapely.Polygon(OVERFLOWING_CROSSING).is_valid
     with pytest.raises(GeometryError, match=r"^GEOMETRY: Self-intersection \(hint"):
         region(OVERFLOWING_CROSSING)
+
+
+def _exact_turn(a: Sequence[float], b: Sequence[float], c: Sequence[float]) -> Fraction:
+    (ax, ay), (bx, by), (cx, cy) = ([Fraction(v) for v in p] for p in (a, b, c))
+    return (ax - cx) * (by - cy) - (ay - cy) * (bx - cx)
+
+
+def test_regression_millimetre_zero_area_triangle_is_refused() -> None:
+    assert _exact_turn(*ZERO_AREA_TRIANGLE) == 0
+    assert shapely.Polygon(ZERO_AREA_TRIANGLE).is_valid
+    assert geo.polygon_defect(ZERO_AREA_TRIANGLE) == "Self-intersection"
+    with pytest.raises(GeometryError, match=r"^GEOMETRY: Self-intersection \(hint"):
+        region(np.asarray(ZERO_AREA_TRIANGLE))
+    with pytest.raises(SchemaError, match=REGION_MESSAGE):
+        Region(exterior=ZERO_AREA_TRIANGLE)
+
+
+def test_regression_millimetre_point_exactly_on_an_edge_is_covered() -> None:
+    assert _exact_turn(QUADRILATERAL[3], QUADRILATERAL[0], ON_EDGE) == 0
+    assert not shapely.Polygon(QUADRILATERAL).covers(shapely.Point(ON_EDGE))
+    assert geo.locate_points(QUADRILATERAL, [], [ON_EDGE]).tolist() == [0]
 
 
 def test_polygon_defect_names_each_rule_as_geos() -> None:
