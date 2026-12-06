@@ -236,16 +236,12 @@ def test_scaling_check_fails_on_a_quadratic_parser() -> None:
     assert _scaling_per_doubling(quadratic_parse, ARC_COUNT) >= MAX_SCALING_RATIO
 
 
-@pytest.mark.defect("UP-9.1-37")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-37")
 def test_regression_svg_outline_stretches_a_degenerate_span() -> None:
     """Fits a flat line across the full 20 m box width instead of leaving it 5 m (audit 9.1)."""
     min_x, _, max_x, _ = _bounds(svg_outline("M0 0 L5 0", WIDE_BOX))
     assert approx_equal(max_x - min_x, 20.0, abs_tol=FIT_TOL_M)
 
 
-@pytest.mark.defect("UP-9.1-38")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-38")
 def test_regression_svg_outline_ignores_data_d_attributes() -> None:
     """Reads only the d attribute, not data-d, so one path gives one curve (audit 9.1)."""
     markup = '<path data-d="M0 0 L9 9" d="M0 0 L1 0"/>'

@@ -49,6 +49,11 @@ Contains:
     snap_to_grid(), align_points(), distribute_points(): the point maps of snapping
     pick(): looks up a named option, raising UnknownRefError with suggestions
     SIMILARITY_TOL, FALLBACK_TOL, MOVE_TOL, SNAP_EPS: the transform and snapping tolerances
+    polygon_defect(): returns the first rule a polygon breaks, or None when it is valid
+    polygon_area(): returns a polygon's area: its shell's less its holes'
+    ring_signed_area(): returns a ring's area, positive when it runs counter-clockwise
+    locate_points(): tells where each point lies against a polygon: 1 inside, 0 on, -1 outside
+    MAX_VALIDITY_STEPS: bounds the box tests and segment pairs one validity check may spend
 """
 
 from collections.abc import Collection, Mapping, Sequence
@@ -86,6 +91,7 @@ __all__ = [
     "MAX_LAYOUT_PIECES",
     "MAX_STROKE_PIECES",
     "MAX_SUBDIVISION_DEPTH",
+    "MAX_VALIDITY_STEPS",
     "MOVE_TOL",
     "PROJECT_REFINE_STEPS",
     "PROJECT_SAMPLES",
@@ -114,11 +120,15 @@ __all__ = [
     "is_similarity",
     "lay_out_strokes",
     "linear_det",
+    "locate_points",
     "map_ring",
     "mirror_matrix",
     "pick",
+    "polygon_area",
+    "polygon_defect",
     "push_radially",
     "respace_points",
+    "ring_signed_area",
     "rotation_matrix",
     "round_frame",
     "sample_stroke",
@@ -223,3 +233,17 @@ def distribute_points(
     points: Points, axis: int, start: float | None, end: float | None
 ) -> Points: ...
 def pick[V](kind: str, name: str, options: Mapping[str, V]) -> V: ...
+def polygon_defect(
+    exterior: Points | Sequence[Point], holes: Sequence[Points | Sequence[Point]] | None = None
+) -> str | None: ...
+def polygon_area(
+    exterior: Points | Sequence[Point], holes: Sequence[Points | Sequence[Point]] | None = None
+) -> float: ...
+def ring_signed_area(ring: Points | Sequence[Point]) -> float: ...
+def locate_points(
+    exterior: Points | Sequence[Point],
+    holes: Sequence[Points | Sequence[Point]],
+    points: Points | Sequence[Point],
+) -> npt.NDArray[np.int8]: ...
+
+MAX_VALIDITY_STEPS: int
