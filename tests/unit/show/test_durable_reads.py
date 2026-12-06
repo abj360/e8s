@@ -43,11 +43,13 @@ from typing import IO
 
 import pytest
 
-from e8s.show import durable_reads
-from e8s.show.durable_reads import file_identity, has_same_bytes, listed_entries
+from e8s.show import durable_reads, file_compare
+from e8s.show.durable_reads import listed_entries
+from e8s.show.file_compare import file_identity, has_same_bytes
 from tests.fixtures.fsck_repos import list_like_windows, with_stat, with_zero_inode
 
 PIECE = 4
+Opener = Callable[[str, int], int]
 
 
 class _RecordingReader:
@@ -78,18 +80,17 @@ def test_same_file_under_two_names_has_the_same_bytes(
     first.write_bytes(b"same")
     os.link(first, second)
     sizes: list[int] = []
-    real_fdopen = os.fdopen
 
-    def recording_fdopen(descriptor: int, mode: str = "r") -> _RecordingReader:
-        return _RecordingReader(real_fdopen(descriptor, mode), sizes)
+    def recording_open(file: Path, mode: str, *, opener: Opener) -> _RecordingReader:
+        return _RecordingReader(open(file, mode, opener=opener), sizes)
 
-    monkeypatch.setattr(os, "fdopen", recording_fdopen)
+    monkeypatch.setattr(durable_reads, "open", recording_open, raising=False)
     assert has_same_bytes(first, second) is True
     assert sizes
 
 
 def test_same_bytes_compares_every_piece(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(durable_reads, "COMPARE_PIECE_BYTES", PIECE)
+    monkeypatch.setattr(file_compare, "COMPARE_PIECE_BYTES", PIECE)
     base = b"abcd" * 5
     first, same, other = tmp_path / "a", tmp_path / "b", tmp_path / "c"
     first.write_bytes(base)
@@ -102,17 +103,16 @@ def test_same_bytes_compares_every_piece(tmp_path: Path, monkeypatch: pytest.Mon
 def test_same_bytes_reads_each_file_a_piece_at_a_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(durable_reads, "COMPARE_PIECE_BYTES", PIECE)
+    monkeypatch.setattr(file_compare, "COMPARE_PIECE_BYTES", PIECE)
     first, second = tmp_path / "a", tmp_path / "b"
     first.write_bytes(b"abcd" * 5)
     second.write_bytes(b"abcd" * 5)
     sizes: list[int] = []
-    real_fdopen = os.fdopen
 
-    def recording_fdopen(descriptor: int, mode: str = "r") -> _RecordingReader:
-        return _RecordingReader(real_fdopen(descriptor, mode), sizes)
+    def recording_open(file: Path, mode: str, *, opener: Opener) -> _RecordingReader:
+        return _RecordingReader(open(file, mode, opener=opener), sizes)
 
-    monkeypatch.setattr(os, "fdopen", recording_fdopen)
+    monkeypatch.setattr(durable_reads, "open", recording_open, raising=False)
     assert has_same_bytes(first, second) is True
     assert len(sizes) >= 2 * 5
     assert all(0 < size <= PIECE for size in sizes)

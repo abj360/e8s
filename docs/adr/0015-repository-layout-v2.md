@@ -1312,6 +1312,130 @@ NEWLINE`, which returns a new array the size of the document: every dumped docum
   the extra reference would make the rule unnecessary for the fuzz run, but the test stays: any
   comparison hook that keeps results would hit the same array.
 
+### Addendum 2026-12-06: validation compiles with the caller's motions
+
+A stored show keeps only a custom row's motion name and parameters, so `validate_show`,
+`compile_issues` and `revalidate` reported `UNKNOWN_REF` for every registered user motion: they
+built their engine with the default motions (ADR 0027, Context fact 4). Lane P made ADR 0027's
+decision 12:
+
+- **The keyword.** `validate_show`, `validate_paths`, `compile_issues` and `revalidate` take a
+  keyword-only `motions: MotionRegistry = DEFAULT_MOTIONS`, and so do the helpers between them and
+  the engine (`whole_show_checks`, `transition_issues`, and revalidate's per-run state). Each
+  transition's engine is built once with it, as before; no registry is built, stored or hashed.
+  `validate_paths` is a top-level public name too, so the API snapshot changed for three names:
+  `validate_show`, `validate_paths` and `revalidate` (`compile_issues` is not in the snapshot).
+- **Unchanged by default.** With the default registry every report equals the test-only reference
+  of the earlier code, issue order and fields included, on the seeded shows and random edits of
+  the revalidation property, with and without custom rows. A name the registry lacks still reports
+  `UNKNOWN_REF` with the same code, place and message; its hint lists, or suggests from, the
+  registry passed. A motion that raises a non-library exception while compiling still escapes as
+  raised, since the compile loop catches only `E8sError`.
+- **Revalidation.** `revalidate(previous, before, after, motions=m)` equals
+  `validate_show(after, motions=m)`, order included, when `previous` is
+  `validate_show(before, motions=m)`; a property test checks it over random edits that add,
+  change and drop custom rows naming a registered motion, one that returns too few samples at
+  compile and an unregistered name.
+- **Proved wired.** Dropping `motions=` at any of the ten places in the chain (the engine built
+  in `compile_issues`; the calls in `validate_paths`, `transition_issues`, `whole_show_checks`
+  and `validate_show`; revalidate's per-spot recompile, its whole-transition check, its
+  full-validation fallback and both of its run builders) fails the unit tests and, separately,
+  the property test. A counting test builds one engine per transition, each holding
+  the registry passed, and no `MotionRegistry`.
+
+### Addendum 2026-12-06: the race tests cancel pytest's hang dump
+
+- **What happened.** CI run 46597968876 (windows-2022, `slow`, Python 3.14.10) lost worker gw3
+  in `test_one_winner_creating_in_place` with `Windows fatal exception: access violation`. The
+  line is printed inside the per-test hang dump that `faulthandler_timeout = 60` arms, which had
+  started on that test's eight racing threads. An earlier dump in the same session shows
+  `test_one_winner_without_hard_links` also ran past 60 s. It happened once; the rerun passed. It
+  is not reproduced locally: no Windows runner is at hand, and the slow race tests on macOS never
+  crashed.
+- **Reading.** The dump walks every thread's frames from a watchdog thread without holding the
+  GIL. The race tests run 200 trials of 8 threads that create, rename and delete files, so frames
+  are made and freed while the dump reads them. The log points at the dump, not the commit path:
+  the dump broke off mid-line in racer Thread-2793's `_check_manifest` frame, and the fatal
+  handler's own dump, which follows, shows that thread already past it, in `make_folder`; no
+  thread there is marked as the current thread, which fits a fault in the watchdog, a thread
+  that runs no Python code. A reread of `durable_io` and `durable_reads` found each descriptor
+  closed once on every path; that only supports the log, it does not rule out a fault elsewhere.
+- **Decision.** Both race tests request the `no_hang_dump` fixture, which cancels that test's
+  dump and changes nothing else. Without the dump, the tests' own bounds (a 60 s barrier, then a
+  300 s join for each of 8 racers) could run past CI's 30-minute `slow` job, which would then be
+  cancelled with no test named. So both tests also carry pytest-timeout's
+  `timeout(600, method="thread")`: its timer thread holds the GIL, then ends the process. Under
+  pytest-xdist, as CI runs these tests, only the test's name is printed, as
+  `worker 'gw0' crashed while running ...`; the stacks are printed only in a run without workers
+  (`-n 0`).
+- **The 600 s fits the job.** `nox -s slow` runs, for each of two seeds, a parallel run and then
+  a `slow and timing` run with `-n 0`. On the green windows-2022 run 47620347310 (job
+  145989824846, 1,140 s in all): setup 85 s, seed 1 parallel 395 s, seed 1 timing 139 s, seed 2
+  parallel 378 s from +624 s, seed 2 timing 131 s. Seed 2's race tests start at +718 s and +799 s,
+  so a hang is named by +1,318 s or +1,399 s, under the 1,800 s job. In the crash run the second
+  race test starts near +825 s and would be named near +1,425 s, a margin of at least 375 s. A
+  Windows race takes about 100 s. No trial count, timeout or assertion changed. Every other test
+  keeps the 60 s dump.
+- **Tested.** Throwaway pytest processes run with a 1 s dump. A test that sleeps 2.5 s writes
+  `Timeout (0:00:01)` to stderr without the fixture and nothing with it; a no-op fixture fails the
+  second check. A test whose two threads wait forever, with the fixture and a 2 s thread timeout,
+  exits non-zero within 20 s, names the test and writes no dump; without the timeout mark it hangs
+  until the 60 s subprocess bound fails it. Two more tests fail if either race test drops the
+  fixture or the timeout mark. Locally, both race tests run under a 1 s dump with no dump written
+  (8.0 s and 4.7 s). Under pytest-xdist, a hung test with the mark is reported as
+  `worker 'gw0' crashed while running 'test_hang.py::test_racers_hang'`.
+- **What would change our mind.** A crash in a race test with the fixture in place, or an access
+  violation outside any dump, points back at the commit path or the interpreter, and is
+  investigated there.
+
+### Addendum 2026-12-06: each descriptor a stored read opens is closed exactly once
+
+`opened_capped` closed its descriptor in an `except BaseException` that also covered `os.fdopen`.
+Once `os.fdopen` has built a file object, that object owns the descriptor: when wrapping it fails,
+`io.open` closes it, and an interruption that drops it closes it in its finalizer. The handler then
+closed the number a second time. With no other thread the second close raised `EBADF`, which hid
+the original error (a `MemoryError` or a `KeyboardInterrupt` came out as `OSError`); with another
+thread, it could close a file that thread had just opened under the same number. `_open_regular`,
+which `has_same_bytes` uses, had the opposite gap: `os.fdopen` sat outside its `try`, so a failure
+before a file object existed leaked the descriptor.
+
+- **Rule.** A descriptor passes to its file object at a C boundary, never through Python code that
+  could be interrupted between. Both opens go through `durable_reads.opened_checked`, which calls
+  `open(path, "rb", opener=...)`. The opener opens the file without following links, runs `fstat`
+  and the caller's check in its own `try`, closes the descriptor if either raises, and returns it.
+  From that return on, `FileIO` owns the descriptor: its own error path, `io.open` closing the
+  file it built, or the finalizer closes it, once. No code closes a number after the hand-over,
+  and none looks a number up again to decide.
+- **Rejected.** Catching `os.fdopen`'s exception and closing the descriptor (the obvious fix) still
+  closes twice when the failure comes after the file object exists. Closing it only while `fstat`
+  still names the opened file was tried first: an opcode-injection harness found no double close,
+  but another thread reading the same file can get the freed number in between, and concurrent
+  reads of one blob are common. Building `io.FileIO` and `io.BufferedReader` by hand leaves one
+  instruction where the raw file exists but is not yet bound.
+- **What is left.** An interruption between `os.open` returning and the opener's `try` leaks the
+  descriptor, as the same window did before. Injecting an exception at every bytecode of both
+  opens (Python 3.14, `sys.settrace` opcode events) gives no double close and 4 leaks each, all in
+  that window or at the opener's `return`, which runs no periodic check; the earlier code gave 1
+  double close and 3 leaks for `opened_capped` and 45 leaks for `_open_regular`.
+- **Changed.** The returned file object's `name` is the path, not the descriptor number; no caller
+  reads it. On POSIX, `FileIO` marks a descriptor from an opener non-inheritable itself, though
+  `os.open` already did: about +1 us per read (+0.9 to +1.8 us, +4% to +9%), so +9 to +18 ms on
+  a 10,006-blob cold load, measured at load average 4. The `os` calls of a read are unchanged.
+- **Tested.** Recording `os.open`, `os.close`, `os.fstat` and both ways a file object is built
+  (`open` with an opener, `os.fdopen`), each path of both opens ends with every descriptor closed,
+  by `os.close` once where no file object took it and never where one did: refused by lstat (no
+  open), refused by the descriptor's `fstat` (one close), the build failing before the opener runs
+  (no open), failing after it took the descriptor, an interruption that drops the built object,
+  and success. The same cases run against the earlier code fail with `EBADF` for the two failures
+  after the build and leak in `_open_regular`. A test-only copy of the earlier code is the oracle
+  for every refusal (symlink, missing, folder, FIFO swapped in after the lookup, too large at caps
+  around the size) and every success: same exception type, errno, message and cause, or the same
+  bytes.
+- **Counted.** A read that succeeds makes one `os.open`, one `os.fstat` and no `os.close`, as
+  before. To keep `durable_reads.py` under the 500-line cap for show modules, the lstat identity
+  helpers, `has_same_bytes`, `_open_regular` and `file_pieces` moved to `file_compare.py` first,
+  with no change in behaviour.
+
 ### Addendum 2026-12-06: each descriptor an asset write opens is closed or handed over once
 
 `FileAssetStore.put` opened its temp file with `tempfile.mkstemp`, and its in-place file (where

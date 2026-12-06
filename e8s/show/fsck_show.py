@@ -35,7 +35,7 @@ from e8s.show.backend_checks import (
     require_slot_record,
 )
 from e8s.show.durable_io import TEMP_PREFIX
-from e8s.show.durable_reads import has_same_bytes, listed_entries, lstat_mode, read_capped
+from e8s.show.durable_reads import listed_entries, lstat_mode, read_capped
 from e8s.show.file_backend import (
     LOG_DIR,
     LOG_READ_MAX_BYTES,
@@ -46,6 +46,7 @@ from e8s.show.file_backend import (
     SLOT_DIGITS,
     SLOT_MAX_BYTES,
 )
+from e8s.show.file_compare import has_same_bytes
 from e8s.show.fsck_findings import (
     BAD_BLOB,
     BAD_RECORD,

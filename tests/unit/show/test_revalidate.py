@@ -27,6 +27,7 @@ import pytest
 from e8s.choreo.engine import PathEngine
 from e8s.choreo.engine_models import MotionPlan
 from e8s.choreo.models import PlacementPatch
+from e8s.choreo.motion import DEFAULT_MOTIONS, MotionRegistry
 from e8s.choreo.path_models import FacingMode, FacingOverride, PathRow, PathStyle
 from e8s.core.caps import MAX_COUNTS
 from e8s.core.error_codes import ErrorCode
@@ -120,9 +121,9 @@ def test_revalidate_keeps_issues_of_unchanged_items() -> None:
 def _count_full_runs(monkeypatch: pytest.MonkeyPatch) -> list[Show]:
     runs: list[Show] = []
 
-    def counted(show: Show) -> ValidationReport:
+    def counted(show: Show, *, motions: MotionRegistry = DEFAULT_MOTIONS) -> ValidationReport:
         runs.append(show)
-        return validate_show(show)
+        return validate_show(show, motions=motions)
 
     monkeypatch.setattr(revalidate_module, "validate_show", counted)
     return runs
