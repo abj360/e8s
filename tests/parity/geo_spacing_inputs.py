@@ -13,9 +13,12 @@ Contains:
     spacing_count_types(): records counts given as floats, fractions, text, arrays and more
     spacing_real_types(): records starts, ends, radii and origins of every number type
     spacing_nan_and_float32_inputs(): records NaN candidates and a float32 gap
+    spacing_work_caps(): records the step caps and a farthest-point pick refused past its cap,
+        on the core side only
     INPUT_CASES: the cases above
 """
 
+import importlib
 import math
 from collections.abc import Callable, Mapping
 from decimal import Decimal
@@ -154,8 +157,36 @@ def spacing_nan_and_float32_inputs(e8s: ModuleType) -> Mapping[str, Output]:
     }
 
 
+CAPPED_CANDIDATES = 1_000_000
+CAPPED_PICKS = 5_001
+
+
+def spacing_work_caps(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records the step caps of scatter and farthest-point picks, and a pick past its cap.
+
+    v0.4.0 has no cap: the same pick runs there for most of a minute, so the oracle side records
+    that it did not make the call instead of making it.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The caps and the refused pick's record, or "not run" on the oracle side.
+    """
+    try:
+        core = importlib.import_module(f"{e8s.__name__}._core.geo")
+    except ModuleNotFoundError:
+        return {"caps": "not run", "refused": "not run"}
+    candidates = np.zeros((CAPPED_CANDIDATES, 2))
+    return {
+        "caps": [int(core.MAX_SCATTER_STEPS), int(core.MAX_THINNING_STEPS)],
+        "refused": outcome(e8s.distribute_on_points, candidates, CAPPED_PICKS),
+    }
+
+
 INPUT_CASES = (
     Case(area="geo", name="spacing_count_types", run=spacing_count_types),
     Case(area="geo", name="spacing_real_types", run=spacing_real_types),
     Case(area="geo", name="spacing_nan_and_float32_inputs", run=spacing_nan_and_float32_inputs),
+    Case(area="geo", name="spacing_work_caps", run=spacing_work_caps),
 )

@@ -17,7 +17,8 @@
 //!     bridson_samples(): samples an area by Bridson's method from its seeds
 //!     farthest_points(): picks well-spread candidates by greedy farthest-point selection
 //!     random_points(): picks distinct candidates with a seeded draw
-//!     add_all(): adds the functions and constants above to a module
+//!     add_all(): adds the functions above and their constants (the fit tolerance, hex row step,
+//!         Bridson attempts and the scatter and thinning step caps) to a module
 
 use std::panic::AssertUnwindSafe;
 
@@ -25,8 +26,8 @@ use e8s_core::base::{CoreError, ErrorCode, ErrorKind};
 use e8s_core::geo::errors::reject_nan;
 use e8s_core::geo::lattice::{self, Fill, HEX_ROW_FACTOR, Pattern};
 use e8s_core::geo::numeric::Point;
-use e8s_core::geo::scatter::{self, BRIDSON_ATTEMPTS};
-use e8s_core::geo::select;
+use e8s_core::geo::scatter::{self, BRIDSON_ATTEMPTS, MAX_SCATTER_STEPS};
+use e8s_core::geo::select::{self, MAX_THINNING_STEPS};
 use e8s_core::geo::spacing::{self, FIT_EPS};
 use e8s_core::rng::Pcg64;
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArrayDyn};
@@ -387,5 +388,7 @@ pub fn add_all(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(random_points, module)?)?;
     module.add("FIT_EPS", FIT_EPS)?;
     module.add("HEX_ROW_FACTOR", HEX_ROW_FACTOR)?;
-    module.add("BRIDSON_ATTEMPTS", BRIDSON_ATTEMPTS)
+    module.add("BRIDSON_ATTEMPTS", BRIDSON_ATTEMPTS)?;
+    module.add("MAX_SCATTER_STEPS", MAX_SCATTER_STEPS)?;
+    module.add("MAX_THINNING_STEPS", MAX_THINNING_STEPS)
 }

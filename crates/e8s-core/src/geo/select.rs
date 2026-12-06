@@ -6,23 +6,45 @@
 //! picked candidates come back in candidate order.
 //!
 //! Contains:
+//!     MAX_THINNING_STEPS: bounds the distance updates one farthest-point selection may make
 //!     farthest_points(): picks n candidates by greedy farthest-point selection
 //!     random_points(): picks n distinct candidates with a seeded draw
 //!     nearest_points(): picks the n candidates nearest an anchor, ties by y, then x, then order
 
 use std::cmp::Ordering;
 
-use crate::base::CoreResult;
+use crate::base::caps::{MAX_POINTS, MAX_SPOTS};
+use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 use crate::rng::Pcg64;
 
 use super::alloc::{push, vec_for};
 use super::numeric::{Point, norm};
 use super::spacing::spacing_error;
 
+/// Bounds the distance updates one farthest-point selection may make, n picks times N
+/// candidates: a cast's MAX_SPOTS spots from MAX_POINTS candidates, 5,000,000,000, the largest
+/// pick any library caller asks for (about 8 s on macOS arm64). Checked before anything is
+/// allocated, from n and N alone.
+pub const MAX_THINNING_STEPS: u64 = MAX_SPOTS as u64 * MAX_POINTS as u64;
 const PICKED: &str = "picked spots";
 const DISTANCES: &str = "candidate distances";
 
-fn too_many(n: usize, candidates: usize) -> crate::base::CoreError {
+fn too_much_work(n: usize, candidates: usize, steps: u64) -> CoreError {
+    CoreError::new(
+        ErrorKind::Geometry,
+        ErrorCode::Geometry,
+        format!(
+            "picking {n} of {candidates} candidates needs {steps} steps, over the cap of \
+             {MAX_THINNING_STEPS}"
+        ),
+        "pick fewer spots, or thin the candidates first with method=\"random\"",
+    )
+    .with_context("n", i64::try_from(n).unwrap_or(i64::MAX))
+    .with_context("candidates", i64::try_from(candidates).unwrap_or(i64::MAX))
+    .with_context("cap", i64::try_from(MAX_THINNING_STEPS).unwrap_or(i64::MAX))
+}
+
+fn too_many(n: usize, candidates: usize) -> CoreError {
     spacing_error(format!("only {candidates} candidates"), "lower n")
         .with_context("max_fit", i64::try_from(candidates).unwrap_or(i64::MAX))
         .with_context("n", i64::try_from(n).unwrap_or(i64::MAX))
@@ -63,14 +85,19 @@ fn in_order(points: &[Point], mut picked: Vec<usize>) -> CoreResult<Vec<Point>> 
 ///
 /// # Errors
 ///
-/// Returns a SpacingError for n of 0 or more than the candidates, and the out-of-memory error
-/// when the distances cannot be held.
+/// Returns a SpacingError for n of 0 or more than the candidates, a GeometryError when n times
+/// the candidates passes MAX_THINNING_STEPS, before anything is allocated, and the
+/// out-of-memory error when the distances cannot be held.
 pub fn farthest_points(points: &[Point], n: usize) -> CoreResult<Vec<Point>> {
     if n == 0 {
         return Err(spacing_error("need at least 1 spot", "pass n >= 1").with_context("n", 0_i64));
     }
     if n > points.len() {
         return Err(too_many(n, points.len()));
+    }
+    let steps = (n as u64).saturating_mul(points.len() as u64);
+    if steps > MAX_THINNING_STEPS {
+        return Err(too_much_work(n, points.len(), steps));
     }
     let count = points.len() as f64;
     let (sum_x, sum_y) = points
@@ -164,6 +191,17 @@ mod tests {
         let ties = farthest_points(&[[-1.0, 0.0], [1.0, 0.0], [0.0, 0.0]], 1)?;
         assert_eq!(ties, vec![[-1.0, 0.0]]);
         Ok(())
+    }
+
+    #[test]
+    fn farthest_points_refuse_work_past_the_cap() {
+        let points = vec![[0.0, 0.0]; 1_000_000];
+        let refused = farthest_points(&points, 5_001).err();
+        assert_eq!(
+            refused.as_ref().map(CoreError::kind),
+            Some(ErrorKind::Geometry)
+        );
+        assert_eq!(MAX_THINNING_STEPS, 5_000_000_000);
     }
 
     #[test]

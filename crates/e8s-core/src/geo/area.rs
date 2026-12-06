@@ -12,6 +12,7 @@
 //!     AreaIndex: the rings of an area, each with its box and its index by height
 //!     AreaIndex::of(): indexes the rings of an area
 //!     AreaIndex::locate(): tells where a point lies against the area
+//!     AreaIndex::locate_counting(): locates a point and counts the rings and edges it tests
 
 use crate::base::CoreResult;
 
@@ -154,9 +155,11 @@ impl<'a> AreaIndex<'a> {
         })
     }
 
-    fn ring_location(&self, ring: usize, p: Point) -> Location {
+    fn ring_location(&self, ring: usize, p: Point, steps: &mut u64) -> Location {
+        *steps += 1;
         match self.rings.get(ring) {
             Some((env, index)) if p[1] >= env.min_y && p[1] <= env.max_y && p[0] <= env.max_x => {
+                *steps += index.cost(p[1]) as u64;
                 index.locate(p)
             }
             _ => Location::Exterior,
@@ -167,6 +170,12 @@ impl<'a> AreaIndex<'a> {
     /// odd number of rings, else outside.
     #[must_use]
     pub fn locate(&self, p: Point) -> Location {
+        self.locate_counting(p, &mut 0)
+    }
+
+    /// Locates `p` as `locate` does, adding to `steps` one step per ring whose box is tested
+    /// and one per edge tested: a count of operations, the same on every platform.
+    pub fn locate_counting(&self, p: Point, steps: &mut u64) -> Location {
         let mut inside = false;
         let mut step = |at: Location| match at {
             Location::Boundary => true,
@@ -180,8 +189,8 @@ impl<'a> AreaIndex<'a> {
             Some(bands) => bands
                 .at(p[1])
                 .iter()
-                .any(|&ring| step(self.ring_location(ring, p))),
-            None => (0..self.rings.len()).any(|ring| step(self.ring_location(ring, p))),
+                .any(|&ring| step(self.ring_location(ring, p, steps))),
+            None => (0..self.rings.len()).any(|ring| step(self.ring_location(ring, p, steps))),
         };
         if on_boundary {
             Location::Boundary

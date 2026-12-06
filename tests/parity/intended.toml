@@ -1617,3 +1617,16 @@ expect = { nan_candidates = [
   { error = "SchemaError", code = "SCHEMA" },
   { error = "SchemaError", code = "SCHEMA" },
 ], "pos:float32_gap" = [[0.01921765993001534, 0.9856621773880954], [9.596464320904069, 0.2641634715096881], [9.37815688430057, 9.658896393110748]] }
+
+[[case]]
+name = "geo.spacing_work_caps"
+reason = """\
+  farthest-point selection (distribute_on_points, and scatter's final pick) refuses n picks \
+  of N candidates with GeometryError when n * N passes MAX_THINNING_STEPS = 5,000,000,000 (a \
+  cast's MAX_SPOTS from MAX_POINTS candidates), before allocating; scatter refuses with \
+  GeometryError once Bridson spends more than MAX_SCATTER_STEPS = 7,936,000,000 counted \
+  operations (MAX_POINTS samples x 31 tries x 256 steps); v0.4.0 had no cap and ran for \
+  minutes (a 200,000-vertex star at 0.05 m took 110 s in the uncapped core), so the oracle side \
+  does not make these calls"""
+expect = { caps = [7936000000, 5000000000], refused = { error = "GeometryError", code = "GEOMETRY" } }
+

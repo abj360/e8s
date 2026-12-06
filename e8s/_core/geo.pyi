@@ -67,6 +67,7 @@ Contains:
     random_points(): picks distinct candidates with a seeded draw
     FIT_EPS, HEX_ROW_FACTOR, BRIDSON_ATTEMPTS: the fit tolerance, hex row step and Bridson
         attempts of spacing and scatter
+    MAX_SCATTER_STEPS, MAX_THINNING_STEPS: the work caps of scatter and farthest-point picks
     MAX_VALIDITY_STEPS: bounds the box tests and segment pairs one validity check may spend
 """
 
@@ -106,8 +107,10 @@ __all__ = [
     "MAX_LAYOUT_CURVE_PIECES",
     "MAX_LAYOUT_EXTENT_M",
     "MAX_LAYOUT_PIECES",
+    "MAX_SCATTER_STEPS",
     "MAX_STROKE_PIECES",
     "MAX_SUBDIVISION_DEPTH",
+    "MAX_THINNING_STEPS",
     "MAX_VALIDITY_STEPS",
     "MOVE_TOL",
     "PROJECT_REFINE_STEPS",
@@ -205,6 +208,8 @@ SNAP_EPS: float
 FIT_EPS: float
 HEX_ROW_FACTOR: float
 BRIDSON_ATTEMPTS: int
+MAX_SCATTER_STEPS: int
+MAX_THINNING_STEPS: int
 GLYPH_WIDTH: float
 GLYPH_HEIGHT: float
 ADVANCE: float

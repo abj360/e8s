@@ -10,6 +10,8 @@
 //!
 //! Contains:
 //!     BRIDSON_ATTEMPTS: the candidates tried around an active sample before it is dropped
+//!     SCATTER_STEPS_PER_TRY: the average steps one try may spend within the scatter cap
+//!     MAX_SCATTER_STEPS: bounds the operations one scatter may spend
 //!     sample_bound(): bounds the samples a gap allows in a box: its cells, one sample each
 //!     require_sample_bound(): refuses a box and gap whose sample bound is over MAX_POINTS
 //!     py_floor_div(): divides and floors as Python's `//` does for floats
@@ -17,7 +19,8 @@
 
 use std::f64::consts::{PI, SQRT_2};
 
-use crate::base::CoreResult;
+use crate::base::caps::MAX_POINTS;
+use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 use crate::rng::Pcg64;
 
 use super::alloc::{push, vec_for};
@@ -29,9 +32,33 @@ use super::spacing::require_estimate;
 
 /// The candidates tried around an active sample before it is dropped.
 pub const BRIDSON_ATTEMPTS: usize = 30;
+/// The steps one Bridson try may spend on average within MAX_SCATTER_STEPS: its 25 grid cells
+/// and the area's rings and edges that its height reaches.
+pub const SCATTER_STEPS_PER_TRY: u64 = 256;
+/// Bounds the operations one scatter may spend: a step per box test, per ring and edge a point
+/// location tests, and per grid cell a gap test reads. It is MAX_POINTS samples, each with up to
+/// BRIDSON_ATTEMPTS tries and the one that drops it, at SCATTER_STEPS_PER_TRY steps a try:
+/// 7,936,000,000. Measured on macOS arm64: a 109.7 x 48.8 m field at the smallest gap the
+/// sample cap allows (0.11 m) spends 323 million (4% of the cap), a regular 10,000-gon of
+/// radius 50 m at 0.15 m 244 million (3%), 10,000 unit squares at 0.3 m 857 million (11%),
+/// and a 10,000-vertex star of radial spikes (radii 40 and 50 m) at 0.15 m 5.0 billion (63%),
+/// the most of any outline measured. A 200,000-vertex star at 0.05 m, which ran for 110 s
+/// uncapped, is refused at the cap after about 17 s.
+pub const MAX_SCATTER_STEPS: u64 =
+    MAX_POINTS as u64 * (BRIDSON_ATTEMPTS as u64 + 1) * SCATTER_STEPS_PER_TRY;
 /// The cells searched on each side of a candidate's own: two, since a sample closer than the
 /// gap lies at most two cells of `gap / sqrt(2)` away.
 const REACH: i64 = 2;
+/// The grid cells a candidate's gap test reads: its own and two on every side.
+const NEIGHBOUR_CELLS: u64 = 25;
+/// The scatter step cap the core enforces; Rust tests lower it to reach it cheaply.
+#[cfg(not(test))]
+const MAX_SCATTER_STEPS_IN_USE: u64 = MAX_SCATTER_STEPS;
+#[cfg(test)]
+const MAX_SCATTER_STEPS_IN_USE: u64 = TEST_SCATTER_STEPS;
+/// The lowered cap Rust tests use, far above their small samples' steps.
+#[cfg(test)]
+const TEST_SCATTER_STEPS: u64 = 200_000;
 const SAMPLES: &str = "samples";
 const CELLS: &str = "sample cells";
 const ACTIVE: &str = "active samples";
@@ -242,6 +269,31 @@ impl Active {
     }
 }
 
+/// Counts the operations one scatter spends and refuses it once they pass its cap.
+struct Steps {
+    count: u64,
+    cap: u64,
+}
+
+impl Steps {
+    const fn new(cap: u64) -> Self {
+        Self { count: 0, cap }
+    }
+
+    fn check(&self) -> CoreResult<()> {
+        if self.count <= self.cap {
+            return Ok(());
+        }
+        Err(CoreError::new(
+            ErrorKind::Geometry,
+            ErrorCode::Geometry,
+            format!("scattering on this area needs more than {} steps", self.cap),
+            "use a larger min_gap, or an area with fewer vertices",
+        )
+        .with_context("cap", i64::try_from(self.cap).unwrap_or(i64::MAX)))
+    }
+}
+
 /// Samples an area by Bridson's method from `seeds`, every pair at least `min_gap` apart.
 ///
 /// `bounds` is the area's box; `rings` are every shell and hole of it. The first seed is kept
@@ -250,8 +302,9 @@ impl Active {
 ///
 /// # Errors
 ///
-/// Returns a SchemaError for a NaN input, the SpacingError of `require_sample_bound`, and the
-/// out-of-memory error when the samples cannot be held.
+/// Returns a SchemaError for a NaN input, the SpacingError of `require_sample_bound`, a
+/// GeometryError once the scatter spends more than MAX_SCATTER_STEPS, checked after every
+/// try, and the out-of-memory error when the samples cannot be held.
 pub fn bridson(
     rings: &[&[Point]],
     bounds: [f64; 4],
@@ -267,12 +320,21 @@ pub fn bridson(
     require_sample_bound(bounds, min_gap)?;
     let area = AreaIndex::of(rings)?;
     let mut grid = Grid::new(bounds, min_gap)?;
-    let fits = |grid: &Grid, p: Point| {
-        grid.in_box(p) && area.locate(p) == Location::Interior && grid.clear_of_neighbours(p)
+    let mut steps = Steps::new(MAX_SCATTER_STEPS_IN_USE);
+    let fits = |grid: &Grid, p: Point, steps: &mut Steps| {
+        steps.count += 1;
+        if !grid.in_box(p) {
+            return false;
+        }
+        if area.locate_counting(p, &mut steps.count) != Location::Interior {
+            return false;
+        }
+        steps.count += NEIGHBOUR_CELLS + grid.outside.len() as u64;
+        grid.clear_of_neighbours(p)
     };
     let mut active = Active::new();
     for (index, &seed) in seeds.iter().enumerate() {
-        if index == 0 || fits(&grid, seed) {
+        if index == 0 || fits(&grid, seed, &mut steps) {
             grid.add(seed)?;
             active.push()?;
         }
@@ -291,7 +353,9 @@ pub fn bridson(
                 base[0] + radius * libm::cos(theta),
                 base[1] + radius * libm::sin(theta),
             ];
-            if fits(&grid, p) {
+            let kept_here = fits(&grid, p, &mut steps);
+            steps.check()?;
+            if kept_here {
                 grid.add(p)?;
                 active.push()?;
                 kept = true;
@@ -338,6 +402,24 @@ mod tests {
         let order: Vec<usize> = (0..active.count).map(|i| active.nth(i)).collect();
         assert_eq!(order, vec![1, 2, 4, 5, 6, 7, 8, 9]);
         Ok(())
+    }
+
+    #[test]
+    fn scatter_refuses_work_past_its_cap() {
+        let mut rng = Pcg64::from_seed(1);
+        let bounds = [0.0, 0.0, 4.0, 4.0];
+        let refused = bridson(&[&SQUARE], bounds, &[[2.0, 2.0]], 0.02, &mut rng);
+        let err = refused.err();
+        assert_eq!(err.as_ref().map(CoreError::kind), Some(ErrorKind::Geometry));
+        assert_eq!(
+            err.as_ref().map(CoreError::message),
+            Some("scattering on this area needs more than 200000 steps")
+        );
+    }
+
+    #[test]
+    fn the_scatter_cap_holds_its_derivation() {
+        assert_eq!(MAX_SCATTER_STEPS, 7_936_000_000);
     }
 
     #[test]
