@@ -1,12 +1,13 @@
 //! chains --- cuts a polygon's rings into monotone chains and pairs two chains' segments
 //!
-//! Each ring is cut into chains: runs of segments that all head the same way in x and in y. No
-//! two segments of one chain share a point except neighbours at their common vertex, so only
-//! segments of different chains are paired. Within two chains, binary search keeps only the
-//! segments in the overlap of their boxes, and those are paired by walking both along an axis
-//! both move along.
+//! Each ring is cut into chains: runs of at most `MAX_CHAIN_SEGMENTS` segments that all head the
+//! same way in x and in y. No two segments of one chain share a point except neighbours at their
+//! common vertex, so only segments of different chains are paired. Two chains are paired by
+//! halving: a run's box is the box of its end vertices, so runs far apart are set aside in one
+//! test, and only single segments whose boxes meet reach the visitor.
 //!
 //! Contains:
+//!     MAX_CHAIN_SEGMENTS: bounds the segments of one chain
 //!     Segment: one segment of a ring, with its ends
 //!     Chain: a run of segments of one ring that all head the same way in x and in y
 //!     chains_of(): cuts rings into chains
@@ -19,8 +20,15 @@ use super::budget::Budget;
 use super::numeric::Point;
 use super::rings::{Envelope, Ring};
 
-/// Two chains holding at most this many segment pairs are paired directly, with no search.
-const SHORT_PAIRS: usize = 16;
+/// Two runs holding at most this many segment pairs are paired directly, with no more halving.
+const DIRECT_PAIRS: usize = 8;
+/// Room for the pairs of runs that halving keeps pending: each halving adds one, and a pair of
+/// chains of at most `MAX_CHAIN_SEGMENTS` segments each is halved at most twice its base-2
+/// logarithm deep.
+const HALVING_STACK: usize = 2 * MAX_CHAIN_SEGMENTS.ilog2() as usize + 2;
+/// The most segments one chain holds: a longer monotone run is cut, so chain boxes stay tight
+/// around curves that wind inside each other, such as the turns of a spiral.
+pub const MAX_CHAIN_SEGMENTS: usize = 128;
 const CHAINS: &str = "ring chains";
 
 /// One segment of a ring, with its ends.
@@ -64,12 +72,6 @@ pub struct Chain {
     pub dy: i8,
     /// The box of the chain's vertices.
     pub envelope: Envelope,
-}
-
-impl Chain {
-    const fn way(&self, axis: usize) -> i8 {
-        if axis == 0 { self.dx } else { self.dy }
-    }
 }
 
 fn sign(from: f64, to: f64) -> i8 {
@@ -118,7 +120,7 @@ pub fn chains_of(rings: &[Ring]) -> CoreResult<Vec<Chain>> {
         let mut way = (0, 0);
         for (i, pair) in ring.points.windows(2).enumerate() {
             let next = heading(pair[0], pair[1]);
-            if i > start && next != way {
+            if i > start && (next != way || i - start == MAX_CHAIN_SEGMENTS) {
                 close_chain(&mut chains, (index, ring), (start, i), way)?;
                 start = i;
             }
@@ -132,92 +134,22 @@ pub fn chains_of(rings: &[Ring]) -> CoreResult<Vec<Chain>> {
     Ok(chains)
 }
 
-/// Returns the first `k` in `low..high` for which `before(k)` is false, where it is true for a
-/// prefix of the range.
-fn first_after(low: usize, high: usize, before: impl Fn(usize) -> bool) -> usize {
-    let (mut low, mut high) = (low, high);
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if before(middle) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    low
+/// Returns the box of the segments `start..end` of a chain: monotone in x and y, it is the
+/// box of the run's first and last vertices.
+fn run_box(ring: &Ring, (start, end): (usize, usize)) -> Envelope {
+    Envelope::of_segment(ring.vertex(start), ring.segment(end - 1).1)
 }
 
-/// Returns the segments of a chain whose span on each axis it moves along meets `window`.
-fn within(ring: &Ring, chain: &Chain, window: &Envelope) -> (usize, usize) {
-    let (mut low, mut high) = (chain.start, chain.end);
-    for axis in 0..2 {
-        let way = f64::from(chain.way(axis));
-        if way == 0.0 {
-            continue;
-        }
-        let bounds = if axis == 0 {
-            (window.min_x, window.max_x)
-        } else {
-            (window.min_y, window.max_y)
-        };
-        let (from, to) = if way > 0.0 {
-            (bounds.0, bounds.1)
-        } else {
-            (-bounds.1, -bounds.0)
-        };
-        let at = |k: usize| way * ring.points.get(k).map_or(0.0, |p| p[axis]);
-        let first = first_after(low, high, |k| at(k + 1) < from);
-        let end = first_after(first, high, |k| at(k) <= to);
-        (low, high) = (first, end);
-    }
-    (low, high)
-}
-
-/// The segments `start..end` of one chain, read in order of rising coordinate on one axis.
-struct Run<'a> {
-    ring: &'a Ring,
-    index: usize,
-    start: usize,
-    end: usize,
-    rising: bool,
-}
-
-impl Run<'_> {
-    fn len(&self) -> usize {
-        self.end - self.start
-    }
-
-    /// Returns the segment at position `k` and its box.
-    fn piece(&self, k: usize) -> (Segment, Envelope) {
-        let index = if self.rising {
-            self.start + k
-        } else {
-            self.end - 1 - k
-        };
-        let (a, b) = self.ring.segment(index);
-        let segment = Segment {
-            ring: self.index,
-            index,
-            a,
-            b,
-        };
-        (segment, Envelope::of_segment(a, b))
-    }
-}
-
-fn overlap(c: &Envelope, d: &Envelope) -> Envelope {
-    Envelope {
-        min_x: c.min_x.max(d.min_x),
-        max_x: c.max_x.min(d.max_x),
-        min_y: c.min_y.max(d.min_y),
-        max_y: c.max_y.min(d.max_y),
-    }
-}
-
-/// Pairs the segments of two chains whose boxes meet: those inside the overlap of the chains'
-/// boxes, walked together along an axis both chains move along, or all paired when none is or
-/// the chains are short. Two chains of one segment each are the two segments, whose boxes, the
-/// chains' boxes, the caller found meeting.
+/// Pairs the segments of two chains whose boxes meet, by halving: a pair of runs whose boxes
+/// meet is split at the middle of the longer run until the two hold at most `DIRECT_PAIRS`
+/// segment pairs, which are then tested one by one. A run's
+/// box comes from its two end vertices, so a pair of runs far apart is set aside in one test.
+/// Two chains of one segment each are the two segments, whose boxes, the chains' boxes, the
+/// caller found meeting.
+///
+/// # Errors
+///
+/// Returns a GeometryError once `budget` is spent, or the visitor's error.
 pub fn walk(
     rings: &[Ring],
     c: &Chain,
@@ -230,57 +162,55 @@ pub fn walk(
     };
     if c.end - c.start == 1 && d.end - d.start == 1 {
         budget.spend()?;
-        return visit(
-            &segment_of(ring_c, c.ring, c.start),
-            &segment_of(ring_d, d.ring, d.start),
+        let (p, q) = (
+            segment_of(ring_c, c.ring, c.start),
+            segment_of(ring_d, d.ring, d.start),
         );
+        return visit(&p, &q);
     }
-    let short = (c.end - c.start).saturating_mul(d.end - d.start) <= SHORT_PAIRS;
-    let ((c0, c1), (d0, d1)) = if short {
-        ((c.start, c.end), (d.start, d.end))
-    } else {
-        let window = overlap(&c.envelope, &d.envelope);
-        (within(ring_c, c, &window), within(ring_d, d, &window))
-    };
-    let axis = (0..2).find(|&a| !short && c.way(a) != 0 && d.way(a) != 0);
-    let along = axis.unwrap_or(0);
-    let run = |ring, index, (start, end), way: i8| Run {
-        ring,
-        index,
-        start,
-        end,
-        rising: way >= 0,
-    };
-    let runs = (
-        run(ring_c, c.ring, (c0, c1), c.way(along)),
-        run(ring_d, d.ring, (d0, d1), d.way(along)),
-    );
-    let low = |b: &Envelope| b.along(along).0;
-    let high = |b: &Envelope| b.along(along).1;
-    let mut first_d = 0;
+    let mut pending = [((0, 0), (0, 0)); HALVING_STACK];
+    pending[0] = ((c.start, c.end), (d.start, d.end));
+    let mut depth = 1;
     let mut steps = 0_i64;
-    let mut stopped = false;
-    'pairs: for k in 0..runs.0.len() {
-        let (sc, box_c) = runs.0.piece(k);
-        if axis.is_some() {
-            while first_d < runs.1.len() && high(&runs.1.piece(first_d).1) < low(&box_c) {
-                first_d += 1;
-            }
+    while depth > 0 {
+        depth -= 1;
+        let (rc, rd) = pending[depth];
+        steps += 1;
+        if !run_box(ring_c, rc).meets(&run_box(ring_d, rd)) {
+            continue;
         }
-        for k_d in first_d..runs.1.len() {
-            let (sd, box_d) = runs.1.piece(k_d);
-            if axis.is_some() && low(&box_d) > high(&box_c) {
-                break;
+        let (len_c, len_d) = (rc.1 - rc.0, rd.1 - rd.0);
+        if len_c * len_d <= DIRECT_PAIRS {
+            for i in rc.0..rc.1 {
+                let p = segment_of(ring_c, c.ring, i);
+                let box_p = Envelope::of_segment(p.a, p.b);
+                for j in rd.0..rd.1 {
+                    let q = segment_of(ring_d, d.ring, j);
+                    steps += 1;
+                    if box_p.meets(&Envelope::of_segment(q.a, q.b)) && visit(&p, &q)? {
+                        budget.spend_many(steps)?;
+                        return Ok(true);
+                    }
+                }
             }
-            steps += 1;
-            if box_c.meets(&box_d) && visit(&sc, &sd)? {
-                stopped = true;
-                break 'pairs;
+            continue;
+        }
+        let halves = if len_c >= len_d {
+            let middle = rc.0 + len_c / 2;
+            [((rc.0, middle), rd), ((middle, rc.1), rd)]
+        } else {
+            let middle = rd.0 + len_d / 2;
+            [(rc, (rd.0, middle)), (rc, (middle, rd.1))]
+        };
+        for half in halves {
+            if let Some(slot) = pending.get_mut(depth) {
+                *slot = half;
+                depth += 1;
             }
         }
     }
     budget.spend_many(steps)?;
-    Ok(stopped)
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -289,6 +219,22 @@ mod tests {
 
     fn ring(points: &[[f64; 2]]) -> CoreResult<Ring> {
         Ring::from_coords(points)
+    }
+
+    #[test]
+    fn long_monotone_runs_are_cut_at_the_chain_cap() -> CoreResult<()> {
+        let long = MAX_CHAIN_SEGMENTS * 2 + 5;
+        let mut points: Vec<[f64; 2]> = (0..=long)
+            .map(|i| {
+                let t = f64::from(u32::try_from(i).unwrap_or(0));
+                [t, t * t]
+            })
+            .collect();
+        points.push([0.0, 1e9]);
+        let chains = chains_of(&[ring(&points)?])?;
+        let lengths: Vec<usize> = chains.iter().map(|c| c.end - c.start).collect();
+        assert_eq!(&lengths[..3], &[MAX_CHAIN_SEGMENTS, MAX_CHAIN_SEGMENTS, 5]);
+        Ok(())
     }
 
     #[test]

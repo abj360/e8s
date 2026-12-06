@@ -23,7 +23,7 @@ Contains:
     test_region_validity_comes_from_the_core: serves region()'s check and its step cap from the
         core
     test_regression_validity_refuses_past_its_step_cap_with_geometry_error: refuses a random
-        star of 40,000 spikes, which GEOS checked in about 4 s, naming the cap
+        star of 80,000 spikes, which GEOS checked in about 7 s, naming the cap
 """
 
 import math
@@ -45,7 +45,7 @@ SQUARE = ((0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0))
 HOLE = ((1.0, 1.0), (2.0, 1.0), (2.0, 2.0), (1.0, 2.0))
 REGION_MESSAGE = "a region must be a simple ring: no self-crossing, holes inside"
 LINEARRING_MESSAGE = "A linearring requires at least 4 coordinates."
-CAPPED_SPIKES = 40_000
+CAPPED_SPIKES = 80_000
 CAPPED_SEED = 7
 OVERFLOWING_TRIANGLE = ((4e300, 3e300), (2e300, 1e300), (0.0, 0.0))
 WIDE_SPIKE = ((1.0, 4e150), (4e150, 1.0), (2e150, 2e150), (1e150, 1e150))

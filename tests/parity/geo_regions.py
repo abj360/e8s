@@ -47,7 +47,7 @@ SCALES = (1e-300, 1e-160, 1e-9, 1e-3, 1e3, 1e9)
 TIMED_SIZES = (4, 16, 64, 256, 1024, 10_000)
 TIMED_REPEATS = 20
 COVER_POINTS = 4_000
-CAPPED_SPIKES = 40_000
+CAPPED_SPIKES = 80_000
 SPIKY_SIZES = (1_024, 4_096, 10_000)
 
 type Ring = list[tuple[float, float]]
@@ -360,7 +360,7 @@ def region_orientation_overflow(e8s: ModuleType) -> Mapping[str, Output]:
 
 
 def region_validity_step_cap(e8s: ModuleType) -> Mapping[str, Output]:
-    """Records region() on a random star of 40,000 spikes, past the core's validity step cap.
+    """Records region() on a random star of 80,000 spikes, past the core's validity step cap.
 
     Args:
         e8s: The e8s module under test.

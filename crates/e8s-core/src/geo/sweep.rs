@@ -29,29 +29,92 @@ struct Open {
     chain: usize,
 }
 
-/// Returns the axis to sweep along: the one on which the chains' extents, summed, cover the
-/// span of all chains the fewest times over, so the fewest chains are open at once.
-fn sweep_axis(chains: &[Chain]) -> usize {
-    let all = chains
+/// Returns the sum of the chains' extents along `axis` over the span of all of them: how many
+/// chains a sweep along it keeps open, on average.
+fn crowding(chains: &[Chain], all: &Envelope, axis: usize) -> f64 {
+    let (low, high) = all.along(axis);
+    let total: f64 = chains
         .iter()
-        .fold(Envelope::EMPTY, |acc, c| acc.union(c.envelope));
-    let crowding = |axis: usize| {
-        let (low, high) = all.along(axis);
-        let total: f64 = chains
-            .iter()
-            .map(|c| c.envelope.along(axis))
-            .map(|(a, b)| b - a)
-            .sum();
-        total / (high - low)
-    };
-    usize::from(crowding(1) < crowding(0))
+        .map(|c| c.envelope.along(axis))
+        .map(|(a, b)| b - a)
+        .sum();
+    total / (high - low)
 }
 
-/// Returns how many strips the sweep cuts the span across it into: the square root of the
-/// chain count over `STRIP_DIVISOR`, from 1 to `MAX_STRIPS`, so each strip keeps few chains
-/// open.
-fn strip_count(chains: usize) -> usize {
-    (chains.isqrt() / STRIP_DIVISOR).clamp(1, MAX_STRIPS)
+/// Equal strips of the span across the sweep.
+#[derive(Clone, Copy)]
+struct Strips {
+    floor: f64,
+    width: f64,
+    count: usize,
+}
+
+impl Strips {
+    fn new(floor: f64, ceiling: f64, count: usize) -> Self {
+        let width = (ceiling - floor) / f64::from(u32::try_from(count).unwrap_or(1));
+        Self {
+            floor,
+            width,
+            count,
+        }
+    }
+
+    /// Returns the strip that holds `value`; the map rises with `value`.
+    fn of(&self, value: f64) -> usize {
+        if self.width.is_nan() || self.width <= 0.0 {
+            return 0;
+        }
+        let at = ((value - self.floor) / self.width).floor();
+        if at <= 0.0 {
+            0
+        } else {
+            (at as usize).min(self.count - 1)
+        }
+    }
+
+    /// Returns how many strips the chains reach into, summed over the chains.
+    fn memberships(&self, chains: &[Chain], across: usize) -> usize {
+        chains
+            .iter()
+            .map(|c| c.envelope.along(across))
+            .map(|(low, high)| self.of(high) - self.of(low) + 1)
+            .sum()
+    }
+}
+
+/// Chooses the strips: from the square root of the chain count over `STRIP_DIVISOR`, at most
+/// `MAX_STRIPS`, halving down to one, the count whose estimated work is least. The work of `s`
+/// strips holding `m` memberships is `m` to list them plus `open * m * m / s` box tests, where
+/// `open` is the share of chains a sweep keeps open at once; tall chains that reach into every
+/// strip make more strips cost more.
+fn choose_strips(chains: &[Chain], all: &Envelope, axis: usize) -> Strips {
+    let across = 1 - axis;
+    let (floor, ceiling) = all.along(across);
+    let n = chains.len().max(1);
+    let open = crowding(chains, all, axis) / f64::from(u32::try_from(n).unwrap_or(u32::MAX));
+    let work = |strips: &Strips| {
+        let m = f64::from(u32::try_from(strips.memberships(chains, across)).unwrap_or(u32::MAX));
+        let s = f64::from(u32::try_from(strips.count).unwrap_or(1));
+        m + open.max(0.0) * m * m / s
+    };
+    let mut count = (n.isqrt() / STRIP_DIVISOR).clamp(1, MAX_STRIPS);
+    let mut best = Strips::new(floor, ceiling, count);
+    let mut least = work(&best);
+    while count > 1 {
+        count /= 2;
+        let candidate = Strips::new(floor, ceiling, count);
+        let cost = work(&candidate);
+        if cost < least {
+            (best, least) = (candidate, cost);
+        }
+    }
+    best
+}
+
+/// Returns the axis to sweep along: the one on which the chains' extents, summed, cover the
+/// span of all chains the fewest times over, so the fewest chains are open at once.
+fn sweep_axis(chains: &[Chain], all: &Envelope) -> usize {
+    usize::from(crowding(chains, all, 1) < crowding(chains, all, 0))
 }
 
 /// Calls `visit` once for every pair of segments of different chains whose boxes meet; a
@@ -72,25 +135,14 @@ pub fn for_each_pair(
     budget: &mut Budget,
     visit: &mut impl FnMut(&Segment, &Segment) -> CoreResult<bool>,
 ) -> CoreResult<bool> {
-    let axis = sweep_axis(chains);
-    let across = 1 - axis;
     let all = chains
         .iter()
         .fold(Envelope::EMPTY, |acc, c| acc.union(c.envelope));
-    let (floor, ceiling) = all.along(across);
-    let strips = strip_count(chains.len());
-    let width = (ceiling - floor) / f64::from(u32::try_from(strips).unwrap_or(1));
-    let strip_of = |value: f64| -> usize {
-        if width.is_nan() || width <= 0.0 {
-            return 0;
-        }
-        let at = ((value - floor) / width).floor();
-        if at <= 0.0 {
-            0
-        } else {
-            (at as usize).min(strips - 1)
-        }
-    };
+    let axis = sweep_axis(chains, &all);
+    let across = 1 - axis;
+    let grid = choose_strips(chains, &all, axis);
+    let strips = grid.count;
+    let strip_of = |value: f64| grid.of(value);
     let mut order = vec_for(chains.len(), SWEEP)?;
     order.extend(0..chains.len());
     let first = |i: &usize| chains.get(*i).map_or(0.0, |c| c.envelope.along(axis).0);
@@ -160,6 +212,12 @@ mod tests {
         Ring::from_coords(points)
     }
 
+    fn bounds(chains: &[Chain]) -> Envelope {
+        chains
+            .iter()
+            .fold(Envelope::EMPTY, |acc, c| acc.union(c.envelope))
+    }
+
     fn pairs(rings: &[Ring]) -> CoreResult<Vec<(usize, usize, usize, usize)>> {
         let chains = chains_of(rings)?;
         let mut found = Vec::new();
@@ -222,6 +280,39 @@ mod tests {
     }
 
     #[test]
+    fn tall_chains_keep_one_strip_and_short_ones_get_more() -> CoreResult<()> {
+        let teeth: Vec<[f64; 2]> = (0..400)
+            .flat_map(|i| {
+                let x = f64::from(i) * 2.0;
+                [[x, 0.5], [x, 10.0], [x + 1.0, 10.0], [x + 1.0, 0.5]]
+            })
+            .chain([[799.0, 0.0], [0.0, 0.0]])
+            .collect();
+        let tall = chains_of(&[ring(&teeth)?])?;
+        let all = bounds(&tall);
+        assert_eq!(choose_strips(&tall, &all, sweep_axis(&tall, &all)).count, 1);
+        let mut seed = 11_u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            f64::from(u32::try_from(seed >> 40).unwrap_or(0)) / f64::from(1_u32 << 24)
+        };
+        let spikes: Vec<[f64; 2]> = (0..2_000)
+            .map(|i| {
+                let angle = f64::from(i) * std::f64::consts::TAU / 2_000.0;
+                let radius = 1.0 + 5.0 * next();
+                [radius * angle.cos(), radius * angle.sin()]
+            })
+            .collect();
+        let short = chains_of(&[ring(&spikes)?])?;
+        let all = bounds(&short);
+        assert!(choose_strips(&short, &all, sweep_axis(&short, &all)).count > 1);
+        assert_eq!(pairs(&[ring(&teeth)?])?, brute_pairs(&[ring(&teeth)?])?);
+        Ok(())
+    }
+
+    #[test]
     fn the_sweep_runs_along_the_less_crowded_axis() -> CoreResult<()> {
         let comb: Vec<[f64; 2]> = (0..50)
             .flat_map(|i| {
@@ -230,9 +321,10 @@ mod tests {
             })
             .collect();
         let chains = chains_of(&[ring(&comb)?])?;
-        assert_eq!(sweep_axis(&chains), 1);
+        assert_eq!(sweep_axis(&chains, &bounds(&chains)), 1);
         let turned: Vec<[f64; 2]> = comb.iter().map(|p| [p[1], p[0]]).collect();
-        assert_eq!(sweep_axis(&chains_of(&[ring(&turned)?])?), 0);
+        let turned = chains_of(&[ring(&turned)?])?;
+        assert_eq!(sweep_axis(&turned, &bounds(&turned)), 0);
         Ok(())
     }
 }

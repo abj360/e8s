@@ -10,10 +10,12 @@
 
 use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 
-/// Bounds the box tests and segment pairs one validity check may spend. Spending it takes
-/// about 2 s (measured on macOS arm64). Regular polygons, spirals and combs spend a few steps
-/// per point; a random star of 10,000 spikes, whose spikes' boxes all overlap near its centre,
-/// spends about 11 million, and one of 40,000 spikes passes the cap where GEOS took about 4 s.
+/// Bounds the box tests and segment pairs one validity check may spend; spending it takes about
+/// 3 s on macOS arm64. Steps per point measured for the edge search: a regular 10,000-gon 0.3,
+/// an 8,000-point crenellation 3.5, an 8,000-point comb 3.0, a 16,000-point two-arm spiral 14.
+/// A random star of 8,000 spikes, whose spikes' boxes all overlap near its centre, spends about
+/// 720 per point (5.8 million), growing with the square of the spikes: one of 80,000 spikes
+/// passes the cap after about 3 s, where GEOS accepted it in about 7 s.
 pub const MAX_VALIDITY_STEPS: i64 = 1 << 28;
 
 /// Reports a spent budget.
