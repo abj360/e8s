@@ -79,7 +79,9 @@ class _RouteComparisons(ast.NodeTransformer):
 def _routed_namespace(module: ModuleType, hook: KeptComparisons) -> dict[str, object]:
     """Runs the module's source, comparisons routed through the hook, in a fresh namespace."""
     source_file = Path(str(module.__file__))
-    tree = _RouteComparisons().visit(ast.parse(source_file.read_text(), str(source_file)))
+    tree = _RouteComparisons().visit(
+        ast.parse(source_file.read_text(encoding="utf-8"), str(source_file))
+    )
     code = compile(ast.fix_missing_locations(tree), str(source_file), "exec")
     namespace: dict[str, object] = {
         "__name__": module.__name__,
