@@ -253,3 +253,23 @@ budget twenty times over.
 - ADR 0014 (canonical hashing), ADR 0015 (repository layout v2, Phase 3), ADR 0020 (rename),
   ADR 0026 (public model interface); ADR 0027 (custom callables, to be written).
 - Plan: `docs/superpowers/plans/2026-11-24-phase-4-engine-port.md`.
+
+## Addendum 2026-12-06: the wasm crate is its own workspace
+
+`nox -s wheels` failed on main: a wheel built from the sdist with `--locked` stopped at "cannot
+update the lock file ... because --locked was passed". maturin 1.16.0 writes the sdist's root
+`Cargo.toml` with only the members `e8s-py` reaches through path dependencies (`e8s-core`,
+`e8s-py`) but ships the root `Cargo.lock` unchanged. Since the clock port added
+`wasm-bindgen = "=0.2.130"` to `e8s-wasm`, that lock held six registry packages the sdist's
+workspace no longer uses (`wasm-bindgen` and its three helper crates, `bumpalo`, `rustversion`),
+and cargo refuses to prune them under `--locked`. Shipping the wasm crate's files in the sdist
+does not help: maturin still drops it from `members`.
+
+`crates/e8s-wasm` is now its own workspace, as `fuzz/` is: an empty `[workspace]` table, its own
+`Cargo.lock`, and `exclude` in the root workspace. The root lock holds only what the extension
+builds. Because it can no longer inherit, the wasm manifest repeats the root's package fields,
+lints and the `release` and `dist` profiles; a test keeps them equal. `nox -s rust` runs fmt,
+clippy, the tests, the wasm32 dist build and a full `cargo deny check` against both workspaces.
+The notices are unchanged: they cover the crates linked into `e8s._core`, never the wasm build.
+The wheels workflow's sdist job now builds a wheel from the sdist under `--locked`, so CI sees
+this failure before a release does.
