@@ -30,7 +30,7 @@ Contains:
     test_digest_seed_stores_as_a_byte_comparing_seed: compares sessions whose loads seed the encode
         cache by digest with sessions whose loads compare encodings with stored bytes
     test_digest_seed_saves_every_base_kind_as_the_byte_seed: compares both seeds over a move, a
-        count change and a paths edit on each base kind
+        count change and a paths edit on each base kind, with and without blob bytes kept
 """
 
 from collections.abc import Callable
@@ -44,7 +44,7 @@ from e8s.choreo.form_models import Form
 from e8s.choreo.path_models import TransitionSpec
 from e8s.core.errors import E8sError
 from e8s.core.ids import FormId, TransitionId
-from e8s.show import show_io
+from e8s.show import show_io, workspace
 from e8s.show.commit_decode import DecodedBases
 from e8s.show.document_grouping import document_groups
 from e8s.show.document_paths import is_show_doc
@@ -423,13 +423,21 @@ def _byte_seed(ws: Workspace, show: Show, revision: str) -> None:
         ws._remember_exact(revision, show)
 
 
-def _seeds_alike(docs: dict[str, bytes], steps: list[list[tuple[str, int, int]]]) -> None:
-    """Runs reloading and kept sessions with the load's seed and with the byte seed; compares."""
+def _seeds_alike(
+    docs: dict[str, bytes], steps: list[list[tuple[str, int, int]]], *, keeps_blobs: bool = True
+) -> None:
+    """Runs reloading and kept sessions with the load's seed and with the byte seed; compares.
+
+    Workspaces that keep no blob bytes make the load's seed hash every encoding.
+    """
     for session in (_session, _kept_session):
         by_digest, by_bytes = InMemoryRepository(), InMemoryRepository()
         _stored(by_digest, docs)
         _stored(by_bytes, docs)
-        expected = session(by_digest, steps, is_whole=False)
+        with pytest.MonkeyPatch.context() as patched:
+            if not keeps_blobs:
+                patched.setattr(workspace, "WORKSPACE_BLOB_BYTES", 0)
+            expected = session(by_digest, steps, is_whole=False)
         with pytest.MonkeyPatch.context() as patched:
             patched.setattr(show_io, "_seed_encode_cache", _byte_seed)
             assert session(by_bytes, steps, is_whole=False) == expected
@@ -444,8 +452,11 @@ def test_digest_seed_stores_as_a_byte_comparing_seed(data: st.DataObject) -> Non
     _seeds_alike(docs, steps)
 
 
+@pytest.mark.parametrize("keeps_blobs", [True, False])
 @pytest.mark.parametrize("base_kind", BASE_KINDS)
-def test_digest_seed_saves_every_base_kind_as_the_byte_seed(base_kind: str) -> None:
+def test_digest_seed_saves_every_base_kind_as_the_byte_seed(
+    base_kind: str, *, keeps_blobs: bool
+) -> None:
     show = seeded_show(3, 6, SWEEP_SETS)
     steps = [[("move", 0, 0)], [("counts", 1, 0)], [("paths_edit", 1, 0)]]
-    _seeds_alike(_base_documents(show, base_kind), steps)
+    _seeds_alike(_base_documents(show, base_kind), steps, keeps_blobs=keeps_blobs)
