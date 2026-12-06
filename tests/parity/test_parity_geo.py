@@ -237,6 +237,7 @@ def test_region_validity_matches_v040(parity_area: Callable[[str], AreaRun]) -> 
         "region_staircases_timed",
         "region_snapped_circles_timed",
         "region_many_holes_timed",
+        "region_framed_holes_timed",
     ):
         _matched(run, case)
 

@@ -237,13 +237,16 @@ fn hole_defect(rings: &[Ring], budget: &mut Budget) -> CoreResult<Option<Defect>
 
 /// Tells whether a hole lies inside another. Only a hole whose box holds the other's can hold
 /// it, and such a box covers the other's low corner, so each hole is tested only against the
-/// holes a grid of the boxes lists in its low corner's cell.
+/// holes a grid of the boxes lists in its low corner's cell. A holder is indexed by height
+/// bands the first time it is needed, so a test costs only its band's edges.
 fn nested_hole(
     holes: &[Ring],
     boxes: &[Envelope],
     budget: &mut Budget,
 ) -> CoreResult<Option<Defect>> {
     let grid = BoxGrid::new(boxes)?;
+    let mut indexes: Vec<Option<RingIndex<'_>>> = vec_for(holes.len(), RINGS)?;
+    indexes.extend(holes.iter().map(|_| None));
     for (a, (inner, inner_box)) in holes.iter().zip(boxes).enumerate() {
         for &b in grid.holders_of(inner_box) {
             let (Some(outer), Some(outer_box)) = (holes.get(b), boxes.get(b)) else {
@@ -253,9 +256,17 @@ fn nested_hole(
                 continue;
             }
             budget.spend()?;
-            if outer_box.covers(inner_box)
-                && side_of(inner, &RingIndex::Whole(&outer.points), budget)?
-                    == Some(Location::Interior)
+            if !outer_box.covers(inner_box) {
+                continue;
+            }
+            let Some(slot) = indexes.get_mut(b) else {
+                continue;
+            };
+            if slot.is_none() {
+                *slot = Some(RingIndex::of(&outer.points)?);
+            }
+            if let Some(index) = slot.as_ref()
+                && side_of(inner, index, budget)? == Some(Location::Interior)
             {
                 return Ok(Some(Defect::NestedHoles));
             }
@@ -394,6 +405,35 @@ mod tests {
         Ok((MAX_VALIDITY_STEPS - left, found))
     }
 
+    /// Returns a C-shaped hole with `count / 2` vertices along its bottom edge, and
+    /// `count / 2 - 1` tiny holes in its notch: inside its box, outside the hole.
+    fn frame_with_holes_inside(count: u32) -> Vec<Vec<Point>> {
+        let (m, side) = (count / 2, (count / 2).isqrt() + 1);
+        let edge = 2.0 * f64::from(side) + 4.0;
+        let mut frame: Vec<Point> = (0..m)
+            .map(|i| [1.0 + (edge - 2.0) * f64::from(i) / f64::from(m), 1.0])
+            .collect();
+        frame.extend([
+            [edge - 1.0, 1.0],
+            [edge - 1.0, 1.3],
+            [1.3, 1.3],
+            [1.3, edge - 1.3],
+            [edge - 1.0, edge - 1.3],
+            [edge - 1.0, edge - 1.0],
+            [1.0, edge - 1.0],
+        ]);
+        let step = (edge - 6.0) / f64::from(side);
+        let mut holes = vec![frame];
+        holes.extend((0..m - 1).map(|i| {
+            let (x, y) = (
+                2.0 + f64::from(i % side) * step,
+                2.0 + f64::from(i / side) * step,
+            );
+            vec![[x, y], [x + 0.05, y], [x + 0.05, y + 0.05]]
+        }));
+        holes
+    }
+
     #[test]
     fn many_holes_are_checked_in_near_linear_steps() -> CoreResult<()> {
         let count = 2_500_u32;
@@ -413,6 +453,9 @@ mod tests {
             assert_eq!(found, None);
             assert!(spent < 40 * i64::from(count), "{spent} steps");
         }
+        let (spent, found) = hole_steps(&frame_with_holes_inside(count))?;
+        assert_eq!(found, None);
+        assert!(spent < 40 * i64::from(count), "{spent} steps");
         let mut grid = layouts[0].clone();
         grid.push(vec![[10.6, 10.6], [14.4, 10.6], [14.4, 14.4], [10.6, 14.4]]);
         assert_eq!(hole_steps(&grid)?.1, Some(Defect::NestedHoles));

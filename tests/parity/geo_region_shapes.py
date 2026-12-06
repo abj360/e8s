@@ -21,6 +21,8 @@ Contains:
         regions from those outlines at several sizes each
     hole_cells(): returns the grid cells of holes laid out on a grid, in a column or as a plus
     region_many_holes_timed(): builds Region models holding 10,000 to 30,000 small holes
+    framed_holes(): returns C-shaped holes with tiny holes in their notches
+    region_framed_holes_timed(): builds Region models whose big holes' boxes hold many holes
     REGION_SHAPE_CASES: the cases above
 """
 
@@ -58,9 +60,12 @@ HOLE_LAYOUTS = (
     ("plus", 30_000),
 )
 HOLE_SIDE_M = 0.5
+FRAMED_LAYOUTS = ((17_000, 1), (34_000, 1), (20_000, 4))
+FRAMED_SIDE_M = 0.05
 HOLE_PITCH_M = 2.0
 
 type Outline = npt.NDArray[np.float64]
+type Hole = tuple[tuple[float, float], ...]
 
 
 def comb(n: int) -> Outline:
@@ -298,6 +303,59 @@ def region_many_holes_timed(e8s: ModuleType) -> Mapping[str, Output]:
     return {"outcomes": outcomes}
 
 
+def framed_holes(count: int, frames: int) -> list[Hole]:
+    """Returns `frames` C-shaped holes side by side, each with count / (2 * frames) vertices
+    along its bottom edge and as many tiny holes in its notch: inside its box, outside it.
+
+    Args:
+        count: About the number of holes.
+        frames: The number of C-shaped holes.
+
+    Returns:
+        holes: The holes, each frame before the tiny holes in its notch.
+    """
+    per = count // (2 * frames)
+    side = math.isqrt(per) + 1
+    edge = 2.0 * side + 4.0
+    holes: list[Hole] = []
+    for f in range(frames):
+        dx = f * (edge + 1.0)
+        bottom = [(dx + 1.0 + (edge - 2.0) * i / per, 1.0) for i in range(per)]
+        notch = [(edge - 1.0, 1.0), (edge - 1.0, 1.3), (1.3, 1.3), (1.3, edge - 1.3)]
+        notch += [(edge - 1.0, edge - 1.3), (edge - 1.0, edge - 1.0), (1.0, edge - 1.0)]
+        holes.append(tuple(bottom + [(dx + x, y) for x, y in notch]))
+        step = (edge - 6.0) / side
+        for i in range(per):
+            x, y = dx + 2.0 + (i % side) * step, 2.0 + (i // side) * step
+            holes.append(((x, y), (x + FRAMED_SIDE_M, y), (x + FRAMED_SIDE_M, y + FRAMED_SIDE_M)))
+    return holes
+
+
+def region_framed_holes_timed(e8s: ModuleType) -> Mapping[str, Output]:
+    """Builds Region models holding C-shaped holes whose boxes hold thousands of tiny holes:
+    one frame with 17,000 or 34,000 holes in all, and four frames with 20,000.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: "ok" per model, or the error's class.
+    """
+    outcomes: list[JsonValue] = []
+    for count, frames in FRAMED_LAYOUTS:
+        holes = framed_holes(count, frames)
+        right = max(x for hole in holes for x, _ in hole) + 1.0
+        top = max(y for hole in holes for _, y in hole) + 1.0
+        shell = ((0.0, 0.0), (right, 0.0), (right, top), (0.0, top))
+        try:
+            e8s.Region(exterior=shell, holes=tuple(holes))
+        except Exception as error:
+            outcomes.append(type(error).__name__)
+        else:
+            outcomes.append("ok")
+    return {"outcomes": outcomes}
+
+
 REGION_SHAPE_CASES = (
     Case(area="geo", name="region_combs_timed", run=region_combs_timed, timed=True),
     Case(area="geo", name="region_crenellations_timed", run=region_crenellations_timed, timed=True),
@@ -311,4 +369,10 @@ REGION_SHAPE_CASES = (
         timed=True,
     ),
     Case(area="geo", name="region_many_holes_timed", run=region_many_holes_timed, timed=True),
+    Case(
+        area="geo",
+        name="region_framed_holes_timed",
+        run=region_framed_holes_timed,
+        timed=True,
+    ),
 )
