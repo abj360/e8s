@@ -363,6 +363,8 @@ WHEELS_TRIGGERS = """on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "pyproject.toml"
+      - "scripts/maturin_build.in"
+      - "scripts/maturin_build.txt"
       - ".github/workflows/wheels.yml"
   push:
     tags: ["v*"]
