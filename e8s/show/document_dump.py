@@ -90,6 +90,8 @@ def _needs_normalizing(text: str, encoded: bytes) -> bool:
         return True
     if TOO_DEEP in text:
         return True
+    if len(encoded) <= MAX_INT_DIGITS:
+        return False
     return _longest_line(encoded) > MAX_INT_DIGITS
 
 
