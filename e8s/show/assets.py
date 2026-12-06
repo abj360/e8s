@@ -23,7 +23,7 @@ from e8s.core.errors import (
     UnknownRefError,
 )
 from e8s.core.util import ASSET_PREFIX, asset_uri
-from e8s.show.durable_io import NO_HARDLINK_ERRNOS
+from e8s.show.durable_io import CREATED_FILE_MODE, NO_HARDLINK_ERRNOS
 from e8s.show.durable_reads import read_capped
 from e8s.show.integrity import blob_digest
 from e8s.show.layout import ASSET_DIR, holds_layout_1, require_usable_path
@@ -32,7 +32,6 @@ from e8s.show.layout1 import BLOB_MAX_BYTES, TEMP_PREFIX, old_layout_error
 TEMP_DIR = "tmp"
 ASSET_NAME_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-ASSET_FILE_MODE = 0o644
 
 
 class InMemoryAssetStore:
@@ -128,7 +127,7 @@ def _create_in_place(path: Path, data: bytes) -> None:
     def opener(_name: str, _flags: int) -> int:
         """Creates the file, failing with FileExistsError where any file or link has its name."""
         nonlocal is_created
-        descriptor = os.open(path, CREATE_FLAGS, ASSET_FILE_MODE)
+        descriptor = os.open(path, CREATE_FLAGS, CREATED_FILE_MODE)
         is_created = True
         return descriptor
 

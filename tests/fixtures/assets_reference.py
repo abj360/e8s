@@ -17,14 +17,14 @@ import os
 import tempfile
 from pathlib import Path
 
-from e8s.show import assets
+from e8s.show import assets, durable_io
 from e8s.show.layout1 import TEMP_PREFIX
 
 
 def create_in_place(path: Path, data: bytes) -> None:
     """Creates `path` exclusively and writes `data`, removing the file if writing fails."""
     try:
-        descriptor = os.open(path, assets.CREATE_FLAGS, assets.ASSET_FILE_MODE)
+        descriptor = os.open(path, assets.CREATE_FLAGS, durable_io.CREATED_FILE_MODE)
     except FileExistsError:
         return
     try:
