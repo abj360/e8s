@@ -16,7 +16,6 @@
 //!     Curve.wrap(): clamps an arc length to an open curve or wraps it around a closed one
 //!     Curve.point(): returns the point at an arc length already wrapped, unchecked
 //!     Curve.tangent(): returns the unit tangent at an arc length already wrapped
-//!     Curve.breaks(): returns the arc lengths where the curve's pieces meet
 //!     Curve.length(): returns the arc length, raising GeometryError when it is not finite
 //!     Curve.point_at(): returns points at arc lengths, wrapping closed curves
 //!     Curve.tangent_at(): returns unit tangents at arc lengths
@@ -24,11 +23,11 @@
 
 use std::sync::Arc;
 
+use super::alloc::{push, vec_for};
 use super::arc_length::Table;
 use super::errors::{ZERO_TANGENT_TOL, non_finite, reject_nan, zero_length_tangent};
 use super::numeric::{
-    DEG_TO_RAD, Point, clip, index_at_or_below, interp, is_finite_point, linspace, norm, remainder,
-    unique_sorted,
+    DEG_TO_RAD, Point, clip, index_at_or_below, interp, is_finite_point, norm, remainder,
 };
 use crate::base::CoreResult;
 
@@ -39,6 +38,8 @@ pub const DERIVATIVE_STEP: f64 = 1e-6;
 /// outputs depend on the platform.
 pub const BREAK_MERGE_TOL_M: f64 = 1e-9;
 const TURN_DEG: f64 = 360.0;
+const POINTS_WHAT: &str = "points";
+const TANGENTS_WHAT: &str = "tangents";
 
 /// Names the eleven curve kinds as their models' `kind` fields do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +138,14 @@ pub struct Curve {
     pub(super) kind: Kind,
     pub(super) depth: u32,
     pub(super) closed: bool,
+    /// An upper bound on the arc lengths `breaks` gathers in this curve's own list before it
+    /// drops repeats, saturating at `usize::MAX`; each part's list is bounded by its own count.
+    /// It is computed from the parts' bounds when the curve is built, so a join that reuses
+    /// one part at every level is measured without walking its uses. It is exact for a curve
+    /// of no parts, and for joins of untrimmed curves of positive length whose lists hold no
+    /// value twice, such as a ring joined with itself; a trim or a zero-length part makes it
+    /// an overestimate.
+    pub(super) break_count: usize,
     pub(super) shape: Shape,
 }
 
@@ -317,27 +326,6 @@ impl Curve {
         unit([b[0] - a[0], b[1] - a[1]])
     }
 
-    /// Returns the arc lengths where the curve's pieces meet, from 0 to the length.
-    #[must_use]
-    pub fn breaks(&self) -> Vec<f64> {
-        match &self.shape {
-            Shape::Polyline { cumulative, .. } => cumulative.clone(),
-            Shape::Sampled { table, pieces, .. } if *pieces > 0 => linspace(0.0, 1.0, pieces + 1)
-                .into_iter()
-                .map(|t| table.arc_length(t))
-                .collect(),
-            Shape::Composite { parts, offsets } => {
-                let mut values = offsets.clone();
-                for (part, offset) in parts.iter().zip(offsets) {
-                    values.extend(part.breaks().into_iter().map(|value| value + offset));
-                }
-                unique_sorted(values)
-            }
-            Shape::Trimmed { base, s0, s1 } => trimmed_breaks(base, *s0, *s1),
-            _ => vec![0.0, self.raw_length()],
-        }
-    }
-
     /// Returns the arc length in meters.
     ///
     /// # Errors
@@ -354,15 +342,17 @@ impl Curve {
     ///
     /// Returns a SchemaError for a NaN arc length and a GeometryError when the length or a
     /// point is not finite.
-    pub fn point_at(&self, s: &[f64]) -> CoreResult<Vec<Point>> {
+    /// The output is reserved before the first arc length is read, so an output too large
+    /// to allocate raises the out-of-memory error at once.
+    pub fn point_at(&self, s: impl ExactSizeIterator<Item = f64>) -> CoreResult<Vec<Point>> {
         self.require_finite_length("point_at")?;
-        let mut points = Vec::with_capacity(s.len());
-        for &value in s {
+        let mut points = vec_for(s.len(), POINTS_WHAT)?;
+        for value in s {
             let point = self.point(self.wrap(reject_nan("s", value)?));
             if !is_finite_point(point) {
                 return Err(non_finite(self.kind.name(), "point_at"));
             }
-            points.push(point);
+            push(&mut points, point, POINTS_WHAT)?;
         }
         Ok(points)
     }
@@ -373,15 +363,15 @@ impl Curve {
     ///
     /// Returns a SchemaError for a NaN arc length, a ZeroLengthError where the curve has no
     /// direction and a GeometryError when the length or a tangent is not finite.
-    pub fn tangent_at(&self, s: &[f64]) -> CoreResult<Vec<Point>> {
+    pub fn tangent_at(&self, s: impl ExactSizeIterator<Item = f64>) -> CoreResult<Vec<Point>> {
         self.require_finite_length("tangent_at")?;
-        let mut tangents = Vec::with_capacity(s.len());
-        for &value in s {
+        let mut tangents = vec_for(s.len(), TANGENTS_WHAT)?;
+        for value in s {
             let tangent = self.tangent(self.wrap(reject_nan("s", value)?))?;
             if !is_finite_point(tangent) {
                 return Err(non_finite(self.kind.name(), "tangent_at"));
             }
-            tangents.push(tangent);
+            push(&mut tangents, tangent, TANGENTS_WHAT)?;
         }
         Ok(tangents)
     }
@@ -391,10 +381,16 @@ impl Curve {
     /// # Errors
     ///
     /// Returns a SchemaError for a NaN arc length.
-    pub fn points(&self, s: &[f64]) -> CoreResult<Vec<Point>> {
-        s.iter()
-            .map(|&value| Ok(self.point(reject_nan("s", value)?)))
-            .collect()
+    pub fn points(&self, s: impl ExactSizeIterator<Item = f64>) -> CoreResult<Vec<Point>> {
+        let mut points = vec_for(s.len(), POINTS_WHAT)?;
+        for value in s {
+            push(
+                &mut points,
+                self.point(reject_nan("s", value)?),
+                POINTS_WHAT,
+            )?;
+        }
+        Ok(points)
     }
 
     /// Raises the non-finite GeometryError of `operation` when the length is not finite.
@@ -408,23 +404,6 @@ impl Curve {
     }
 }
 
-/// Returns the breaks of the piece of `base` from `s0` to `s1`, measured from `s0`, dropping
-/// inner breaks within `BREAK_MERGE_TOL_M` of either end.
-fn trimmed_breaks(base: &Curve, s0: f64, s1: f64) -> Vec<f64> {
-    let (lo, hi) = if s1 < s0 { (s1, s0) } else { (s0, s1) };
-    let inner = base
-        .breaks()
-        .into_iter()
-        .filter(|value| *value > lo + BREAK_MERGE_TOL_M && *value < hi - BREAK_MERGE_TOL_M);
-    let mut values: Vec<f64> = [s0, s1]
-        .into_iter()
-        .chain(inner)
-        .map(|value| (value - s0).abs())
-        .collect();
-    values.sort_by(f64::total_cmp);
-    values
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::numeric::power;
@@ -436,6 +415,26 @@ mod tests {
         for base in [0.1, 0.7, 1.3, -2.5, awkward[0], awkward[1]] {
             assert_eq!(power(base, 2.0).to_bits(), (base * base).to_bits());
         }
+    }
+
+    /// More arc lengths than an output of points within `isize::MAX` bytes holds.
+    const PAST_ISIZE_MAX_POINTS: usize = (isize::MAX as usize) / size_of::<Point>() + 1;
+
+    #[test]
+    fn an_output_too_large_to_reserve_is_refused_before_any_arc_length_is_read() -> CoreResult<()> {
+        let curve = Curve::segment([0.0, 0.0], [1.0, 0.0])?;
+        let many = || (0..PAST_ISIZE_MAX_POINTS).map(|_| f64::NAN);
+        for result in [
+            curve.point_at(many()),
+            curve.tangent_at(many()),
+            curve.points(many()),
+        ] {
+            let Err(err) = result else {
+                unreachable!("an output past isize::MAX bytes was reserved");
+            };
+            assert!(err.is_out_of_memory(), "{err}");
+        }
+        Ok(())
     }
 
     #[test]

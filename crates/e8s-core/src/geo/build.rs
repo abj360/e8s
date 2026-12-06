@@ -13,14 +13,11 @@
 //!     Curve.bezier(): builds a Bézier curve from its control points
 //!     Curve.svg(): builds one SVG subpath under an affine map
 //!     Curve.spiral(): builds an Archimedean spiral
-//!     Curve.composite(): joins curves end to end
-//!     Curve.trimmed(): views the piece of a curve between two arc lengths
 
-use std::sync::Arc;
-
+use super::alloc::{collect, push, try_collect, vec_for};
 use super::arc_length::{TABLE_SAMPLES, Table, require_table_size};
 use super::curve::{Curve, Kind, Shape};
-use super::errors::{reject_nan, require_depth, require_geometry_size};
+use super::errors::{reject_nan, require_geometry_size};
 use super::native::{
     MAX_BEZIER_DEGREE, Native, SPIRAL_SAMPLES_PER_TURN, SPLINE_SAMPLES_PER_SEGMENT,
     SVG_SAMPLES_PER_PIECE, SplineSegment, SvgPiece, binomials,
@@ -30,13 +27,16 @@ use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 
 const FULL_TURN_RAD: f64 = 2.0 * std::f64::consts::PI;
 const MIN_POINTS: usize = 2;
+/// The breaks of a curve of one piece: its start and its length.
+const ONE_PIECE_BREAKS: usize = 2;
+const VERTICES_WHAT: &str = "polyline vertices";
 
 fn point(field: &'static str, value: Point) -> CoreResult<Point> {
     Ok([reject_nan(field, value[0])?, reject_nan(field, value[1])?])
 }
 
 fn points(field: &'static str, values: &[Point]) -> CoreResult<Vec<Point>> {
-    values.iter().map(|value| point(field, *value)).collect()
+    try_collect(values.iter().map(|value| point(field, *value)), field)
 }
 
 fn too_few(kind: Kind, count: usize) -> CoreError {
@@ -71,10 +71,16 @@ fn sampled(
     pieces: usize,
 ) -> CoreResult<Curve> {
     let table = Table::build(&native, samples)?;
+    let break_count = if pieces > 0 {
+        pieces.saturating_add(1)
+    } else {
+        ONE_PIECE_BREAKS
+    };
     Ok(Curve {
         kind,
         depth: 0,
         closed,
+        break_count,
         shape: Shape::Sampled {
             native,
             table,
@@ -95,6 +101,7 @@ impl Curve {
             kind: Kind::Segment,
             depth: 0,
             closed: false,
+            break_count: ONE_PIECE_BREAKS,
             shape: Shape::Segment {
                 a,
                 b,
@@ -111,18 +118,26 @@ impl Curve {
     /// Returns a SchemaError for a NaN coordinate and a GeometryError for fewer than 2 points.
     pub fn polyline(vertices: &[Point], closed: bool) -> CoreResult<Self> {
         require_points(Kind::Polyline, vertices.len())?;
-        let mut vertices = points("points", vertices)?;
-        if closed && let Some(first) = vertices.first().copied() {
-            vertices.push(first);
+        let given = vertices;
+        let room = given.len().saturating_add(usize::from(closed));
+        let mut vertices = vec_for(room, VERTICES_WHAT)?;
+        for vertex in given {
+            push(&mut vertices, point("points", *vertex)?, VERTICES_WHAT)?;
         }
-        let cumulative = cumulative(&vertices);
+        if closed && let Some(first) = vertices.first().copied() {
+            push(&mut vertices, first, VERTICES_WHAT)?;
+        }
+        let cumulative = cumulative(&vertices)?;
+        let xs = collect(vertices.iter().map(|vertex| vertex[0]), VERTICES_WHAT)?;
+        let ys = collect(vertices.iter().map(|vertex| vertex[1]), VERTICES_WHAT)?;
         Ok(Self {
             kind: Kind::Polyline,
             depth: 0,
             closed,
+            break_count: cumulative.len(),
             shape: Shape::Polyline {
-                xs: vertices.iter().map(|vertex| vertex[0]).collect(),
-                ys: vertices.iter().map(|vertex| vertex[1]).collect(),
+                xs,
+                ys,
                 vertices,
                 cumulative,
             },
@@ -141,6 +156,7 @@ impl Curve {
             kind: Kind::Arc,
             depth: 0,
             closed: false,
+            break_count: ONE_PIECE_BREAKS,
             shape: Shape::CircularArc {
                 center: point("center", center)?,
                 radius,
@@ -162,6 +178,7 @@ impl Curve {
             kind: Kind::Circle,
             depth: 0,
             closed: true,
+            break_count: ONE_PIECE_BREAKS,
             shape: Shape::Circle {
                 center: point("center", center)?,
                 radius,
@@ -196,7 +213,9 @@ impl Curve {
     /// table over `MAX_TABLE` samples.
     pub fn spline(through: &[Point], alpha: f64, closed: bool) -> CoreResult<Self> {
         require_points(Kind::Spline, through.len())?;
-        let through = points("points", through)?;
+        for value in through {
+            point("points", *value)?;
+        }
         let alpha = reject_nan("alpha", alpha)?;
         let count = if closed {
             through.len()
@@ -205,6 +224,7 @@ impl Curve {
         };
         let samples = samples_per(SPLINE_SAMPLES_PER_SEGMENT, count);
         require_table_size(samples)?;
+        let through = points("points", through)?;
         let controls = spline_controls(&through, closed);
         let segments = controls
             .windows(4)
@@ -297,67 +317,6 @@ impl Curve {
         };
         sampled(Kind::Spiral, false, native, samples, 0)
     }
-
-    /// Joins `parts` end to end; part i starts at the summed length of the parts before it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a GeometryError for no parts, for parts nested `MAX_CURVE_DEPTH` deep, or for a
-    /// part whose length is not finite.
-    pub fn composite(parts: Vec<Arc<Self>>, closed: bool) -> CoreResult<Self> {
-        if parts.is_empty() {
-            return Err(CoreError::new(
-                ErrorKind::Geometry,
-                ErrorCode::Geometry,
-                "a composite curve needs parts",
-                "pass one or more curves",
-            ));
-        }
-        let depth = nested_depth(parts.iter().map(|part| part.depth))?;
-        let mut offsets = Vec::with_capacity(parts.len() + 1);
-        let mut total = 0.0;
-        offsets.push(total);
-        for part in &parts {
-            total += part.length()?;
-            offsets.push(total);
-        }
-        Ok(Self {
-            kind: Kind::Composite,
-            depth,
-            closed,
-            shape: Shape::Composite { parts, offsets },
-        })
-    }
-
-    /// Views the piece of `base` from arc length `s0` to `s1`, reversed when `s0 > s1`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a SchemaError for a NaN arc length and a GeometryError for a base nested
-    /// `MAX_CURVE_DEPTH` deep.
-    pub fn trimmed(base: Arc<Self>, s0: f64, s1: f64) -> CoreResult<Self> {
-        Ok(Self {
-            kind: Kind::Trimmed,
-            depth: nested_depth([base.depth])?,
-            closed: false,
-            shape: Shape::Trimmed {
-                base,
-                s0: reject_nan("s0", s0)?,
-                s1: reject_nan("s1", s1)?,
-            },
-        })
-    }
-}
-
-/// Returns the nesting depth of a join or trim of curves at `depths`: one more than the deepest.
-fn nested_depth(depths: impl IntoIterator<Item = u32>) -> CoreResult<u32> {
-    let depth = depths
-        .into_iter()
-        .max()
-        .unwrap_or_default()
-        .saturating_add(1);
-    require_depth(depth)?;
-    Ok(depth)
 }
 
 /// Returns the spline's controls: the points with a phantom at each open end mirrored through
@@ -381,48 +340,29 @@ fn spline_controls(through: &[Point], closed: bool) -> Vec<Point> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::errors::MAX_CURVE_DEPTH;
+    use super::super::alloc::TEST_LIMIT_BYTES;
     use super::*;
 
     #[test]
-    fn a_trim_past_the_depth_cap_is_refused() {
-        let Ok(mut curve) = Curve::segment([0.0, 0.0], [1.0, 0.0]).map(Arc::new) else {
-            unreachable!("a finite segment builds");
-        };
-        for level in 1..=MAX_CURVE_DEPTH {
-            let Ok(trimmed) = Curve::trimmed(curve, 0.0, 1.0) else {
-                unreachable!("level {level} is within the cap");
+    fn a_polyline_over_the_test_limit_is_refused_with_out_of_memory() {
+        let count = TEST_LIMIT_BYTES / size_of::<Point>() + 1;
+        let vertices: Vec<Point> = (0..count).map(|i| [i as f64, 0.0]).collect();
+        for closed in [false, true] {
+            let Err(err) = Curve::polyline(&vertices, closed) else {
+                unreachable!("a polyline over the test limit was copied");
             };
-            assert_eq!(trimmed.depth(), level);
-            curve = Arc::new(trimmed);
+            assert!(err.is_out_of_memory(), "{err}");
         }
-        let Err(err) = Curve::trimmed(Arc::clone(&curve), 0.0, 1.0) else {
-            unreachable!("a trim past the cap was built");
-        };
-        assert_eq!(err.code(), ErrorCode::Geometry);
-        assert!(Curve::composite(vec![curve], false).is_err());
     }
 
     #[test]
-    fn a_join_takes_the_depth_of_its_deepest_part() {
-        let Ok(shallow) = Curve::segment([0.0, 0.0], [1.0, 0.0]).map(Arc::new) else {
-            unreachable!("a finite segment builds");
+    fn a_spline_over_the_table_cap_is_refused_before_its_points_are_copied() {
+        let count = TEST_LIMIT_BYTES / size_of::<Point>() + 1;
+        let through: Vec<Point> = (0..count).map(|i| [i as f64, 0.0]).collect();
+        let Err(err) = Curve::spline(&through, 0.5, false) else {
+            unreachable!("a spline over the table cap was built");
         };
-        let mut deep = Arc::clone(&shallow);
-        for _ in 0..3 {
-            let Ok(trimmed) = Curve::trimmed(deep, 0.0, 1.0) else {
-                unreachable!("three levels are within the cap");
-            };
-            deep = Arc::new(trimmed);
-        }
-        for parts in [
-            vec![Arc::clone(&shallow), Arc::clone(&deep)],
-            vec![deep, shallow],
-        ] {
-            let Ok(joined) = Curve::composite(parts, false) else {
-                unreachable!("a four-level join builds");
-            };
-            assert_eq!(joined.depth(), 4);
-        }
+        assert!(!err.is_out_of_memory(), "{err}");
+        assert_eq!(err.kind(), crate::base::ErrorKind::Geometry);
     }
 }

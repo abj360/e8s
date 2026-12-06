@@ -26,8 +26,8 @@ from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
 
+from e8s._core.time import count_to_seconds, validate_timeline
 from e8s.core.errors import E8sError
-from e8s.time.clock import count_to_seconds
 from e8s.time.models import (
     AudioTrack,
     Cue,
@@ -39,7 +39,6 @@ from e8s.time.models import (
     TimelineMode,
 )
 from e8s.time.timeline import new_timeline
-from e8s.time.validate import validate_timeline
 
 
 def _codes(tl: Timeline) -> list[str]:

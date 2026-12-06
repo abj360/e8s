@@ -35,9 +35,8 @@ mod maps;
 mod simplex;
 mod svg;
 
-use std::borrow::Cow;
-
 use e8s_core::geo::arc_length::TABLE_SAMPLES;
+use e8s_core::geo::breaks::MAX_CURVE_BREAKS;
 use e8s_core::geo::curve::{BREAK_MERGE_TOL_M, DERIVATIVE_STEP};
 use e8s_core::geo::errors::MAX_CURVE_DEPTH;
 use e8s_core::geo::flatten::{INITIAL_SPLITS, MAX_SUBDIVISION_DEPTH};
@@ -47,22 +46,29 @@ use e8s_core::geo::native::{
 };
 use e8s_core::geo::numeric::Point;
 use e8s_core::geo::project::{GOLDEN, PROJECT_REFINE_STEPS, PROJECT_SAMPLES};
+use numpy::ndarray::ArrayView1;
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
 use pyo3::prelude::*;
 
 use crate::errors::guard;
 use convert::curve_of;
 
-fn values<'a>(s: &'a PyReadonlyArray1<'_, f64>) -> Cow<'a, [f64]> {
-    s.as_slice().map_or_else(
-        |_| Cow::Owned(s.as_array().iter().copied().collect()),
-        Cow::Borrowed,
-    )
+/// Arc lengths read in place: a contiguous array as a slice, any other as a strided view, so
+/// none is copied before the core reserves its output.
+enum Values<'a> {
+    Slice(&'a [f64]),
+    View(ArrayView1<'a, f64>),
 }
 
-fn point_array<'py>(py: Python<'py>, points: &[Point]) -> PyResult<Bound<'py, PyArray2<f64>>> {
-    let flat: Vec<f64> = points.iter().flatten().copied().collect();
-    PyArray1::from_vec(py, flat).reshape([points.len(), 2])
+fn values<'a>(s: &'a PyReadonlyArray1<'_, f64>) -> Values<'a> {
+    s.as_slice()
+        .map_or_else(|_| Values::View(s.as_array()), Values::Slice)
+}
+
+/// Hands the core's points to numpy as an (N, 2) array without copying them.
+fn point_array(py: Python<'_>, points: Vec<Point>) -> PyResult<Bound<'_, PyArray2<f64>>> {
+    let rows = points.len();
+    PyArray1::from_vec(py, points.into_flattened()).reshape([rows, 2])
 }
 
 /// Returns the arc length of a curve in meters.
@@ -92,8 +98,11 @@ fn curve_point_at<'py>(
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
     let core = curve_of(curve)?;
     let s = values(&s);
-    let points = guard("curve_point_at", || core.point_at(&s))?;
-    point_array(curve.py(), &points)
+    let points = guard("curve_point_at", || match &s {
+        Values::Slice(slice) => core.point_at(slice.iter().copied()),
+        Values::View(view) => core.point_at(view.iter().copied()),
+    })?;
+    point_array(curve.py(), points)
 }
 
 /// Returns unit tangents at arc lengths as an (N, 2) array, wrapped as `curve_point_at` wraps.
@@ -110,8 +119,11 @@ fn curve_tangent_at<'py>(
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
     let core = curve_of(curve)?;
     let s = values(&s);
-    let tangents = guard("curve_tangent_at", || core.tangent_at(&s))?;
-    point_array(curve.py(), &tangents)
+    let tangents = guard("curve_tangent_at", || match &s {
+        Values::Slice(slice) => core.tangent_at(slice.iter().copied()),
+        Values::View(view) => core.tangent_at(view.iter().copied()),
+    })?;
+    point_array(curve.py(), tangents)
 }
 
 /// Returns points at arc lengths as given, with no wrapping and no finiteness check.
@@ -128,8 +140,11 @@ fn curve_points<'py>(
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
     let core = curve_of(curve)?;
     let s = values(&s);
-    let points = guard("curve_points", || core.points(&s))?;
-    point_array(curve.py(), &points)
+    let points = guard("curve_points", || match &s {
+        Values::Slice(slice) => core.points(slice.iter().copied()),
+        Values::View(view) => core.points(view.iter().copied()),
+    })?;
+    point_array(curve.py(), points)
 }
 
 /// Returns the arc lengths where a curve's pieces meet, from 0 to its length.
@@ -141,7 +156,7 @@ fn curve_points<'py>(
 #[pyfunction]
 fn curve_breaks<'py>(curve: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let core = curve_of(curve)?;
-    let breaks = guard("curve_breaks", || Ok(core.breaks()))?;
+    let breaks = guard("curve_breaks", || core.breaks())?;
     Ok(PyArray1::from_vec(curve.py(), breaks))
 }
 
@@ -187,7 +202,7 @@ fn curve_to_polyline<'py>(
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
     let core = curve_of(curve)?;
     let vertices = guard("curve_to_polyline", || core.to_polyline(tol, cap))?;
-    point_array(curve.py(), &vertices)
+    point_array(curve.py(), vertices)
 }
 
 /// Adds every public function and constant of the geo area to the `e8s._core.geo` module.
@@ -217,6 +232,7 @@ pub fn add_all(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("INITIAL_SPLITS", INITIAL_SPLITS)?;
     module.add("MAX_SUBDIVISION_DEPTH", MAX_SUBDIVISION_DEPTH)?;
     module.add("MAX_CURVE_DEPTH", MAX_CURVE_DEPTH)?;
+    module.add("MAX_CURVE_BREAKS", MAX_CURVE_BREAKS)?;
     module.add("PROJECT_SAMPLES", PROJECT_SAMPLES)?;
     module.add("PROJECT_REFINE_STEPS", PROJECT_REFINE_STEPS)?;
     module.add("GOLDEN", GOLDEN)?;

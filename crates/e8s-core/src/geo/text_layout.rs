@@ -18,6 +18,7 @@
 //!     lay_out_strokes(): parses each glyph once, checks the caps, and maps every stroke
 //!     format_g(): formats a number as Python's `format(value, ".<precision>g")` does
 
+use super::alloc::{push, try_collect, vec_for};
 use super::errors::reject_nan;
 use super::native::SvgPiece;
 use super::numeric::Point;
@@ -40,6 +41,8 @@ pub const MAX_LAYOUT_PIECES: i64 = 512_000;
 pub const MAX_LAYOUT_CURVE_PIECES: i64 = 60_000;
 const EXTENT_PRECISION: usize = 3;
 const DEFAULT_G_PRECISION: usize = 6;
+const STROKES_WHAT: &str = "glyph strokes";
+const LAID_WHAT: &str = "laid glyphs";
 
 /// One distinct glyph of the text: its character, font URI, scale to the cap height and the
 /// path data of its strokes.
@@ -147,7 +150,7 @@ fn unplaced(glyph: usize, line: usize) -> CoreError {
 
 /// Parses each stroke of a glyph, rejecting one that is not one subpath.
 fn parse_strokes(host: &dyn TextHost, glyph: &LayoutGlyph) -> CoreResult<Vec<Subpath>> {
-    let mut strokes = Vec::with_capacity(glyph.strokes.len());
+    let mut strokes = vec_for(glyph.strokes.len(), STROKES_WHAT)?;
     for d in &glyph.strokes {
         let mut subpaths = parse_path_text(host, d)?;
         if subpaths.len() != 1 {
@@ -165,7 +168,9 @@ fn parse_strokes(host: &dyn TextHost, glyph: &LayoutGlyph) -> CoreResult<Vec<Sub
             .with_context("glyph", glyph.char.clone())
             .with_context("stroke", d.clone()));
         }
-        strokes.extend(subpaths.pop());
+        if let Some(subpath) = subpaths.pop() {
+            push(&mut strokes, subpath, STROKES_WHAT)?;
+        }
     }
     Ok(strokes)
 }
@@ -337,17 +342,17 @@ pub fn lay_out_strokes(
     frame: &LayoutFrame,
 ) -> CoreResult<Vec<Vec<LaidStroke>>> {
     reject_nans(frame)?;
-    let parsed = glyphs
-        .iter()
-        .map(|glyph| parse_strokes(host, glyph))
-        .collect::<CoreResult<Vec<_>>>()?;
+    let parsed = try_collect(
+        glyphs.iter().map(|glyph| parse_strokes(host, glyph)),
+        STROKES_WHAT,
+    )?;
     require_caps(&parsed, placed)?;
     let turn = mat_mul(
         &translation(frame.at[0], frame.at[1]),
         &rotation(frame.rotation),
         &mut Flags::default(),
     );
-    let mut laid = Vec::with_capacity(placed.len());
+    let mut laid = vec_for(placed.len(), LAID_WHAT)?;
     for &(index, line, x) in placed {
         let (Some(glyph), Some(strokes), Some(origin)) = (
             glyphs.get(index),
@@ -366,13 +371,12 @@ pub fn lay_out_strokes(
         for subpath in strokes {
             require_within_extent(host, subpath, &matrix, glyph, frame)?;
         }
-        laid.push(
-            strokes
-                .iter()
-                .enumerate()
-                .map(|(stroke, subpath)| lay_stroke(stroke, subpath, &matrix))
-                .collect(),
-        );
+        let strokes = strokes
+            .iter()
+            .enumerate()
+            .map(|(stroke, subpath)| lay_stroke(stroke, subpath, &matrix))
+            .collect();
+        push(&mut laid, strokes, LAID_WHAT)?;
     }
     Ok(laid)
 }

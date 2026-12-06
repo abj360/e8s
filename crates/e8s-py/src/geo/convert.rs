@@ -3,15 +3,18 @@
 //! Contains:
 //!     KNOWN_KINDS: lists the curve classes the core evaluates
 //!     curve_of(): returns the core curve of a curve model, converting it on a cache miss
+//!     items_of(): reads a sequence into a vector reserved fallibly for its length
 
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 
 use e8s_core::base::{CoreError, ErrorCode, ErrorKind};
+use e8s_core::geo::alloc::{extend, push, vec_for};
 use e8s_core::geo::curve::Curve;
 use e8s_core::geo::errors::require_depth;
 use e8s_core::geo::native::SvgPiece;
 use e8s_core::geo::numeric::Point;
+use pyo3::exceptions::PyTypeError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyString;
@@ -23,6 +26,10 @@ use crate::errors::{guard, to_py_err};
 pub const KNOWN_KINDS: &str = "Segment, Polyline, ArcCurve, CircleCurve, EllipseCurve, \
      SplineCurve, BezierCurve, SvgCurve, SpiralCurve, CompositeCurve, TrimmedCurve";
 const AFFINE_ROWS: usize = 2;
+const PARTS_WHAT: &str = "curve parts";
+const POINTS_WHAT: &str = "curve points";
+const PIECES_WHAT: &str = "SVG pieces";
+const ROWS_WHAT: &str = "transform rows";
 
 static CURVES: LazyLock<PartCache<Curve>> = LazyLock::new(PartCache::new);
 
@@ -56,12 +63,7 @@ fn nested_parts<'py>(curve: &Bound<'py, PyAny>) -> PyResult<Option<Vec<Bound<'py
         return Ok(None);
     };
     match kind.to_str()? {
-        "composite" => Ok(Some(
-            curve
-                .getattr("parts")?
-                .try_iter()?
-                .collect::<PyResult<Vec<_>>>()?,
-        )),
+        "composite" => Ok(Some(items_of(&curve.getattr("parts")?, PARTS_WHAT, Ok)?)),
         "trimmed" => Ok(Some(vec![curve.getattr("base")?])),
         _ => Ok(None),
     }
@@ -76,18 +78,26 @@ fn nested_parts<'py>(curve: &Bound<'py, PyAny>) -> PyResult<Option<Vec<Bound<'py
 /// never longer than the nesting, and the core refuses the longest path exactly when it builds
 /// each join or trim.
 fn nested_innermost_first<'py>(curve: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    let py = curve.py();
+    let refused = |err: CoreError| to_py_err(py, &err);
     let mut listed = HashSet::new();
     let mut found = Vec::new();
-    let mut pending: Vec<(Bound<'py, PyAny>, u32, bool)> = nested_parts(curve)?
-        .unwrap_or_default()
-        .into_iter()
-        .map(|part| (part, 1, false))
-        .collect();
+    let mut pending: Vec<(Bound<'py, PyAny>, u32, bool)> = Vec::new();
+    let outer = nested_parts(curve)?.unwrap_or_default();
+    extend(
+        &mut pending,
+        outer.into_iter().map(|part| (part, 1, false)),
+        PARTS_WHAT,
+    )
+    .map_err(refused)?;
     while let Some((part, level, is_expanded)) = pending.pop() {
         let key = part.as_ptr().addr();
         if is_expanded {
+            listed
+                .try_reserve(1)
+                .map_err(|err| refused(CoreError::out_of_memory(format!("{PARTS_WHAT}: {err}"))))?;
             if listed.insert(key) {
-                found.push(part);
+                push(&mut found, part, PARTS_WHAT).map_err(refused)?;
             }
             continue;
         }
@@ -99,8 +109,9 @@ fn nested_innermost_first<'py>(curve: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<
         };
         let next = level.saturating_add(1);
         require_depth(next).map_err(|err| to_py_err(curve.py(), &err))?;
-        pending.push((part, level, true));
-        pending.extend(inner.into_iter().map(|inner| (inner, next, false)));
+        push(&mut pending, (part, level, true), PARTS_WHAT).map_err(refused)?;
+        let inner = inner.into_iter().map(|inner| (inner, next, false));
+        extend(&mut pending, inner, PARTS_WHAT).map_err(refused)?;
     }
     Ok(found)
 }
@@ -110,9 +121,35 @@ fn point(curve: &Bound<'_, PyAny>, field: &str) -> PyResult<Point> {
     Ok([x, y])
 }
 
+/// Reads every item of a sequence into a vector reserved fallibly for the sequence's length, so
+/// a sequence too long to copy raises MemoryError instead of aborting; one without a length
+/// grows fallibly as it is read. Text is refused with TypeError, as pyo3's list extraction
+/// refuses it, so a string is never read as a list of characters.
+pub(super) fn items_of<'py, T>(
+    sequence: &Bound<'py, PyAny>,
+    what: &str,
+    mut read: impl FnMut(Bound<'py, PyAny>) -> PyResult<T>,
+) -> PyResult<Vec<T>> {
+    let py = sequence.py();
+    if sequence.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(format!(
+            "{what} must be a sequence, not a str"
+        )));
+    }
+    let refused = |err: CoreError| to_py_err(py, &err);
+    let room = sequence.len().unwrap_or_default();
+    let mut items = vec_for(room, what).map_err(refused)?;
+    for item in sequence.try_iter()? {
+        push(&mut items, read(item?)?, what).map_err(refused)?;
+    }
+    Ok(items)
+}
+
 fn points(curve: &Bound<'_, PyAny>, field: &str) -> PyResult<Vec<Point>> {
-    let pairs: Vec<(f64, f64)> = curve.getattr(field)?.extract()?;
-    Ok(pairs.into_iter().map(|(x, y)| [x, y]).collect())
+    items_of(&curve.getattr(field)?, POINTS_WHAT, |item| {
+        let (x, y): (f64, f64) = item.extract()?;
+        Ok([x, y])
+    })
 }
 
 fn number(curve: &Bound<'_, PyAny>, field: &str) -> PyResult<f64> {
@@ -159,11 +196,7 @@ fn convert(curve: &Bound<'_, PyAny>) -> PyResult<Curve> {
 
 #[inline(never)]
 fn convert_composite(curve: &Bound<'_, PyAny>) -> PyResult<Curve> {
-    let parts = curve
-        .getattr("parts")?
-        .try_iter()?
-        .map(|part| curve_of(&part?))
-        .collect::<PyResult<Vec<_>>>()?;
+    let parts = items_of(&curve.getattr("parts")?, PARTS_WHAT, |part| curve_of(&part))?;
     let closed = flag(curve, "closed")?;
     guard("curve_of", move || Curve::composite(parts, closed))
 }
@@ -228,13 +261,13 @@ fn convert_part_free(curve: &Bound<'_, PyAny>, kind: &str) -> PyResult<Curve> {
 
 #[inline(never)]
 fn convert_svg(curve: &Bound<'_, PyAny>) -> PyResult<Curve> {
-    let pieces = curve
-        .getattr("_subpath")?
-        .getattr("pieces")?
-        .try_iter()?
-        .map(|piece| svg_piece(&piece?))
-        .collect::<PyResult<Vec<_>>>()?;
-    let rows: Vec<(f64, f64, f64)> = curve.getattr("transform")?.extract()?;
+    let subpath = curve.getattr("_subpath")?;
+    let pieces = items_of(&subpath.getattr("pieces")?, PIECES_WHAT, |piece| {
+        svg_piece(&piece)
+    })?;
+    let rows = items_of(&curve.getattr("transform")?, ROWS_WHAT, |row| {
+        row.extract::<(f64, f64, f64)>()
+    })?;
     let mut transform = [[0.0; 3]; AFFINE_ROWS];
     for (row, (a, b, c)) in transform.iter_mut().zip(rows) {
         *row = [a, b, c];

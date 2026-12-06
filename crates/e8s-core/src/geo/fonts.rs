@@ -8,6 +8,7 @@
 //!     GlyphStrokes: one glyph's character and the path data of its strokes
 //!     check_font_strokes(): checks every stroke of every glyph of a font, glyph by glyph
 
+use super::alloc::{push, vec_for};
 use super::font_strokes::{sample_subpaths, stroke_length};
 use super::svg::{Subpath, parse_path_text};
 use crate::base::caps::require_size;
@@ -22,6 +23,7 @@ pub const MAX_GLYPH_PIECES: i64 = 512;
 /// Bounds the path pieces of one stroke. The longest bundled stroke, hershey-script "Z", has
 /// 38 (measured 2026-11-16); the cap is about 10 times that.
 pub const MAX_STROKE_PIECES: i64 = 384;
+const PARSED_WHAT: &str = "parsed strokes";
 
 /// One glyph's character and the path data of its strokes, in font order.
 pub type GlyphStrokes = (String, Vec<String>);
@@ -74,7 +76,7 @@ fn parse_glyph(
     (glyph, strokes): &GlyphStrokes,
 ) -> CoreResult<Vec<Vec<Subpath>>> {
     let shown = str_repr(host, glyph)?;
-    let mut parsed = Vec::with_capacity(strokes.len());
+    let mut parsed = vec_for(strokes.len(), PARSED_WHAT)?;
     let mut pieces = 0_i64;
     for (stroke, d) in strokes.iter().enumerate() {
         let place = Where {
@@ -114,7 +116,7 @@ fn parse_glyph(
                 format!("simplify glyph {shown} to at most {MAX_GLYPH_PIECES} path pieces in all"),
             )
         })?;
-        parsed.push(subpaths);
+        push(&mut parsed, subpaths, PARSED_WHAT)?;
     }
     Ok(parsed)
 }
@@ -130,7 +132,7 @@ fn check_stroke(place: &Where<'_>, subpaths: &[Subpath]) -> CoreResult<()> {
             "write each stroke as one subpath starting with M".to_owned(),
         ));
     }
-    let sampled = sample_subpaths(subpaths);
+    let sampled = sample_subpaths(subpaths)?;
     let points = sampled.first().map_or(&[][..], Vec::as_slice);
     let length = stroke_length(points);
     let is_finite = points.iter().flatten().all(|value| value.is_finite());
