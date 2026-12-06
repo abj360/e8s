@@ -1302,7 +1302,8 @@ before a file object existed leaked the descriptor.
   double close and 3 leaks for `opened_capped` and 45 leaks for `_open_regular`.
 - **Changed.** The returned file object's `name` is the path, not the descriptor number; no caller
   reads it. On POSIX, `FileIO` marks a descriptor from an opener non-inheritable itself, though
-  `os.open` already did: one more system call per read. The `os` calls of a read are unchanged.
+  `os.open` already did: about +1 us per read (+0.9 to +1.8 us, +4% to +9%), so +9 to +18 ms on
+  a 10,006-blob cold load, measured at load average 4. The `os` calls of a read are unchanged.
 - **Tested.** Recording `os.open`, `os.close`, `os.fstat` and both ways a file object is built
   (`open` with an opener, `os.fdopen`), each path of both opens ends with every descriptor closed,
   by `os.close` once where no file object took it and never where one did: refused by lstat (no
