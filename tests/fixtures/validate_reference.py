@@ -32,19 +32,11 @@ from e8s.core.types import FrozenModel
 from e8s.core.validation import ValidationIssue, ValidationReport
 from e8s.show.change_models import ItemKey
 from e8s.show.models import Show
-from e8s.show.validate import (
-    ShowChecks,
-    _compile_issue,
-    _counterpart,
-    _folder,
-    _with_spec,
-    path_checks,
-    run_checks,
-    validate_set,
-)
+from e8s.show.validate import ShowChecks, path_checks, run_checks, validate_set
 from e8s.show.validate_issue import ERROR
 from e8s.show.validate_placements import placement_issues
 from e8s.show.validate_refs import reference_issues
+from e8s.show.validate_transition import _compile_issue, _counterpart, _folder, _with_spec
 from e8s.show.validate_values import MAX_NON_FINITE_ISSUES
 
 
