@@ -1270,3 +1270,40 @@ than the show:
   at 5,000 x 60, one pass over every model); a search that reads each model's fields with one
   `attrgetter` call took it to 0.89 s and 0.85 s in a trial and is left out for its small share.
   The rest of `validate_show` is about 5%.
+
+### Addendum 2026-12-06: each descriptor a stored read opens is closed exactly once
+
+`opened_capped` closed its descriptor in an `except BaseException` that also covered `os.fdopen`.
+Once `os.fdopen` has built a file object, that object owns the descriptor: when wrapping it fails,
+`io.open` closes it, and an interruption that drops it closes it in its finalizer. The handler then
+closed the number a second time. With no other thread the second close raised `EBADF`, which hid
+the original error (a `MemoryError` or a `KeyboardInterrupt` came out as `OSError`); with another
+thread, it could close a file that thread had just opened under the same number. `_open_regular`,
+which `has_same_bytes` uses, had the opposite gap: `os.fdopen` sat outside its `try`, so a failure
+before a file object existed leaked the descriptor.
+
+- **Rule.** A descriptor is closed with `os.close` only on paths where no file object took it: a
+  refusal by the descriptor's own `fstat` mode or size, or `os.fdopen` failing before it builds a
+  file object. Both opens now hand the checked descriptor to one helper, `durable_io.owning_reader`,
+  outside their `try`. When `os.fdopen` raises, the helper cannot tell from the exception whether a
+  file object existed, so it asks the descriptor: it closes it only while `fstat` still names the
+  opened file (device and inode), and leaves it alone when `fstat` reports it closed.
+- **What is left.** Between a file object closing the descriptor and that `fstat`, another thread
+  can open the same file and get the same number; the helper would then close that thread's
+  descriptor. This needs `os.fdopen` to fail after building a file object, which takes a
+  `MemoryError` or an interruption, plus a concurrent open of the same file in that interval. An
+  interruption between `os.open` returning and the `try` starting still leaks the descriptor, as it
+  did before.
+- **Tested.** Recording `os.open`, `os.close`, `os.fstat` and `os.fdopen`, each path of both opens
+  ends with every descriptor closed and `os.close` called once on it only where no file object took
+  it: refused by lstat (no open), refused by `fstat` (one close), `os.fdopen` failing before or
+  after building a file object, an interruption that drops the built object, and success (no close
+  until the caller closes the handle). The two `os.fdopen` cases after a file object exists failed
+  before the fix with `EBADF`, and `_open_regular` leaked the descriptor of the first. A test-only
+  copy of the earlier code is the oracle for every refusal (symlink, missing, folder, FIFO swapped
+  in after the lookup, too large at caps around the size) and every success: same exception type,
+  errno, message and cause, or the same bytes.
+- **Counted.** A read that succeeds still makes one `os.open`, one `os.fstat`, one `os.fdopen` and
+  no `os.close`; the extra `fstat` runs only when `os.fdopen` raises. Apart from that helper,
+  `durable_io` wraps no descriptor in a file object, and each of its raw descriptors is closed once
+  in a `finally`.
