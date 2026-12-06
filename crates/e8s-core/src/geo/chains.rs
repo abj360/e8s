@@ -74,6 +74,7 @@ pub struct Chain {
     pub envelope: Envelope,
 }
 
+/// Returns 1 when `to` lies above `from`, -1 when below, 0 when equal.
 fn sign(from: f64, to: f64) -> i8 {
     if to > from {
         1
@@ -84,6 +85,7 @@ fn sign(from: f64, to: f64) -> i8 {
     }
 }
 
+/// Returns the way a segment from `a` to `b` heads in x and in y, each 1, -1 or 0.
 fn heading(a: Point, b: Point) -> (i8, i8) {
     (sign(a[0], b[0]), sign(a[1], b[1]))
 }

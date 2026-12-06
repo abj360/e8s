@@ -3,9 +3,9 @@
 //! A ring arrives as its coordinates, closed or not; the ring closes back to its first point
 //! as Shapely closes it. Areas follow the shoelace sum taken about the first vertex, over the
 //! coordinates as given, so repeated points change nothing; a signed area takes its sign from
-//! the exact turn at the ring's lowest vertex, as Shapely's `is_ccw` does. Locating a point
-//! counts the ring's crossings of a ray toward +x with exact orientations, so a point on an
-//! edge or a vertex is on the boundary, as GEOS `covers` treats it.
+//! the exact turn at the ring's lowest vertex, as Shapely's `is_ccw` does for simple rings.
+//! Locating a point counts the ring's crossings of a ray toward +x with exact orientations, so a
+//! point on an edge or a vertex is on the boundary, as GEOS `covers` treats it.
 //!
 //! Contains:
 //!     Envelope: the bounding box of a ring
@@ -254,7 +254,8 @@ fn turn_at_lowest(coords: &[Point]) -> Turn {
 /// Returns a ring's area, positive when it runs counter-clockwise and negative when it runs
 /// clockwise: the size of the shoelace sum about the first vertex, over the coordinates closed
 /// back to the first, signed by the exact turn at the lowest vertex, as Shapely's `is_ccw`
-/// decides direction; a ring with no turn there keeps the sum's own sign.
+/// decides direction for simple rings (rings that touch or cross themselves may differ); a ring
+/// with no turn there keeps the sum's own sign.
 #[must_use]
 pub fn ring_signed_area(coords: &[Point]) -> f64 {
     let sum = shoelace(coords);

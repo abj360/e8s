@@ -53,6 +53,7 @@ impl<'a> Bands<'a> {
         at as usize
     }
 
+    /// Returns the first and last band an edge's height range reaches.
     fn reach(&self, edge: usize) -> (usize, usize) {
         let (a, b) = (
             closed_at(self.coords, edge),

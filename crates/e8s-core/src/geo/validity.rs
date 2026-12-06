@@ -114,6 +114,7 @@ pub fn polygon_defect(shell: &[Point], holes: &[&[Point]]) -> CoreResult<Option<
     Ok(None)
 }
 
+/// Tells whether segments `i` and `j` of a ring of `m` segments follow each other around it.
 fn adjacent(i: usize, j: usize, m: usize) -> bool {
     (i + 1) % m == j || (j + 1) % m == i
 }
@@ -287,6 +288,7 @@ fn nested_hole(
     Ok(None)
 }
 
+/// Returns the root of `node`'s set in a union-find forest, halving the path on the way.
 fn find(parents: &mut [usize], mut node: usize) -> usize {
     while let Some(&parent) = parents.get(node) {
         if parent == node {

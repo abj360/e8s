@@ -105,6 +105,7 @@ struct Parts {
     exponent: i32,
 }
 
+/// Splits a nonzero double into its sign, integer mantissa and binary exponent; None for zero.
 fn parts(value: f64) -> Option<Parts> {
     if value == 0.0 {
         return None;
@@ -133,6 +134,7 @@ struct Product {
     exponent: i32,
 }
 
+/// Returns the exact product of two doubles, negated when `negate`; None when either is zero.
 fn product(x: f64, y: f64, negate: bool) -> Option<Product> {
     let (x, y) = (parts(x)?, parts(y)?);
     Some(Product {
@@ -224,6 +226,7 @@ pub fn in_envelope(p: Point, a: Point, b: Point) -> bool {
         && p[1] <= a[1].max(b[1])
 }
 
+/// Tells whether the bounding boxes of the segments `p1`-`p2` and `q1`-`q2` share no point.
 fn boxes_apart(p1: Point, p2: Point, q1: Point, q2: Point) -> bool {
     p1[0].max(p2[0]) < q1[0].min(q2[0])
         || q1[0].max(q2[0]) < p1[0].min(p2[0])
