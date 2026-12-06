@@ -93,6 +93,10 @@ Contains:
     test_rust_job_caches_the_cargo_tools_by_their_pinned_versions: .cargo-tools is restored by
         a key naming each pinned version and saved only from main
     test_cargo_tools_cache_key_problems_sees_a_loose_key: proves the cache check can fail
+    test_parity_session_installs_the_wasm_bindgen_the_wasm_crate_pins: the parity session
+        installs wasm-bindgen-cli at the exact version of the wasm crate's wasm-bindgen
+    test_parity_job_caches_wasm_bindgen_by_its_pinned_version: the parity job caches
+        .cargo-tools by the toolchain pin and the wasm-bindgen pin, saved only from main
     workflow_section(): returns one top-level key of a workflow with its body
     test_workflow_section_stops_at_the_next_top_level_key: proves the section reader
     test_wheels_workflow_runs_on_rust_changes_and_tags: the exact triggers of wheels.yml
@@ -209,6 +213,17 @@ LOCKED_FLAG = "--locked"
 CARGO_MANIFEST = ROOT / "Cargo.toml"
 SESSION_RUN = "session.run"
 RUST_SESSION = "rust"
+PARITY_SESSION = "parity"
+PARITY_SESSION_STEP = "uv run --locked nox -s parity -- all"
+WASM_CRATE_MANIFEST = ROOT / "crates" / "e8s-wasm" / "Cargo.toml"
+ORACLE_CACHE_PATH = "path: .parity/oracle-v0.4.0"
+WASM_BINDGEN_NAMES = {
+    "_install_cargo_tool",
+    "WASM_BINDGEN",
+    "WASM_BINDGEN_VERSION",
+    "WASM_BINDGEN_EXECUTABLE",
+    "WASM_PARITY_AREAS",
+}
 TYPES_SESSION = "types"
 RUST_SESSION_ENV = {"PYO3_PYTHON": "sys.executable", "VIRTUAL_ENV": "sys.prefix"}
 WHEEL_BUILDING_SESSIONS = ("wheel", "wheels")
@@ -1299,6 +1314,29 @@ def test_cargo_tools_cache_key_problems_sees_a_loose_key() -> None:
     assert cargo_tools_cache_key_problems(versions + restore + run + anywhere, noxfile) == [
         "save is not limited to main"
     ]
+
+
+def test_parity_session_installs_the_wasm_bindgen_the_wasm_crate_pins() -> None:
+    source = NOXFILE.read_text(encoding="utf-8")
+    assert session_names(source, PARITY_SESSION) >= WASM_BINDGEN_NAMES
+    version = module_constant(source, "WASM_BINDGEN_VERSION")
+    assert PINNED_VERSION.match(version)
+    manifest = tomllib.loads(WASM_CRATE_MANIFEST.read_text(encoding="utf-8"))
+    assert manifest["dependencies"]["wasm-bindgen"] == f"={version}"
+
+
+def test_parity_job_caches_wasm_bindgen_by_its_pinned_version() -> None:
+    noxfile = NOXFILE.read_text(encoding="utf-8")
+    assert len(pinned_version_lines(noxfile, (PARITY_SESSION,))) == 1
+    job = ci_job(CI_WORKFLOW.read_text(encoding="utf-8"), PARITY_JOBS[0])
+    # The oracle venv's own cache steps come first in the job; the check reads the rest.
+    tool_steps = [step for step in job_steps(job) if ORACLE_CACHE_PATH not in step]
+    assert len(tool_steps) == len(job_steps(job)) - 2
+    tools_job = "".join(f"      - {step}" for step in tool_steps)
+    problems = cargo_tools_cache_key_problems(
+        tools_job, noxfile, sessions=(PARITY_SESSION,), run_step=PARITY_SESSION_STEP
+    )
+    assert problems == []
 
 
 def workflow_section(workflow: str, key: str) -> str:

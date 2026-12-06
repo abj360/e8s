@@ -1,0 +1,8 @@
+# The time package moved its computation to the compiled core without deleting a module:
+# `e8s/show/` imports `clock`, `measures` and `validate` by path, so they stay as re-exports.
+# `models` keeps the timeline models and `timeline` the functions that build and edit them; the
+# clock, measure labels and checks they reach run in the core.
+moves = []
+reexport = ["clock", "measures", "validate"]
+stays = ["models", "timeline"]
+interop = []

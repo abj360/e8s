@@ -357,7 +357,9 @@ jobs:
   # Each leg uploads the SHA-256 digests of its core outputs; parity-compare fails unless all 18
   # are equal. The oracle venv is cached by ref, OS, architecture, full Python version, the lock,
   # its builder and its hashed build requirements; like the Rust build cache, only main saves
-  # it. Like `check`, the legs always start and gate their steps.
+  # it. The wasm-bindgen the session installs for the wasm check is cached in .cargo-tools under
+  # the toolchain pin and its pinned version, as the rust job caches its tools. Like `check`, the
+  # legs always start and gate their steps.
   parity:
     name: parity (${{ matrix.os }}, py${{ matrix.python }})
     needs: changes
@@ -410,6 +412,20 @@ jobs:
             parity-oracle-v0.4.0-${{ runner.os }}-${{ runner.arch }}-py${{
             steps.python.outputs.version }}-${{ hashFiles('uv.lock', 'scripts/build_oracle.py',
             'scripts/oracle_build.txt') }}
+      - name: Read the pinned cargo tool versions
+        if: env.RUN_PARITY_JOB == 'true'
+        id: pins
+        shell: bash
+        run: >-
+          echo "versions=$(grep -hE '^(channel|WASM_BINDGEN_VERSION) = '
+          rust-toolchain.toml noxfile.py | cut -d '"' -f 2 | paste -s -d '-' -)" >>
+          "$GITHUB_OUTPUT"
+      - if: env.RUN_PARITY_JOB == 'true'
+        id: restore-cargo-tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cargo-tools
+          key: cargo-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.versions }}
       - name: Compare under hash seeds 0, 1 and 2
         if: env.RUN_PARITY_JOB == 'true'
         shell: bash
@@ -433,6 +449,13 @@ jobs:
         with:
           path: .parity/oracle-v0.4.0
           key: ${{ steps.restore-oracle.outputs.cache-primary-key }}
+      - if: >-
+          env.RUN_PARITY_JOB == 'true' && github.ref == 'refs/heads/main' &&
+          steps.restore-cargo-tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cargo-tools
+          key: ${{ steps.restore-cargo-tools.outputs.cache-primary-key }}
 
   # The 18 digests (6 cells, 3 hash seeds) must all arrive. The areas already ported to the core
   # must give byte-identical outputs in all of them; the other areas still run today's Python,
