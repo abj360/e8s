@@ -54,3 +54,11 @@ expect = { curves = [1] }
 name = "geo.space_along_closed_later_start"
 ledger = "UP-9.1-29"
 expect = { "pos:gaps" = [1.4142135623730951, 1.4142135623730951, 1.4142135623730951, 1.4142135623730951] }
+
+[[case]]
+name = "geo.space_along_end_before_start"
+ledger = "UP-9.1-30"
+expect = { windows = [
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+] }

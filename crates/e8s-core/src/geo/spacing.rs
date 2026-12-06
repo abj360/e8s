@@ -107,13 +107,26 @@ fn is_full_loop(a: f64, b: f64) -> bool {
 }
 
 /// Returns the end of a spacing: `end` when given, else the curve's length, or one full loop
-/// past `start` on a closed curve.
+/// past `start` on a closed curve. An end before the start is refused.
 fn stop_of(length: f64, closed: bool, start: f64, end: Option<f64>) -> CoreResult<f64> {
-    match end {
-        Some(end) => finite_length("end", end),
-        None if closed => Ok(start + length),
-        None => Ok(length),
+    let stop = match end {
+        Some(end) => finite_length("end", end)?,
+        None if closed => start + length,
+        None => length,
+    };
+    if stop < start {
+        return Err(spacing_error(
+            format!(
+                "end {} m is before start {} m",
+                py_float_repr(stop),
+                py_float_repr(start)
+            ),
+            "pass end >= start, and start within the curve",
+        )
+        .with_context("start", start)
+        .with_context("end", stop));
     }
+    Ok(stop)
 }
 
 /// Returns the arc lengths of `n` spots spaced evenly from `start` to `end`.
@@ -126,7 +139,7 @@ fn stop_of(length: f64, closed: bool, start: f64, end: Option<f64>) -> CoreResul
 /// # Errors
 ///
 /// Returns a SchemaError for a NaN length, start or end, and a SpacingError for n of 0 or over
-/// MAX_POINTS or a non-finite length, start or end.
+/// MAX_POINTS, a non-finite length, start or end, or an end before the start.
 pub fn along_stations(
     length: f64,
     closed: bool,
@@ -341,6 +354,14 @@ mod tests {
         );
         assert_eq!(along_stations(4.0, true, 1, 1.0, None, true)?, vec![3.0]);
         Ok(())
+    }
+
+    #[test]
+    fn spacing_refuses_an_end_before_the_start() {
+        let backward = along_stations(TEN, false, 3, 8.0, Some(2.0), true);
+        assert_eq!(backward.map_err(|e| e.kind()), Err(ErrorKind::Spacing));
+        let past_the_end = along_stations(TEN, false, 3, 12.0, None, true);
+        assert_eq!(past_the_end.map_err(|e| e.kind()), Err(ErrorKind::Spacing));
     }
 
     #[test]

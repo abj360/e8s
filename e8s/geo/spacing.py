@@ -90,8 +90,9 @@ def space_along(
 
     `end` defaults to the curve's length, and on a closed curve to one full loop past `start`,
     whose spots wrap around the loop. With `endpoints=False`, spots sit at the centers of n
-    equal cells. A closed curve spaced over its full length never repeats the start. More than
-    MAX_POINTS spots raise SpacingError before any is computed.
+    equal cells. A closed curve spaced over its full length never repeats the start. An end
+    before the start raises SpacingError, as do more than MAX_POINTS spots, before any spot is
+    computed.
 
     >>> from e8s.geo.shapes import line
     >>> space_along(line((0, 0), (4, 0)), 3).tolist()

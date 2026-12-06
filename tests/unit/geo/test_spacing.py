@@ -466,8 +466,6 @@ def test_regression_space_along_closed_curve_wraps_from_a_later_start() -> None:
     assert approx_equal(gaps, [math.sqrt(2.0)] * RING_SPOTS, abs_tol=1e-9)
 
 
-@pytest.mark.defect("UP-9.1-30")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-30")
 def test_regression_space_along_rejects_end_before_start() -> None:
     """Rejects end < start instead of silently reversing the spots (audit 9.1)."""
     with pytest.raises(SpacingError):

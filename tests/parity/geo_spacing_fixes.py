@@ -7,6 +7,7 @@ compared with its fixed outputs in flipped.toml
 Contains:
     outcome(): records how many spots a call returned, or the class and code of its error
     space_along_closed_later_start(): records the gaps of 4 spots around a circle from 1 m on
+    space_along_end_before_start(): records a window whose end comes before its start
     FIX_CASES: the cases above
 """
 
@@ -72,6 +73,25 @@ def space_along_closed_later_start(e8s: ModuleType) -> Mapping[str, Output]:
     return {"pos:gaps": _loop_gaps(np.asarray(spots, dtype=np.float64))}
 
 
+def space_along_end_before_start(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records windows on a 10 m line whose end comes before their start.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: One record per window: 8 to 2 m, and from 12 m to the default end.
+    """
+    line = e8s.line((0.0, 0.0), (LINE_END_M, 0.0))
+    return {
+        "windows": [
+            outcome(e8s.space_along, line, 3, start=8.0, end=2.0),
+            outcome(e8s.space_along, line, 3, start=12.0),
+        ]
+    }
+
+
 FIX_CASES = (
     Case(area="geo", name="space_along_closed_later_start", run=space_along_closed_later_start),
+    Case(area="geo", name="space_along_end_before_start", run=space_along_end_before_start),
 )
