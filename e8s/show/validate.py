@@ -42,9 +42,9 @@ from e8s.show.validate_path_refs import path_spot_issues
 from e8s.show.validate_placements import placement_issues
 from e8s.show.validate_refs import reference_issues
 from e8s.show.validate_values import (
+    NonFiniteScan,
     first_set_issues,
     form_key_issues,
-    has_non_finite,
     id_issues,
     negative_count_issues,
     non_finite_issues,
@@ -322,7 +322,9 @@ def _counterpart(known: Show, set_id: SetId) -> Set | None:
     return None if position is None else known.sets[position]
 
 
-def skips_transition(show: Show, tid: TransitionId, known: Show | None = None) -> bool:
+def skips_transition(
+    show: Show, tid: TransitionId, known: Show | None = None, *, scan: NonFiniteScan | None = None
+) -> bool:
     """Tells whether validate_show leaves a transition's paths unchecked.
 
     It does when either set or the stored paths hold a non-finite number, which NOT_FINITE
@@ -338,10 +340,12 @@ def skips_transition(show: Show, tid: TransitionId, known: Show | None = None) -
         tid: One of the show's consecutive transitions.
         known: An earlier show that holds no non-finite number; parts of `show` that are the
             very objects found at the same place in it are not searched.
+        scan: A scan shared with other searches of the same show; a fresh one by default.
 
     Returns:
         skipped: Whether the transition's paths go unchecked.
     """
+    search = NonFiniteScan() if scan is None else scan
     parts = (show.set(tid.from_set), show.set(tid.to_set), show.lookup.stored.get(tid))
     counterparts: tuple[object, ...] = (None, None, None)
     if known is not None:
@@ -351,14 +355,16 @@ def skips_transition(show: Show, tid: TransitionId, known: Show | None = None) -
             known.lookup.stored.get(tid),
         )
     if any(
-        part is not None and has_non_finite(part, counterpart)
+        part is not None and search.holds(part, counterpart)
         for part, counterpart in zip(parts, counterparts, strict=True)
     ):
         return True
     return show.set(tid.to_set).counts < 0
 
 
-def transition_issues(show: Show, tid: TransitionId) -> list[ValidationIssue]:
+def transition_issues(
+    show: Show, tid: TransitionId, *, scan: NonFiniteScan | None = None
+) -> list[ValidationIssue]:
     """Checks one consecutive transition's paths as validate_show does.
 
     >>> from e8s.examples import two_set_show
@@ -369,11 +375,12 @@ def transition_issues(show: Show, tid: TransitionId) -> list[ValidationIssue]:
     Args:
         show: The show the transition belongs to.
         tid: One of the show's consecutive transitions.
+        scan: A scan shared with other searches of the same show; a fresh one by default.
 
     Returns:
         issues: The paths' issues; none when skips_transition says the paths go unchecked.
     """
-    if skips_transition(show, tid):
+    if skips_transition(show, tid, scan=scan):
         return []
     return list(validate_paths(show, show.transition(tid)).issues)
 
@@ -407,10 +414,11 @@ def whole_show_checks(show: Show) -> ShowChecks:
     >>> list(whole_show_checks(show).set_issues(show.sets[0]))
     []
     """
+    scan = NonFiniteScan()
     return ShowChecks(
         set_issues=lambda candidate: validate_set(show, candidate).issues,
-        transition_issues=lambda tid: transition_issues(show, tid),
-        non_finite=lambda: non_finite_issues(show),
+        transition_issues=lambda tid: transition_issues(show, tid, scan=scan),
+        non_finite=lambda: non_finite_issues(show, scan=scan),
         references=lambda: reference_issues(show),
         placements=lambda: placement_issues(show),
     )

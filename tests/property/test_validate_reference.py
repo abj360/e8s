@@ -179,8 +179,11 @@ def test_validate_show_equals_the_reference(
     _assert_transitions_match(show)
 
 
+# In order: an infinite coordinate; a NaN path row after a pin; an infinite coordinate in a set
+# added after the earlier show's last one, so the earlier show has no counterpart there.
 @example(seed=0, earlier=[], later=[(0, 7, 3.0)], bad=[(0, 3)])
 @example(seed=3, earlier=[(6, 58, 1.0)], later=[(5, 35, 3.0)], bad=[(2, 4)])
+@example(seed=0, earlier=[], later=[(18, 0, 0.0)], bad=[(0, 4)])
 @given(seed=seeds, earlier=earlier_edits, later=edits, bad=corruptions)
 def test_revalidate_equals_the_reference(
     seed: int, earlier: list[Step], later: list[Step], bad: list[Corruption]
