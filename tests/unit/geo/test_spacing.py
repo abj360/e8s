@@ -97,7 +97,7 @@ from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import E8sError, SpacingError, UnknownRefError
 from e8s.core.util import approx_equal
 from e8s.geo.curves import Segment
-from e8s.geo.regions import region
+from e8s.geo.regions import region, union
 from e8s.geo.shapes import arc, circle, line, rect
 from e8s.geo.spacing import (
     FillPattern,
@@ -498,7 +498,7 @@ def test_regression_space_along_rejects_end_past_length() -> None:
 @pytest.mark.xfail(strict=True, reason="UP-9.1-32")
 def test_regression_scatter_reaches_every_polygon_component() -> None:
     """Seeds each component of a MultiPolygon so the second square gets spots (audit 9.1)."""
-    two_squares = shapely.MultiPolygon([_square(), _square(SECOND_SQUARE_SHIFT_M)])
+    two_squares = union(_square(), _square(SECOND_SQUARE_SHIFT_M))
     pts = scatter(two_squares, SECOND_SQUARE_SPOTS, 1.0)
     in_second = int((pts[:, 0] > SQUARE_SIDE_M).sum())
     assert in_second >= SECOND_SQUARE_SPOTS // 4
