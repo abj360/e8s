@@ -21,10 +21,11 @@ use e8s_core::geo::locate;
 use e8s_core::geo::numeric::Point;
 use e8s_core::geo::rings::{self, Location};
 use e8s_core::geo::validity;
-use numpy::{PyArray1, PyArrayMethods, PyReadonlyArrayDyn, PyUntypedArray};
+use numpy::{PyArray1, PyArrayMethods, PyReadonlyArrayDyn, PyUntypedArray, PyUntypedArrayMethods};
 use pyo3::prelude::*;
 
-use super::arrays::{pair, points_of};
+use super::arrays::{pair, points_of, schema_error};
+use crate::base::host::repr_of;
 use crate::errors::{guard, to_py_err};
 
 const POINTS: &str = "points";
@@ -50,19 +51,32 @@ fn core_err<T>(py: Python<'_>, result: CoreResult<T>) -> PyResult<T> {
     result.map_err(|err| to_py_err(py, &err))
 }
 
-/// Reads a ring's coordinates from an array of points or a sequence of (x, y) pairs.
+/// Reads a ring's coordinates from an (N, 2) array of points or a sequence of (x, y) pairs,
+/// refusing any other shape or object with SchemaError.
 fn ring_of<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Coords<'py>> {
     let py = obj.py();
-    let coords = if obj.cast::<PyUntypedArray>().is_ok() {
-        Coords::Array(points_of(obj)?.array.try_readonly()?)
-    } else {
-        let mut ring = core_err(py, vec_for(obj.len().unwrap_or(0), RING_POINTS))?;
-        for item in obj.try_iter()? {
-            core_err(py, push(&mut ring, pair(&item?, POINTS)?, RING_POINTS))?;
-        }
-        Coords::Pairs(ring)
+    let not_a_ring = |shown: String| {
+        schema_error(
+            py,
+            format!("a ring must be an (N, 2) array or a sequence of (x, y) pairs, got {shown}"),
+            "pass the ring's points as (x, y) pairs",
+            shown,
+        )
     };
-    Ok(coords)
+    if let Ok(array) = obj.cast::<PyUntypedArray>() {
+        if array.ndim() != 2 {
+            return Err(not_a_ring(format!("shape {:?}", array.shape())));
+        }
+        return Ok(Coords::Array(points_of(obj)?.array.try_readonly()?));
+    }
+    let Ok(items) = obj.try_iter() else {
+        return Err(not_a_ring(repr_of(obj)));
+    };
+    let mut ring = core_err(py, vec_for(obj.len().unwrap_or(0), RING_POINTS))?;
+    for item in items {
+        core_err(py, push(&mut ring, pair(&item?, POINTS)?, RING_POINTS))?;
+    }
+    Ok(Coords::Pairs(ring))
 }
 
 /// Refuses a NaN coordinate in any of `rings` with SchemaError.

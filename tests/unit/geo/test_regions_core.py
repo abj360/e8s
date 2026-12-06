@@ -21,6 +21,8 @@ Contains:
         edge on the boundary, which GEOS covers called outside
     test_regression_refused_overflowing_outline_raises_no_runtime_warning: refuses an outline
         past 1e154 m with GeometryError alone, where v0.4.0's GEOS also warned
+    test_regression_region_core_refuses_rings_of_another_shape: refuses arrays whose shape is
+        not (N, 2), and objects that are not sequences of points, with SchemaError
     test_polygon_defect_names_each_rule_as_geos: names every defect class as GEOS does
     test_regression_holes_of_one_or_two_points_keep_shapely_message: refuses a hole of one or
         two points with the message Shapely's ring constructor gave
@@ -134,6 +136,17 @@ def test_regression_refused_overflowing_outline_raises_no_runtime_warning() -> N
         with pytest.raises(GeometryError, match="Self-intersection"):
             region(np.asarray(OVERFLOWING_CROSSING))
     assert [str(warning.message) for warning in caught] == []
+
+
+def test_regression_region_core_refuses_rings_of_another_shape() -> None:
+    refused = (np.zeros((2, 3, 2)), np.float64(1.0), np.zeros((4, 3)), 5)
+    for ring in refused:
+        for call in (geo.polygon_defect, geo.polygon_area, geo.ring_signed_area):
+            with pytest.raises(SchemaError):
+                call(ring)
+        with pytest.raises(SchemaError):
+            geo.locate_points(SQUARE, [], ring)
+    assert geo.polygon_defect(np.zeros((0, 2))) is None
 
 
 def test_polygon_defect_names_each_rule_as_geos() -> None:
