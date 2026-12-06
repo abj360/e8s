@@ -56,6 +56,8 @@ REAL_FDOPEN = os.fdopen
 REAL_FILE_OPEN = builtins.open
 REAL_UNLINK = Path.unlink
 IS_POSIX = sys.platform != "win32"
+# A put flushes the asset folder through its own descriptor everywhere except on Windows.
+FOLDER_OPENS = 0 if sys.platform == "win32" else 1
 CAN_REFUSE_WRITES = IS_POSIX and getattr(os, "geteuid", lambda: 0)() != 0
 REFUSES_WRITES_ONLY = pytest.mark.skipif(
     not CAN_REFUSE_WRITES, reason="needs POSIX permissions and a user other than root"
@@ -301,14 +303,17 @@ def _in_place(builder: str) -> _Faults:
 
 
 _OWNERSHIP_CASES = [
-    pytest.param(_Case(_Faults(), None, 2, BYTES), id="stored"),
+    pytest.param(_Case(_Faults(), None, 1 + FOLDER_OPENS, BYTES), id="stored"),
     pytest.param(_Case(_Faults(FAILS_UNBUILT), MemoryError, 0, None), id="temp_" + FAILS_UNBUILT),
     pytest.param(_Case(_Faults(CLOSES_BUILT), MemoryError, 1, None), id="temp_" + CLOSES_BUILT),
     pytest.param(_Case(_Faults(DROPS_BUILT), _InterruptedError, 1, None), id="temp_" + DROPS_BUILT),
     pytest.param(_Case(_Faults(failing_sync=1), StorageError, 1, None), id="temp_write_fails"),
-    pytest.param(_Case(_Faults(link=TAKEN), None, 2, OTHER_BYTES), id="name_taken"),
-    pytest.param(_Case(_Faults(link=NO_LINKS), None, 3, BYTES), id="no_links"),
-    pytest.param(_Case(_Faults(link=NO_LINKS_TAKEN), None, 2, OTHER_BYTES), id="no_links_taken"),
+    pytest.param(_Case(_Faults(link=TAKEN), None, 1 + FOLDER_OPENS, OTHER_BYTES), id="name_taken"),
+    pytest.param(_Case(_Faults(link=NO_LINKS), None, 2 + FOLDER_OPENS, BYTES), id="no_links"),
+    pytest.param(
+        _Case(_Faults(link=NO_LINKS_TAKEN), None, 1 + FOLDER_OPENS, OTHER_BYTES),
+        id="no_links_taken",
+    ),
     pytest.param(
         _Case(_in_place(FAILS_UNBUILT), MemoryError, 1, None), id="in_place_" + FAILS_UNBUILT
     ),
@@ -462,7 +467,10 @@ def test_put_stores_and_refuses_as_before(
 
 @pytest.mark.parametrize(
     ("link", "expected"),
-    [(LINKS, (2, 2, 1, 1, 1)), (NO_LINKS, (3, 3, 1, 1, 2))],
+    [
+        (LINKS, (1 + FOLDER_OPENS, 1 + FOLDER_OPENS, FOLDER_OPENS, 1, 1)),
+        (NO_LINKS, (2 + FOLDER_OPENS, 2 + FOLDER_OPENS, FOLDER_OPENS, 1, 2)),
+    ],
     ids=[LINKS, NO_LINKS],
 )
 def test_put_makes_the_same_calls_as_before(
