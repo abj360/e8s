@@ -18,6 +18,8 @@ Contains:
         as with the same float64 gap
     test_regression_space_along_wraps_a_huge_start_onto_a_closed_curve: spaces 4 spots evenly
         round a circle from a start of 1e17 m or 1e308 m instead of stacking them on one point
+    test_regression_space_along_refuses_a_negative_start_on_an_open_curve: raises SpacingError
+        instead of stacking spots on the curve's first point
 """
 
 import math
@@ -117,3 +119,11 @@ def test_regression_space_along_wraps_a_huge_start_onto_a_closed_curve(start: fl
     spots = space_along(circle((0.0, 0.0), 1.0), RING_SPOTS, start=start)
     gaps = np.linalg.norm(spots - np.roll(spots, -1, axis=0), axis=1)
     assert approx_equal(gaps, [math.sqrt(2.0)] * RING_SPOTS, abs_tol=1e-9)
+
+
+@pytest.mark.parametrize("start", [-10.0, -1e-9])
+def test_regression_space_along_refuses_a_negative_start_on_an_open_curve(start: float) -> None:
+    """Refuses a start before an open curve's first point, as an end past its last is refused."""
+    with pytest.raises(SpacingError, match="start"):
+        space_along(LINE, 3, start=start)
+    assert len(space_along(circle((0.0, 0.0), 1.0), 3, start=start)) == 3

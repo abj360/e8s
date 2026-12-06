@@ -107,9 +107,19 @@ fn is_full_loop(a: f64, b: f64) -> bool {
 }
 
 /// Returns the end of a spacing: `end` when given, else the curve's length, or one full loop
-/// past `start` on a closed curve. An end before the start, or past an open curve's length,
-/// is refused.
+/// past `start` on a closed curve. A start before an open curve's first point, an end before
+/// the start, or an end past an open curve's length is refused.
 fn stop_of(length: f64, closed: bool, start: f64, end: Option<f64>) -> CoreResult<f64> {
+    if !closed && start < 0.0 {
+        return Err(spacing_error(
+            format!(
+                "start {} m is before the curve's first point",
+                py_float_repr(start)
+            ),
+            "pass start >= 0 on an open curve; only a closed curve wraps a start round its loop",
+        )
+        .with_context("start", start));
+    }
     let stop = match end {
         Some(end) => finite_length("end", end)?,
         None if closed => start + length,
@@ -153,8 +163,8 @@ fn stop_of(length: f64, closed: bool, start: f64, end: Option<f64>) -> CoreResul
 /// # Errors
 ///
 /// Returns a SchemaError for a NaN length, start or end, and a SpacingError for n of 0 or over
-/// MAX_POINTS, a non-finite length, start or end, an end before the start, or an end past the
-/// length of an open curve.
+/// MAX_POINTS, a non-finite length, start or end, a negative start or an end past the length
+/// of an open curve, or an end before the start.
 pub fn along_stations(
     length: f64,
     closed: bool,
@@ -402,6 +412,13 @@ mod tests {
         assert_eq!(backward.map_err(|e| e.kind()), Err(ErrorKind::Spacing));
         let past_the_end = along_stations(TEN, false, 3, 12.0, None, true);
         assert_eq!(past_the_end.map_err(|e| e.kind()), Err(ErrorKind::Spacing));
+    }
+
+    #[test]
+    fn spacing_refuses_a_negative_start_on_an_open_curve() {
+        let early = along_stations(TEN, false, 3, -10.0, None, true);
+        assert_eq!(early.map_err(|e| e.kind()), Err(ErrorKind::Spacing));
+        assert!(along_stations(TEN, true, 3, -10.0, None, true).is_ok());
     }
 
     #[test]

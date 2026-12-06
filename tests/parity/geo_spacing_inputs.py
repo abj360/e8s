@@ -17,6 +17,7 @@ Contains:
         on the core side only
     space_along_huge_start(): records 4 spots spaced round a circle from starts of 1e17 m and
         1e308 m
+    space_along_negative_start(): records spots spaced on a line and a circle from -10 m
     INPUT_CASES: the cases above
 """
 
@@ -212,10 +213,32 @@ def space_along_huge_start(e8s: ModuleType) -> Mapping[str, Output]:
     return {"pos:gaps": np.asarray(gaps, dtype=np.float64), "errors": errors}
 
 
+NEGATIVE_START_M = -10.0
+
+
+def space_along_negative_start(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records 3 spots spaced from -10 m on a 10 m line and on a unit circle, which wraps.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: One record per curve.
+    """
+    line, ring = e8s.line((0.0, 0.0), (10.0, 0.0)), e8s.circle((0.0, 0.0), 1.0)
+    return {
+        "windows": [
+            outcome(e8s.space_along, line, 3, start=NEGATIVE_START_M),
+            outcome(e8s.space_along, ring, 3, start=NEGATIVE_START_M),
+        ]
+    }
+
+
 INPUT_CASES = (
     Case(area="geo", name="spacing_count_types", run=spacing_count_types),
     Case(area="geo", name="spacing_real_types", run=spacing_real_types),
     Case(area="geo", name="spacing_nan_and_float32_inputs", run=spacing_nan_and_float32_inputs),
     Case(area="geo", name="spacing_work_caps", run=spacing_work_caps),
     Case(area="geo", name="space_along_huge_start", run=space_along_huge_start),
+    Case(area="geo", name="space_along_negative_start", run=space_along_negative_start),
 )

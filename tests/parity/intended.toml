@@ -1650,3 +1650,11 @@ expect = { "pos:gaps" = [
   1.4142135623730951,
   1.4142135623730951,
 ], errors = [] }
+
+[[case]]
+name = "geo.space_along_negative_start"
+reason = """\
+  space_along refuses a negative start on an open curve with SpacingError, as it refuses an \
+  end past the curve's length; v0.4.0 clamped the spots before the curve's first point onto \
+  it, stacking them there (a closed curve still wraps any start round its loop)"""
+expect = { windows = [{ error = "SpacingError", code = "SPACING" }, { spots = 3 }] }
