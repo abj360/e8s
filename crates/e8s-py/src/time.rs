@@ -1,11 +1,15 @@
 //! time --- bindings of the time area: the clock that converts counts to seconds and back,
-//! which fill `e8s._core.time`
+//! measure labels and the timeline checks, which fill `e8s._core.time`
 //!
-//! Every function takes a Timeline model and converts with its compiled clock, cached per
-//! model instance, so a timeline compiles once while it lives.
+//! Every function takes a Timeline model and works on what is compiled from it, cached per
+//! model instance: a timeline compiles its clock and its findings once while it lives, and a
+//! measure setting its segments.
 //!
 //! Contains:
 //!     convert: reads a Timeline model into a core timeline and caches its compiled clock
+//!     measures: binds count_to_measure() and measure_to_count(), and MEASURE_TOL
+//!     validate: binds validate_timeline()
+//!     read: reads arguments and model fields, refusing other types with a SchemaError
 //!     CompiledClock: answers count and second lookups by binary search over a timeline's pieces
 //!     compile_clock(): compiles a timeline into its clock, refusing data that cannot convert
 //!     tempo_at(): returns the tempo at a count, including ramps
@@ -18,8 +22,10 @@
 //!     add_all(): adds every public function, class and constant of the time area to a module
 
 mod convert;
+mod measures;
+mod read;
+mod validate;
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,7 +35,7 @@ use e8s_core::time::describe::{self as core_describe, TEMPO_DISPLAY_DIGITS};
 use e8s_core::time::describe::{TENTHS_PER_MINUTE, TENTHS_PER_SECOND};
 use e8s_core::time::pieces::{LOG1P_RATIO, SECONDS_PER_MINUTE};
 use e8s_core::time::timeline::Timeline;
-use numpy::{AllowTypeChange, PyArray1, PyArrayLike1};
+use numpy::PyArray1;
 use pyo3::intern;
 use pyo3::prelude::*;
 
@@ -38,7 +44,6 @@ use convert::{Compiled, clock_of};
 
 const COUNTS: &str = "counts";
 const SECONDS: &str = "seconds";
-const MEASURES_MODULE: &str = "e8s.time.measures";
 const TIME_MODULE: &str = "e8s._core.time";
 const CLOCK_FROM_FLAT: &str = "_clock_from_flat";
 
@@ -59,21 +64,21 @@ pub struct PyCompiledClock {
 #[pymethods]
 impl PyCompiledClock {
     /// Returns the tempo of the piece holding count `c`.
-    fn tempo_at(&self, c: f64) -> PyResult<f64> {
+    fn tempo_at(&self, #[pyo3(from_py_with = read::count)] c: f64) -> PyResult<f64> {
         guard("CompiledClock.tempo_at", || {
             Ok(self.clock.tempo_at(require_finite(COUNTS, c)?))
         })
     }
 
     /// Returns the show seconds at count `c`, with the holds before it.
-    fn seconds_at(&self, c: f64) -> PyResult<f64> {
+    fn seconds_at(&self, #[pyo3(from_py_with = read::count)] c: f64) -> PyResult<f64> {
         guard("CompiledClock.seconds_at", || {
             Ok(self.clock.seconds_at(require_finite(COUNTS, c)?))
         })
     }
 
     /// Returns the count at show second `s`; during a hold, the hold's count.
-    fn count_at(&self, s: f64) -> PyResult<f64> {
+    fn count_at(&self, #[pyo3(from_py_with = read::seconds)] s: f64) -> PyResult<f64> {
         guard("CompiledClock.count_at", || {
             Ok(self.clock.count_at(require_finite(SECONDS, s)?))
         })
@@ -141,7 +146,7 @@ fn compile_clock(tl: &Bound<'_, PyAny>) -> PyResult<PyCompiledClock> {
 /// >>> tempo_at(Timeline(mode=TimelineMode.COUNTS, tempos=(ramp,)), 15.0)
 /// 75.0
 #[pyfunction]
-fn tempo_at(tl: &Bound<'_, PyAny>, c: f64) -> PyResult<f64> {
+fn tempo_at(tl: &Bound<'_, PyAny>, #[pyo3(from_py_with = read::count)] c: f64) -> PyResult<f64> {
     let c = in_range("tempo_at", c, COUNTS)?;
     let clock = clock_of(tl)?;
     guard("tempo_at", || Ok(clock.tempo_at(c)))
@@ -157,7 +162,10 @@ fn tempo_at(tl: &Bound<'_, PyAny>, c: f64) -> PyResult<f64> {
 /// >>> count_to_seconds(new_timeline(TimelineMode.COUNTS, 120.0), 8.0)
 /// 4.0
 #[pyfunction]
-fn count_to_seconds(tl: &Bound<'_, PyAny>, c: f64) -> PyResult<f64> {
+fn count_to_seconds(
+    tl: &Bound<'_, PyAny>,
+    #[pyo3(from_py_with = read::count)] c: f64,
+) -> PyResult<f64> {
     let c = in_range("count_to_seconds", c, COUNTS)?;
     let clock = clock_of(tl)?;
     guard("count_to_seconds", || Ok(clock.seconds_at(c)))
@@ -171,7 +179,10 @@ fn count_to_seconds(tl: &Bound<'_, PyAny>, c: f64) -> PyResult<f64> {
 /// >>> seconds_to_count(new_timeline(TimelineMode.COUNTS, 120.0), 4.0)
 /// 8.0
 #[pyfunction]
-fn seconds_to_count(tl: &Bound<'_, PyAny>, s: f64) -> PyResult<f64> {
+fn seconds_to_count(
+    tl: &Bound<'_, PyAny>,
+    #[pyo3(from_py_with = read::seconds)] s: f64,
+) -> PyResult<f64> {
     let s = in_range("seconds_to_count", s, SECONDS)?;
     let clock = clock_of(tl)?;
     guard("seconds_to_count", || Ok(clock.count_at(s)))
@@ -185,7 +196,10 @@ fn seconds_to_count(tl: &Bound<'_, PyAny>, s: f64) -> PyResult<f64> {
 /// >>> seconds_per_count(new_timeline(TimelineMode.COUNTS, 120.0), 3.0)
 /// 0.5
 #[pyfunction]
-fn seconds_per_count(tl: &Bound<'_, PyAny>, c: f64) -> PyResult<f64> {
+fn seconds_per_count(
+    tl: &Bound<'_, PyAny>,
+    #[pyo3(from_py_with = read::count)] c: f64,
+) -> PyResult<f64> {
     let c = in_range("seconds_per_count", c, COUNTS)?;
     let clock = clock_of(tl)?;
     guard("seconds_per_count", || {
@@ -201,31 +215,19 @@ fn seconds_per_count(tl: &Bound<'_, PyAny>, c: f64) -> PyResult<f64> {
 /// >>> describe_count(new_timeline(TimelineMode.COUNTS, 120.0), 130.0)
 /// 'count 130, 1:05.0, 120 cpm'
 #[pyfunction]
-fn describe_count(tl: &Bound<'_, PyAny>, c: f64) -> PyResult<String> {
-    let py = tl.py();
+fn describe_count(
+    tl: &Bound<'_, PyAny>,
+    #[pyo3(from_py_with = read::count)] c: f64,
+) -> PyResult<String> {
     if c.is_nan() {
         guard("describe_count", || require_finite(COUNTS, c))?;
     }
-    let label = loaded(py, MEASURES_MODULE)?
-        .getattr(intern!(py, "count_to_measure"))?
-        .call1((tl, c))?;
-    let measure = if label.is_none() {
-        None
-    } else {
-        Some(label.getattr(intern!(py, "measure"))?.str()?.to_string())
-    };
+    let measure = measures::label_at(tl, c)?.map(|label| label.measure.to_string());
     let c = in_range("describe_count", c, COUNTS)?;
     let clock = clock_of(tl)?;
     guard("describe_count", || {
         core_describe::describe_count(&clock, c, measure.as_deref())
     })
-}
-
-fn values<'a>(array: &'a PyArrayLike1<'_, f64, AllowTypeChange>) -> Cow<'a, [f64]> {
-    array.as_slice().map_or_else(
-        |_| Cow::Owned(array.as_array().iter().copied().collect()),
-        Cow::Borrowed,
-    )
 }
 
 /// Converts each value with `convert` after checking them all, then compiling the timeline.
@@ -257,16 +259,17 @@ fn batch<'py>(
 #[pyfunction]
 fn count_to_seconds_batch<'py>(
     tl: &Bound<'py, PyAny>,
-    counts: PyArrayLike1<'py, f64, AllowTypeChange>,
+    counts: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let counts = values(&counts);
-    batch(
-        "count_to_seconds_batch",
-        tl,
-        &counts,
-        COUNTS,
-        core_clock::count_to_seconds_batch,
-    )
+    read::with_numbers(counts, COUNTS, |counts| {
+        batch(
+            "count_to_seconds_batch",
+            tl,
+            counts,
+            COUNTS,
+            core_clock::count_to_seconds_batch,
+        )
+    })
 }
 
 /// Converts seconds since the show start to counts, in order, as seconds_to_count converts
@@ -280,16 +283,17 @@ fn count_to_seconds_batch<'py>(
 #[pyfunction]
 fn seconds_to_count_batch<'py>(
     tl: &Bound<'py, PyAny>,
-    seconds: PyArrayLike1<'py, f64, AllowTypeChange>,
+    seconds: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let seconds = values(&seconds);
-    batch(
-        "seconds_to_count_batch",
-        tl,
-        &seconds,
-        SECONDS,
-        core_clock::seconds_to_count_batch,
-    )
+    read::with_numbers(seconds, SECONDS, |seconds| {
+        batch(
+            "seconds_to_count_batch",
+            tl,
+            seconds,
+            SECONDS,
+            core_clock::seconds_to_count_batch,
+        )
+    })
 }
 
 /// Returns the clock cache's `hits`, `misses` and live `entries`.
@@ -326,5 +330,7 @@ pub fn add_all(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("LOG1P_RATIO", LOG1P_RATIO)?;
     module.add("TENTHS_PER_SECOND", TENTHS_PER_SECOND)?;
     module.add("TENTHS_PER_MINUTE", TENTHS_PER_MINUTE)?;
-    module.add("TEMPO_DISPLAY_DIGITS", TEMPO_DISPLAY_DIGITS)
+    module.add("TEMPO_DISPLAY_DIGITS", TEMPO_DISPLAY_DIGITS)?;
+    measures::add_functions(module)?;
+    validate::add_functions(module)
 }

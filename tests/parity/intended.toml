@@ -1113,6 +1113,139 @@ expect = { equal_by_value = false, non_finite_inputs = [
 ] }
 
 [[case]]
+name = "time.measure_inputs_v040_mishandled"
+reason = """\
+  a NaN count or count_in_measure raises SchemaError (v0.4.0: count_to_measure returned None \
+  with measures off and raised IndexError with them on; measure_to_count raised TimelineError \
+  with measures off and TimeRangeError with them on). A measure number past 64 bits raises \
+  TimelineError naming it: a count whose measure index is not finite or does not fit, a count \
+  at or after the first change whose measure numbers do not fit (counts before it are still \
+  labelled), a measure argument, and a start_measure, which every count_to_measure, \
+  measure_to_count and describe_count of that setting reads (v0.4.0: OverflowError for an \
+  infinite measure number, Python ints of any size otherwise: measure 2**70 gave count \
+  4.722366482869645e+21, measure -(2**70) TimeRangeError, a count of 1e10 in 1e-10 measures a \
+  20-digit measure). A change whose measure numbers are infinite no longer refuses the counts \
+  before it (v0.4.0: OverflowError for every lookup of that setting)"""
+expect = { lookups = [
+  { error = "SchemaError", text = "SCHEMA: count must be a finite number, got NaN (hint: pass a finite number)", context = "{'field': 'count', 'value': 'nan'}" },
+  { error = "SchemaError", text = "SCHEMA: count must be a finite number, got NaN (hint: pass a finite number)", context = "{'field': 'count', 'value': 'nan'}" },
+  { error = "TimelineError", text = "TIMELINE: count inf runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'count': 'inf', 'measure_index': 'inf'}" },
+  { error = "TimelineError", text = "TIMELINE: count 10000000000.0 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'count': 10000000000.0, 'measure_index': 'inf'}" },
+  { error = "TimelineError", text = "TIMELINE: count 1e+300 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'count': 1e+300, 'measure_index': 'inf'}" },
+  { error = "SchemaError", text = "SCHEMA: count_in_measure must be a finite number, got NaN (hint: pass a finite number)", context = "{'field': 'count_in_measure', 'value': 'nan'}" },
+  { error = "SchemaError", text = "SCHEMA: count_in_measure must be a finite number, got NaN (hint: pass a finite number)", context = "{'field': 'count_in_measure', 'value': 'nan'}" },
+  { error = "TimelineError", text = "TIMELINE: measure 1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'measure': 1180591620717411303424}" },
+  { error = "TimelineError", text = "TIMELINE: measure -1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'measure': -1180591620717411303424}" },
+  { error = "TimelineError", text = "TIMELINE: count 10000000000.0 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'count': 10000000000.0, 'measure_index': 1e+20}" },
+  { error = "TimelineError", text = "TIMELINE: count 1000000.0 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'count': 1000000.0}" },
+  { value = "MeasureLabel(measure=1, count_in_measure=1.0)" },
+  { error = "TimelineError", text = "TIMELINE: start_measure 1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'start_measure': 1180591620717411303424}" },
+  { error = "TimelineError", text = "TIMELINE: start_measure 1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'start_measure': 1180591620717411303424}" },
+  { error = "TimelineError", text = "TIMELINE: start_measure 1180591620717411303424 runs past the measure numbers a show can hold (hint: keep measure numbers within 64 bits: use longer measures or fewer of them)", context = "{'start_measure': 1180591620717411303424}" },
+] }
+
+[[case]]
+name = "time.timeline_findings_on_nan_hold_counts"
+reason = """\
+  a NaN hold count equals no other count, so the core never reports it as an overlap and \
+  orders the other overlaps by count; v0.4.0 counted one NaN object used twice as an overlap \
+  at nan, and a NaN in its sort left the overlaps at 2 and 1 out of order"""
+expect = { findings = [
+  { ok = true, issues = [] },
+  { ok = true, issues = [] },
+  { ok = false, issues = [
+    ["error", "HOLD_OVERLAP", "hold at 1", "2 holds share one count", "merge them into one hold"],
+    ["error", "HOLD_OVERLAP", "hold at 2", "2 holds share one count", "merge them into one hold"],
+  ] },
+  { ok = false, issues = [
+    ["error", "HOLD_OVERLAP", "hold at 3", "2 holds share one count", "merge them into one hold"],
+  ] },
+] }
+
+[[case]]
+name = "time.time_arguments_v040_mishandled"
+reason = """\
+  an argument or a field of a type the time functions cannot read raises SchemaError naming \
+  it: text and None as a count, seconds or count in measure (v0.4.0: TypeError), and in a \
+  timeline built without its checks, text, None or an int label, a mode outside \
+  TimelineMode, a measure change that is not a pair, or a start_measure that is not an int \
+  (v0.4.0: TypeError, ValueError or AttributeError, or an answer where the field went unread: \
+  validate_timeline reported nothing and count_to_seconds converted with a mode of 5, \
+  validate_timeline accepted an int label or text total_counts). An int too large for a float \
+  reads as an infinity of its sign, so it is refused as that infinity is: TimeRangeError for \
+  the conversions, SchemaError for a compiled clock's methods, TimelineError for a measure \
+  label past 64 bits (v0.4.0: OverflowError, except for count_to_measure with measures off, \
+  which returned None, a negative count, a TimeRangeError, and measure_to_count, a \
+  TimeRangeError, all three as here)"""
+expect = { calls = [
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimelineError", code = "TIMELINE" },
+  { error = "TimelineError", code = "TIMELINE" },
+  { value = "None" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "TimeRangeError", code = "TIME_RANGE" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "None" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "None" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "None" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "0.5" },
+  { value = "None" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "0.5" },
+  { value = "None" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "0.5" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "ValidationReport(issues=())" },
+  { value = "0.5" },
+  { error = "SchemaError", code = "SCHEMA" },
+] }
+
+[[case]]
 name = "forms.solver_refusals"
 reason = """\
   the min-sum solver refuses the matrices SciPy refused, with E8sError subclasses instead of \

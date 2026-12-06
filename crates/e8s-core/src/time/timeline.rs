@@ -7,6 +7,7 @@
 //!     Timeline: holds the tempo sections and holds of one timeline, in stored order
 //!     Timeline.from_flat(): reads a timeline from its flat encoding of numbers
 //!     Timeline.to_flat(): writes a timeline as the flat encoding from_flat reads
+//!     wrong_type(): builds the error for a value of a type the time functions cannot read
 
 use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 
@@ -160,6 +161,20 @@ impl Timeline {
         }
         flat
     }
+}
+
+/// Builds the error for a value of a type the time functions cannot read: `what` names the
+/// value, `expected` the kind it must be and `found` the Python type it is.
+#[must_use]
+pub fn wrong_type(what: &str, expected: &str, found: &str) -> CoreError {
+    CoreError::new(
+        ErrorKind::Schema,
+        ErrorCode::Schema,
+        format!("{what} must be {expected}, got {found}"),
+        format!("pass {expected}"),
+    )
+    .with_context("field", what)
+    .with_context("type", found)
 }
 
 fn flat_error(problem: &str) -> CoreError {
