@@ -15,6 +15,16 @@ Contains:
     test_notice_file_ships_as_a_licence_file: pyproject's license-files lists the notice file
     test_notice_names_only_linked_crates_once: no proc-macro or build-only crate, and each
         linked crate once
+    test_notice_ships_each_ported_projects_licence_verbatim: each ported project's licence file
+        matches its pinned hash and appears whole under its own header in the notice
+    test_regression_notice_carries_numpys_bsd3_licence: the notice reproduces numpy's BSD-3
+        copyright and conditions, and the licence expression names BSD-3-Clause
+    test_regression_notice_carries_numpy_randoms_component_notices: the notice reproduces the
+        numpy.random, PCG64 and SeedSequence copyright notices the rng port follows
+    test_regression_notice_carries_scipys_bsd3_licence: the notice reproduces SciPy's copyright
+        and conditions, the licence of the assignment solver the core translates
+    test_ported_licences_reads_each_project_under_its_heading: one block per ported project
+    test_ported_licences_fails_closed_on_an_edited_licence_file: a changed licence text raises
     test_notice_licences_reads_only_licence_headers: proves the notice parser can fail
     test_notice_crates_reads_only_used_by_lines: proves the crate parser can fail
     test_parse_cargo_tree_reads_each_package_once: names and versions, path and repeat markers
@@ -35,6 +45,7 @@ Contains:
 """
 
 import ast
+import hashlib
 import tomllib
 from pathlib import Path
 
@@ -43,13 +54,17 @@ import pytest
 import scripts.gen_third_party_notices as notices_script
 from scripts.gen_third_party_notices import (
     NOTICE_FILE,
+    PORTED_HEADING,
+    PORTED_PROJECTS,
     LicenceBlock,
+    PortedProject,
     format_notices,
     gen_third_party_notices,
     linked_licences,
     notice_crates,
     notice_licences,
     parse_cargo_tree,
+    ported_licences,
     render_notices,
 )
 
@@ -72,6 +87,23 @@ ALLOWED_LICENCES = [
 ]
 AVOIDED_CRATES = {"clipper2", "geo-clipper", "cp_sat", "minicbor", "poisson-diskus", "serde_cbor"}
 CRATES_IO = "https://github.com/rust-lang/crates.io-index"
+# numpy's LICENSE.txt at v2.5.4, the release whose PCG64, SeedSequence and sampling the core ports.
+NUMPY_LICENCE_SHA256 = "1be1df33863f97a7bc1c4d67980bd6c69c9a6fef0a5ee76e6ad6cb91e56e8491"
+NUMPY_COPYRIGHT = "Copyright (c) 2005-2025, NumPy Developers.\nAll rights reserved."
+NUMPY_ENDORSEMENT = "Neither the name of the NumPy Developers nor the names of any"
+NUMPY_RANDOM_NOTICES = {
+    "numpy.random": "Copyright (c) 2019 Kevin Sheppard. All rights reserved.",
+    "numpy.random.pcg64": "Copyright 2014 Melissa O'Neill <oneill@pcg-random.org>",
+    "numpy.random.SeedSequence": (
+        "Copyright (c) 2015 Melissa E. O'Neill\nCopyright (c) 2019 NumPy Developers"
+    ),
+}
+# SciPy's LICENSE.txt at v1.18.1, the release whose linear_sum_assignment the core translates.
+SCIPY_LICENCE_SHA256 = "221e59f5e910fd7f94e44f0dac77436a11338c285c6346232e4a850a50da0e94"
+SCIPY_COPYRIGHT = (
+    "Copyright (c) 2001-2002 Enthought, Inc. 2003, SciPy Developers.\nAll rights reserved."
+)
+SCIPY_ENDORSEMENT = "Neither the name of the copyright holder nor the names of its"
 SEPARATOR = "=" * 80
 # Compile-time crates of pyo3: its proc macros and their dependencies, and its build script's.
 UNLINKED_CRATES = {
@@ -163,6 +195,101 @@ def test_notice_names_only_linked_crates_once() -> None:
     assert named
     assert len(named) == len(set(named))
     assert {crate.split()[0] for crate in named} & UNLINKED_CRATES == set()
+
+
+@pytest.mark.parametrize("project", PORTED_PROJECTS, ids=lambda project: project.name)
+def test_notice_ships_each_ported_projects_licence_verbatim(project: PortedProject) -> None:
+    licence = (ROOT / project.licence_file).read_bytes()
+    assert hashlib.sha256(licence).hexdigest() == project.sha256
+    block = "\n".join(
+        (
+            SEPARATOR,
+            f"License: {project.licence}",
+            PORTED_HEADING,
+            f"    {project.name} {project.version} ({project.source})",
+            "",
+            licence.decode("utf-8"),
+        )
+    )
+    assert block in NOTICE.read_text(encoding="utf-8")
+    assert project.licence in noxfile_license_expression().split(" AND ")
+
+
+def test_regression_notice_carries_numpys_bsd3_licence() -> None:
+    (numpy,) = (project for project in PORTED_PROJECTS if project.name == "numpy")
+    assert (numpy.licence, numpy.sha256) == ("BSD-3-Clause", NUMPY_LICENCE_SHA256)
+    notice = NOTICE.read_text(encoding="utf-8")
+    assert NUMPY_COPYRIGHT in notice
+    assert NUMPY_ENDORSEMENT in notice
+    assert "BSD-3-Clause" in notice_licences(notice)
+    project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
+    assert "BSD-3-Clause" in project["license"].split(" AND ")
+    assert "BSD-3-Clause" in noxfile_license_expression().split(" AND ")
+
+
+def test_regression_notice_carries_scipys_bsd3_licence() -> None:
+    (scipy,) = (project for project in PORTED_PROJECTS if project.name == "scipy")
+    assert (scipy.licence, scipy.version, scipy.sha256) == (
+        "BSD-3-Clause",
+        "1.18.1",
+        SCIPY_LICENCE_SHA256,
+    )
+    notice = NOTICE.read_text(encoding="utf-8")
+    assert SCIPY_COPYRIGHT in notice
+    assert SCIPY_ENDORSEMENT in notice
+
+
+def test_regression_notice_carries_numpy_randoms_component_notices() -> None:
+    ported = {project.name: project.licence for project in PORTED_PROJECTS}
+    assert {name: ported.get(name) for name in NUMPY_RANDOM_NOTICES} == {
+        "numpy.random": "BSD-3-Clause",
+        "numpy.random.pcg64": "MIT",
+        "numpy.random.SeedSequence": "MIT",
+    }
+    notice = NOTICE.read_text(encoding="utf-8")
+    for copyright_notice in NUMPY_RANDOM_NOTICES.values():
+        assert copyright_notice in notice
+
+
+def test_ported_licences_reads_each_project_under_its_heading(tmp_path: Path) -> None:
+    licence = Path("upstream/LICENSE.txt")
+    (tmp_path / licence.parent).mkdir()
+    (tmp_path / licence).write_bytes(b"BSD text\n")
+    project = PortedProject(
+        name="upstream",
+        version="1.2.3",
+        licence="BSD-3-Clause",
+        source="https://example.org/LICENSE.txt",
+        licence_file=licence,
+        sha256=hashlib.sha256(b"BSD text\n").hexdigest(),
+    )
+    blocks = ported_licences((project,), tmp_path)
+    assert blocks == [
+        LicenceBlock(
+            "BSD-3-Clause",
+            ("upstream 1.2.3 (https://example.org/LICENSE.txt)",),
+            "BSD text\n",
+            PORTED_HEADING,
+        )
+    ]
+    text = format_notices(blocks)
+    assert notice_licences(text) == ["BSD-3-Clause"]
+    assert notice_crates(text) == []
+
+
+def test_ported_licences_fails_closed_on_an_edited_licence_file(tmp_path: Path) -> None:
+    licence = Path("LICENSE.txt")
+    (tmp_path / licence).write_bytes(b"BSD text, edited\n")
+    project = PortedProject(
+        name="upstream",
+        version="1.2.3",
+        licence="BSD-3-Clause",
+        source="https://example.org/LICENSE.txt",
+        licence_file=licence,
+        sha256=hashlib.sha256(b"BSD text\n").hexdigest(),
+    )
+    with pytest.raises(ValueError, match=r"upstream 1\.2\.3 licence .* restore it verbatim"):
+        ported_licences((project,), tmp_path)
 
 
 def test_notice_crates_reads_only_used_by_lines() -> None:

@@ -157,6 +157,7 @@ LICENSE_EXPRESSION = " AND ".join(
         "OFL-1.1",
         "LicenseRef-Hershey-Fonts",
         "BSD-2-Clause",
+        "BSD-3-Clause",
     )
 )
 WHEEL_CHECK = f"""
