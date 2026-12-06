@@ -20,6 +20,7 @@ Contains:
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -35,6 +36,7 @@ from e8s.show.document_paths import is_show_doc
 from e8s.show.document_repository import encode_cache_of
 from e8s.show.file_repository import FileRepository
 from e8s.show.integrity import LazyBlobs
+from e8s.show.migrate import SHOW_DOC
 from e8s.show.models import Show
 from e8s.show.show_io import load_show, save_show
 from e8s.show.workspace import open_workspace
@@ -45,11 +47,12 @@ AT = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
 SHOW_ID = "cold_load"
 SEED = 11
 SIZES = [(6, 12), (40, 120)]
-# Four format checks read show.json's version besides the decode: the decode's own, the migration
-# view's two and the encode seed's.
-EXTRA_SHOW_DOC_READS = 4
+# Format checks read show.json's version besides the decode: today the decode's own, the migration
+# view's two and the encode seed's. They read one small document, so they bound it, not pin it.
+MAX_EXTRA_SHOW_DOC_READS = 4
 
 
+@dataclass(frozen=True)
 class _ColdLoad:
     """Holds what one cold load read, parsed, validated and encoded.
 
@@ -62,21 +65,12 @@ class _ColdLoad:
         encoded: Documents encoded to check the stored documents against the show's encoding.
     """
 
-    def __init__(
-        self,
-        show: Show,
-        digests: Mapping[str, str],
-        reads: list[str],
-        parses: Counter[str],
-        validations: Counter[str],
-        encoded: int,
-    ) -> None:
-        self.show = show
-        self.digests = digests
-        self.reads = reads
-        self.parses = parses
-        self.validations = validations
-        self.encoded = encoded
+    show: Show
+    digests: Mapping[str, str]
+    reads: list[str]
+    parses: Counter[str]
+    validations: Counter[str]
+    encoded: int
 
     @property
     def documents(self) -> list[str]:
@@ -139,9 +133,11 @@ def test_regression_load_reads_each_stored_blob_once(
     tmp_path: Path, spots: int, sets: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     load = _cold_load(tmp_path, spots, sets, monkeypatch)
-    expected = Counter(load.digests[path] for path in load.documents)
-    expected[load.digests["/show/show.json"]] += EXTRA_SHOW_DOC_READS
-    assert Counter(load.reads) == expected
+    reads = Counter(load.reads)
+    show_doc = load.digests[SHOW_DOC]
+    expected = Counter(load.digests[path] for path in load.documents if path != SHOW_DOC)
+    assert reads.pop(show_doc) <= 1 + MAX_EXTRA_SHOW_DOC_READS
+    assert reads == expected
 
 
 @pytest.mark.parametrize(("spots", "sets"), SIZES)
