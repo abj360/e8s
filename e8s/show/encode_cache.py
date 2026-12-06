@@ -23,8 +23,10 @@ per set have no cap, so the worst case grows with the forms of the cached sets. 
 
 A show decoded from storage holds new objects, so seeding records its stored digests under
 their identities, but only where encoding them gives back exactly the stored bytes. That is
-checked once per content: decoding is a function of the documents' bytes and the inputs a group
-names, so a later decode of the same bytes with the same inputs encodes to them too.
+checked once per content, by the digests of the encoding: the load already checked each stored
+blob against its digest, so seeding reads no stored bytes again. Decoding is a function of the
+documents' bytes and the inputs a group names, so a later decode of the same bytes with the
+same inputs encodes to them too.
 
 Contains:
     ENCODE_CACHE_GROUPS: default bound on the groups a cache keeps entries for
@@ -213,16 +215,17 @@ class EncodeCache:
             )
         return ShowEncoding(frozenset(paths), changed)
 
-    def seed(self, show: Show, stored: Mapping[str, bytes], digests: Mapping[str, str]) -> bool:
+    def seed(self, show: Show, digests: Mapping[str, str]) -> bool:
         """Records a decoded show's stored digests under its sources, where they encode back.
 
         A group is recorded only when its encoding equals the stored bytes: checked by encoding
-        the first time its content is seen, and by content after that. A group with a document
-        missing, or one that encodes otherwise, is left to encode on the next save.
+        the first time its content is seen and comparing the digests of the encoding with the
+        stored ones, and by content after that. A group with a document missing, or one that
+        encodes otherwise, is left to encode on the next save.
 
         Args:
-            show: The show decode_show() returned for the current-format documents `stored`.
-            stored: Stored path to the bytes the show was decoded from.
+            show: The show decode_show() returned for current-format documents whose bytes hash
+                to `digests`.
             digests: Stored path to the blob digest of each of those documents.
 
         Returns:
@@ -235,7 +238,7 @@ class EncodeCache:
         >>> docs = encode_show(two_set_show())
         >>> digests = {p: blob_digest(raw) for p, raw in docs.items()}
         >>> cache, show = EncodeCache(), decode_show(docs)
-        >>> cache.seed(show, docs, digests)
+        >>> cache.seed(show, digests)
         True
         >>> cache.changed(show, digests).changed, cache.misses
         ({}, 0)
@@ -246,12 +249,10 @@ class EncodeCache:
         is_exact = True
         for group in document_groups(show):
             encoded += len(group.paths)
-            is_exact = self._seed_group(group, stored, digests) and is_exact
+            is_exact = self._seed_group(group, digests) and is_exact
         return is_exact and encoded == sum(1 for path in digests if is_show_doc(path))
 
-    def _seed_group(
-        self, group: DocumentGroup, stored: Mapping[str, bytes], digests: Mapping[str, str]
-    ) -> bool:
+    def _seed_group(self, group: DocumentGroup, digests: Mapping[str, str]) -> bool:
         """Records one group's stored digests where it encodes back; True when it does."""
         content = _content(group, digests)
         if content is None:
@@ -268,7 +269,7 @@ class EncodeCache:
         if is_checked:
             return True
         documents = group.encode()
-        matches = documents == tuple(stored[path] for path in group.paths)
+        matches = tuple(map(blob_digest, documents)) == recorded
         with self._lock:
             self.checks += len(documents)
             if matches:

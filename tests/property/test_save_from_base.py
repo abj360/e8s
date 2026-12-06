@@ -212,7 +212,7 @@ def _compare(show: Show, edits: list[tuple[str, int, int]]) -> bool:
     digests = {path: blob_digest(raw) for path, raw in docs.items()}
     base = decode_show(docs, cache=None)
     cache = EncodeCache()
-    assert cache.seed(base, docs, digests)
+    assert cache.seed(base, digests)
     edited = base
     for kind, position, other in edits:
         edited = _edited(edited, kind, position, other)
