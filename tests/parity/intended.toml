@@ -1436,3 +1436,13 @@ reason = """\
   is positive zero; v0.4.0 kept whichever zero np.unique's sort put first, so its sign depended \
   on the number, order and platform of the costs (either sign occurs for mixed zeros)"""
 expect = { thresholds = ["0.0", "0.0", "0.0", "0.0", "0.0", "0.0"] }
+
+[[case]]
+name = "geo.region_model_step_cap"
+reason = """\
+  the validity step cap (MAX_VALIDITY_STEPS = 268,435,456) also bounds Region: 6,000 \
+  concentric C-shaped holes, each one's box holding the boxes of all smaller ones, pair every \
+  hole with every larger one, so the Region is refused with GeometryError after about 1 s; \
+  v0.4.0 accepted it after about 3 s in GEOS, which is quadratic there too (3,000 such holes: \
+  0.73 s in the core, 0.79 s in v0.4.0)"""
+expect = { refused = ["GeometryError:GEOMETRY", 268435456] }

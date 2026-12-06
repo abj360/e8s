@@ -23,6 +23,8 @@ Contains:
     region_many_holes_timed(): builds Region models holding 10,000 to 30,000 small holes
     framed_holes(): returns C-shaped holes with tiny holes in their notches
     region_framed_holes_timed(): builds Region models whose big holes' boxes hold many holes
+    concentric_c_holes(): returns C-shaped holes whose boxes nest around one centre
+    region_model_step_cap(): records Region() on 6,000 concentric C-shaped holes
     REGION_SHAPE_CASES: the cases above
 """
 
@@ -62,6 +64,8 @@ HOLE_LAYOUTS = (
 HOLE_SIDE_M = 0.5
 FRAMED_LAYOUTS = ((17_000, 1), (34_000, 1), (20_000, 4))
 FRAMED_SIDE_M = 0.05
+CAPPED_HOLES = 6_000
+C_THICKNESS_M = 0.5
 HOLE_PITCH_M = 2.0
 
 type Outline = npt.NDArray[np.float64]
@@ -356,6 +360,55 @@ def region_framed_holes_timed(e8s: ModuleType) -> Mapping[str, Output]:
     return {"outcomes": outcomes}
 
 
+def concentric_c_holes(count: int) -> list[Hole]:
+    """Returns `count` C-shaped holes around one centre, each one's box holding the boxes of
+    all smaller ones, the rings 1 m apart and never touching.
+
+    Args:
+        count: The number of holes.
+
+    Returns:
+        holes: The holes, smallest first.
+    """
+    holes: list[Hole] = []
+    for k in range(count):
+        a, b = 1.0 + 1.5 * k, C_THICKNESS_M
+        holes.append(
+            (
+                (-a, -a),
+                (a, -a),
+                (a, -a + b),
+                (-a + b, -a + b),
+                (-a + b, a - b),
+                (a, a - b),
+                (a, a),
+                (-a, a),
+            )
+        )
+    return holes
+
+
+def region_model_step_cap(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records Region() on 6,000 concentric C-shaped holes, past the core's validity step cap.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: "ok", or the error's class and code with the cap from its context.
+    """
+    holes = concentric_c_holes(CAPPED_HOLES)
+    edge = max(x for hole in holes for x, _ in hole) + 1.0
+    shell = ((-edge, -edge), (edge, -edge), (edge, edge), (-edge, edge))
+    try:
+        e8s.Region(exterior=shell, holes=tuple(holes))
+    except Exception as error:
+        code = getattr(getattr(error, "code", None), "value", None)
+        cap: JsonValue = getattr(error, "context", {}).get("cap")
+        return {"refused": [f"{type(error).__name__}:{code}", cap]}
+    return {"refused": ["ok"]}
+
+
 REGION_SHAPE_CASES = (
     Case(area="geo", name="region_combs_timed", run=region_combs_timed, timed=True),
     Case(area="geo", name="region_crenellations_timed", run=region_crenellations_timed, timed=True),
@@ -369,6 +422,7 @@ REGION_SHAPE_CASES = (
         timed=True,
     ),
     Case(area="geo", name="region_many_holes_timed", run=region_many_holes_timed, timed=True),
+    Case(area="geo", name="region_model_step_cap", run=region_model_step_cap),
     Case(
         area="geo",
         name="region_framed_holes_timed",

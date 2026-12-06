@@ -35,6 +35,8 @@ Contains:
         checking every pair of holes passed the step cap
     test_regression_region_holds_30000_holes_in_one_column: accepts 30,000 small holes in one
         column, as v0.4.0 did, where sweeping them kept every hole open
+    test_regression_region_model_refuses_past_the_step_cap_with_geometry_error: refuses 6,000
+        concentric C-shaped holes with the step cap's GeometryError, which v0.4.0 accepted
     test_regression_validity_refuses_past_its_step_cap_with_geometry_error: refuses a random
         star of 80,000 spikes, which GEOS checked in about 7 s, naming the cap
 """
@@ -63,6 +65,7 @@ LINEARRING_MESSAGE = "A linearring requires at least 4 coordinates."
 CAPPED_SPIKES = 80_000
 MANY_HOLES = 17_000
 COLUMN_HOLES = 30_000
+CONCENTRIC_HOLES = 6_000
 ZERO_AREA_TRIANGLE = ((40.129, 32.756), (-23.677, -43.527), (24.1775, 13.68525))
 QUADRILATERAL = ((-3.909, 2.57), (-0.965, -2.457), (-0.282, -2.171), (1.436, -3.347))
 ON_EDGE = (0.09975, -1.86775)
@@ -227,6 +230,21 @@ def test_regression_region_holds_30000_holes_in_one_column() -> None:
     top = COLUMN_HOLES * 2.0 + 1.0
     shell = ((0.0, 0.0), (3.0, 0.0), (3.0, top), (0.0, top))
     assert len(Region(exterior=shell, holes=holes).holes) == COLUMN_HOLES
+
+
+@pytest.mark.slow
+def test_regression_region_model_refuses_past_the_step_cap_with_geometry_error() -> None:
+    holes = []
+    for k in range(CONCENTRIC_HOLES):
+        a, b = 1.0 + 1.5 * k, 0.5
+        lower = ((-a, -a), (a, -a), (a, -a + b), (-a + b, -a + b))
+        upper = ((-a + b, a - b), (a, a - b), (a, a), (-a, a))
+        holes.append((*lower, *upper))
+    edge = max(x for hole in holes for x, _ in hole) + 1.0
+    shell = ((-edge, -edge), (edge, -edge), (edge, edge), (-edge, edge))
+    with pytest.raises(GeometryError, match="steps") as refused:
+        Region(exterior=shell, holes=tuple(holes))
+    assert refused.value.context == {"cap": geo.MAX_VALIDITY_STEPS}
 
 
 @pytest.mark.slow
