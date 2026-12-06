@@ -23,5 +23,5 @@ def no_reread_pauses(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def no_hang_dump() -> None:
     """Cancels the stack dump pytest arms for one test that outlasts faulthandler_timeout."""
-    # The dump reads racing threads' frames without the GIL and can fault; races bound their hangs.
+    # The dump reads racing threads' frames without the GIL and can fault; timeout marks name hangs.
     faulthandler.cancel_dump_traceback_later()

@@ -5,7 +5,8 @@ test_commit_writes.py --- tests how a layout-2 commit places its files, with and
 
 The flush-order, failed-flush and freed-name tests pin the in-place create, so they refuse
 exclusive renames as well as hard links. The two race tests cancel pytest's hang dump, which can
-fault while it reads their threads' frames; their barrier and join timeouts bound a hang.
+fault while it reads their threads' frames. A thread-method timeout of RACE_TIMEOUT_S stops a hung
+race instead and names it, inside CI's 30-minute slow job.
 
 Contains:
     test_commit_lands_without_hard_links: stores and reads back a show where os.link fails with
@@ -64,6 +65,9 @@ RACERS = 8
 RACE_TRIALS = 200
 BARRIER_TIMEOUT_S = 60.0
 JOIN_TIMEOUT_S = 300.0
+# Two slow seeds of about 450 s each run in CI's 30-minute job; a Windows race takes about 100 s.
+RACE_TIMEOUT_S = 600
+RACE_TIMEOUT_METHOD = "thread"
 COMMITS = 3
 PLACE = "place"
 FLUSH = "flush"
@@ -205,6 +209,7 @@ def _require_one_winner_per_trial(tmp_path: Path) -> None:
 
 @pytest.mark.slow
 @pytest.mark.usefixtures("no_hang_dump")
+@pytest.mark.timeout(RACE_TIMEOUT_S, method=RACE_TIMEOUT_METHOD)
 def test_one_winner_without_hard_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _without_hard_links(monkeypatch)
     _require_one_winner_per_trial(tmp_path)
@@ -212,6 +217,7 @@ def test_one_winner_without_hard_links(tmp_path: Path, monkeypatch: pytest.Monke
 
 @pytest.mark.slow
 @pytest.mark.usefixtures("no_hang_dump")
+@pytest.mark.timeout(RACE_TIMEOUT_S, method=RACE_TIMEOUT_METHOD)
 def test_one_winner_creating_in_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _creating_in_place(monkeypatch)
     _require_one_winner_per_trial(tmp_path)
