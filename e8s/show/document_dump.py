@@ -96,8 +96,12 @@ def _needs_normalizing(text: str, encoded: bytes) -> bool:
 
 
 def _longest_line(encoded: bytes) -> int:
-    """Returns the length in bytes of the longest line of text that ends with a newline."""
-    breaks = np.flatnonzero(np.frombuffer(encoded, dtype=np.uint8) == NEWLINE)
+    """Returns the length in bytes of the longest line of text that ends with a newline.
+
+    `np.equal`, not `==`: a fuzzer's comparison hook keeps each `==` result alive, which here
+    would be one array the size of the document per dump.
+    """
+    breaks = np.flatnonzero(np.equal(np.frombuffer(encoded, dtype=np.uint8), NEWLINE))
     return int(np.diff(breaks, prepend=-1).max()) - 1
 
 

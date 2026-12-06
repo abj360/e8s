@@ -602,3 +602,28 @@ All three take an optional `engine=` so a caller reading many times compiles onc
 | Public names added                                   | 8                     |
 | `frames`, one 8-count transition at 30 fps, tier L   | 15 ms (budget 50 ms)  |
 | `coordinate_table`, every spot and set, tier L       | 261 ms (budget 0.2 s) |
+
+## Addendum 2026-12-05: UP-9.1-16 is unreachable since `MAX_COORD_M`
+
+The maintainer retired one more ledger ID on 2026-12-05. Its test can no longer reach the
+defect it records: the model caps every stored coordinate at `MAX_COORD_M` (1e6 m), so the test
+fails on that cap, not on the accuracy loss it was written for.
+
+**Retired ledger IDs.**
+
+| ID        | test node                                                                                    | reason                          |
+| --------- | -------------------------------------------------------------------------------------------- | ------------------------------- |
+| UP-9.1-16 | `tests/unit/geo/test_shapes.py::test_regression_arc_through_is_accurate_far_from_the_origin` | unreachable since `MAX_COORD_M` |
+
+- **Its claim.** `arc_through` lost 4.8 cm of a 1 km radius when the arc sat 10,000 km from the
+  origin. That arc's centre (about 1e7 m) is now refused with SchemaError by the cap.
+- **At the largest legal distance.** With the centre at 999,000 m, where the arc's points reach
+  1e6 m, the error is 3.9e-7 m on v0.4.0 and on Phase 4's code, inside the test's 1e-6 m
+  tolerance. The defect does not appear anywhere the cap allows.
+- **Two tests replace it.**
+  `test_arc_through_far_past_the_coordinate_cap_is_refused` checks that the original input
+  raises SchemaError (code `SCHEMA`).
+  `test_arc_through_is_accurate_at_the_largest_legal_distance` checks the same arc with its
+  centre at 999,000 m: its radius stays within 1e-6 m.
+- **`arc_through` is unchanged.**
+- **Ledger line.** The default ledger line falls by one.

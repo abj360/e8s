@@ -9,6 +9,8 @@
 //!     BREAKS_HINT: the hint of the error for a curve past MAX_CURVE_BREAKS
 //!     Curve.breaks(): returns the arc lengths where the curve's pieces meet
 
+use std::sync::Arc;
+
 use super::alloc::{collect, extend, push, reserve};
 use super::curve::{BREAK_MERGE_TOL_M, Curve, Shape};
 use super::errors::require_geometry_size;
@@ -17,6 +19,7 @@ use crate::base::CoreResult;
 
 const BREAKS_WHAT: &str = "break arc lengths";
 const TRIM_ENDS_WHAT: &str = "nested trim ends";
+const PENDING_WHAT: &str = "joins and trims waiting for a part";
 /// The values of each part's list that repeat an offset of its join: its start and its end.
 const ENDS_PER_PART: usize = 2;
 /// Bounds a curve's upper bound on the arc lengths its breaks gather in one list before
@@ -51,8 +54,29 @@ impl Curve {
             _ => self.break_count,
         }
     }
+}
 
+/// One join or chain of trims whose list waits for the list of a curve inside it.
+enum Pending<'a> {
+    /// A join gathering its offsets and its parts' lists; `next` is the part being listed.
+    Join {
+        parts: &'a [Arc<Curve>],
+        offsets: &'a [f64],
+        next: usize,
+        values: Vec<f64>,
+    },
+    /// A chain of trims, outermost first, waiting for the list of their first base.
+    Trims { ends: Vec<(f64, f64)> },
+}
+
+impl Curve {
     /// Returns the arc lengths where the curve's pieces meet, from 0 to the length.
+    ///
+    /// Joins and trims are walked with a list of the ones still waiting, not by recursion, so
+    /// listing the breaks of a curve nested `MAX_CURVE_DEPTH` deep takes no more stack than one
+    /// curve. Each curve's list is built in the order the recursive definition builds it: a
+    /// join lists its offsets, then each part's list shifted by the part's offset, then drops
+    /// repeats; a chain of trims cuts its first base's list, innermost trim first.
     ///
     /// # Errors
     ///
@@ -60,7 +84,70 @@ impl Curve {
     /// arc lengths it gathers passes `MAX_CURVE_BREAKS`, and the out-of-memory error when a
     /// list cannot grow.
     pub fn breaks(&self) -> CoreResult<Vec<f64>> {
-        require_break_count(self.break_count)?;
+        let mut pending: Vec<Pending<'_>> = Vec::new();
+        let mut curve = self;
+        loop {
+            let mut values = loop {
+                require_break_count(curve.break_count)?;
+                match &curve.shape {
+                    Shape::Composite { parts, offsets } => {
+                        let Some(first) = parts.first() else {
+                            break unique_sorted(collect(offsets.iter().copied(), BREAKS_WHAT)?);
+                        };
+                        let values = collect(offsets.iter().copied(), BREAKS_WHAT)?;
+                        let join = Pending::Join {
+                            parts,
+                            offsets,
+                            next: 0,
+                            values,
+                        };
+                        push(&mut pending, join, PENDING_WHAT)?;
+                        curve = first;
+                    }
+                    Shape::Trimmed { .. } => {
+                        let mut ends = Vec::new();
+                        while let Shape::Trimmed { base, s0, s1 } = &curve.shape {
+                            push(&mut ends, (*s0, *s1), TRIM_ENDS_WHAT)?;
+                            curve = base;
+                        }
+                        push(&mut pending, Pending::Trims { ends }, PENDING_WHAT)?;
+                    }
+                    _ => break curve.own_breaks()?,
+                }
+            };
+            loop {
+                match pending.last_mut() {
+                    None => return Ok(values),
+                    Some(Pending::Trims { ends }) => {
+                        for &(s0, s1) in ends.iter().rev() {
+                            cut_to_piece(&mut values, s0, s1)?;
+                        }
+                        pending.pop();
+                    }
+                    Some(Pending::Join {
+                        parts,
+                        offsets,
+                        next,
+                        values: gathered,
+                    }) => {
+                        let offset = offsets.get(*next).copied().unwrap_or_default();
+                        let shifted = values.into_iter().map(|value| value + offset);
+                        extend(gathered, shifted, BREAKS_WHAT)?;
+                        *next += 1;
+                        if let Some(part) = parts.get(*next) {
+                            curve = part;
+                            break;
+                        }
+                        values = unique_sorted(std::mem::take(gathered));
+                        pending.pop();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Returns the breaks of a curve that holds no other curve.
+    fn own_breaks(&self) -> CoreResult<Vec<f64>> {
         match &self.shape {
             Shape::Polyline { cumulative, .. } => collect(cumulative.iter().copied(), BREAKS_WHAT),
             Shape::Sampled { table, pieces, .. } if *pieces > 0 => {
@@ -68,41 +155,8 @@ impl Curve {
                 let at = |index| table.arc_length(linspace_value(0.0, 1.0, count, index));
                 collect((0..count).map(at), BREAKS_WHAT)
             }
-            Shape::Composite { parts, offsets } => {
-                let mut values = collect(offsets.iter().copied(), BREAKS_WHAT)?;
-                for (part, offset) in parts.iter().zip(offsets) {
-                    let inner = part.breaks()?.into_iter().map(|value| value + offset);
-                    extend(&mut values, inner, BREAKS_WHAT)?;
-                }
-                Ok(unique_sorted(values))
-            }
-            Shape::Trimmed { .. } => self.trimmed_breaks(),
             _ => collect([0.0, self.raw_length()].into_iter(), BREAKS_WHAT),
         }
-    }
-}
-
-impl Curve {
-    /// Returns the breaks of a trim, walking a chain of trims in one frame: the first base
-    /// that is not a trim lists its breaks, then each trim, innermost first, cuts the list to
-    /// its piece. However deep the trims nest, they take no more stack than one.
-    fn trimmed_breaks(&self) -> CoreResult<Vec<f64>> {
-        let mut ends = Vec::new();
-        let mut base = self;
-        while let Shape::Trimmed {
-            base: inner,
-            s0,
-            s1,
-        } = &base.shape
-        {
-            push(&mut ends, (*s0, *s1), TRIM_ENDS_WHAT)?;
-            base = inner;
-        }
-        let mut values = base.breaks()?;
-        for &(s0, s1) in ends.iter().rev() {
-            cut_to_piece(&mut values, s0, s1)?;
-        }
-        Ok(values)
     }
 }
 
@@ -291,6 +345,30 @@ mod tests {
             .join()
             .map_err(|_| CoreError::out_of_memory("the walk panicked"))??;
         assert_eq!(listed, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn nested_joins_and_trims_list_their_breaks_on_a_small_stack() -> CoreResult<()> {
+        for trim_every in [0, 2, 3] {
+            let mut curve = ring()?;
+            for level in 1..=MAX_CURVE_DEPTH {
+                curve = Arc::new(if trim_every > 0 && level % trim_every == 0 {
+                    Curve::trimmed(curve, 0.25, 3.0)?
+                } else {
+                    Curve::composite(vec![curve.clone(), ring()?], false)?
+                });
+            }
+            let expected = curve.breaks()?;
+            let walked = Arc::clone(&curve);
+            let listed = std::thread::Builder::new()
+                .stack_size(SMALL_STACK_BYTES)
+                .spawn(move || walked.breaks())
+                .map_err(|err| CoreError::out_of_memory(err.to_string()))?
+                .join()
+                .map_err(|_| CoreError::out_of_memory("the walk panicked"))??;
+            assert_eq!(listed, expected, "a trim every {trim_every} levels");
+        }
         Ok(())
     }
 
