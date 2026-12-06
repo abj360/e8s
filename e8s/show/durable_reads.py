@@ -36,7 +36,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import BinaryIO
 
-from e8s.show.durable_io import DIRECTORY_FLAGS, IS_WINDOWS, NOFOLLOW_FLAG, mapped_io
+from e8s.show.durable_io import DIRECTORY_FLAGS, IS_WINDOWS, NOFOLLOW_FLAG, mapped_io, owning_reader
 
 # A file swapped in between the lstat check and the open must not be followed (symlink) or
 # block the open (FIFO), so the open itself refuses both and fstat checks the descriptor.
@@ -133,10 +133,10 @@ def opened_capped(
             raise fail(path, "file is missing or not a regular file")
         if info.st_size > cap:
             raise fail(path, f"{kind} is larger than {cap} bytes")
-        return os.fdopen(descriptor, "rb")
     except BaseException:
         os.close(descriptor)
         raise
+    return owning_reader(descriptor, info)
 
 
 def read_capped(
@@ -318,11 +318,11 @@ def _open_regular(path: Path) -> BinaryIO | None:
     descriptor = _open_no_follow(path, _refused)
     is_regular = False
     try:
-        is_regular = stat.S_ISREG(os.fstat(descriptor).st_mode)
+        is_regular = stat.S_ISREG((info := os.fstat(descriptor)).st_mode)
     finally:
         if not is_regular:
             os.close(descriptor)
-    return os.fdopen(descriptor, "rb") if is_regular else None
+    return owning_reader(descriptor, info) if is_regular else None
 
 
 def _pieces_match(first: BinaryIO, second: BinaryIO) -> bool:
