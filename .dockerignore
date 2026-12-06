@@ -19,6 +19,7 @@ e8s/*.pyd
 .cargo-tools
 .parity
 fuzz/target
+crates/e8s-wasm/target
 fuzz/artifacts
 fuzz/corpus
 .mutmut
