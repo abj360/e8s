@@ -15,6 +15,10 @@ Contains:
         validations of a cold load
     test_load_encodes_each_document_once: counts the documents a cold load encodes to check that
         the stored documents are exactly the show's encoding
+    test_regression_seed_hashes_no_encoding_whose_blob_the_workspace_holds: compares encodings
+        with the blob bytes the load already read and checked, hashing none
+    test_seed_hashes_each_encoding_whose_blob_left_the_workspace_once: hashes an encoding only
+        when the workspace no longer holds its stored blob
 """
 
 from collections import Counter
@@ -31,7 +35,8 @@ from e8s.choreo.models import Set
 from e8s.choreo.path_models import TransitionSpec
 from e8s.core.strict_json import parse_strict_json
 from e8s.core.types import FrozenModel
-from e8s.show import document_sources, workspace
+from e8s.show import document_sources, encode_cache, workspace
+from e8s.show.blob_digests import blob_digest
 from e8s.show.document_paths import is_show_doc
 from e8s.show.document_repository import encode_cache_of
 from e8s.show.file_repository import FileRepository
@@ -63,6 +68,7 @@ class _ColdLoad:
         parses: Stored path to the times its document was parsed.
         validations: Model name to the times a document of that model was validated.
         encoded: Documents encoded to check the stored documents against the show's encoding.
+        hashed: Encoded documents hashed to compare them with the stored digests.
     """
 
     show: Show
@@ -71,6 +77,7 @@ class _ColdLoad:
     parses: Counter[str]
     validations: Counter[str]
     encoded: int
+    hashed: int
 
     @property
     def documents(self) -> list[str]:
@@ -109,15 +116,41 @@ def _counting_validations(monkeypatch: pytest.MonkeyPatch) -> Iterator[Counter[s
         yield validations
 
 
-def _cold_load(tmp_path: Path, spots: int, sets: int, monkeypatch: pytest.MonkeyPatch) -> _ColdLoad:
-    """Stores a seeded show, then loads it through a new repository keeping no blob bytes."""
+@contextmanager
+def _counting_seed_hashes(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[bytes]]:
+    """Records each encoding the encode cache hashes while the context is open."""
+    hashed: list[bytes] = []
+
+    def counted(raw: bytes) -> str:
+        hashed.append(raw)
+        return blob_digest(raw)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(encode_cache, "blob_digest", counted)
+        yield hashed
+
+
+def _cold_load(
+    tmp_path: Path,
+    spots: int,
+    sets: int,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    keeps_blobs: bool = False,
+) -> _ColdLoad:
+    """Stores a seeded show, then loads it through a new repository.
+
+    The workspace keeps no blob bytes unless `keeps_blobs`, so every lookup reads the backend.
+    """
     save_show(open_workspace(FileRepository(tmp_path), SHOW_ID), seeded_show(SEED, spots, sets), AT)
-    monkeypatch.setattr(workspace, "WORKSPACE_BLOB_BYTES", 0)
+    if not keeps_blobs:
+        monkeypatch.setattr(workspace, "WORKSPACE_BLOB_BYTES", 0)
     repo = FileRepository(tmp_path)
     with (
         blob_reads(monkeypatch) as reads,
         _counting_parses(monkeypatch) as parses,
         _counting_validations(monkeypatch) as validations,
+        _counting_seed_hashes(monkeypatch) as hashed,
     ):
         ws = open_workspace(repo, SHOW_ID)
         show = load_show(ws)
@@ -125,7 +158,7 @@ def _cold_load(tmp_path: Path, spots: int, sets: int, monkeypatch: pytest.Monkey
     assert isinstance(tree, LazyBlobs)
     cache = encode_cache_of(repo)
     assert cache is not None
-    return _ColdLoad(show, tree.digests, reads, parses, validations, cache.checks)
+    return _ColdLoad(show, tree.digests, reads, parses, validations, cache.checks, len(hashed))
 
 
 @pytest.mark.parametrize(("spots", "sets"), SIZES)
@@ -160,3 +193,20 @@ def test_load_encodes_each_document_once(
 ) -> None:
     load = _cold_load(tmp_path, spots, sets, monkeypatch)
     assert load.encoded == len(load.documents)
+
+
+@pytest.mark.parametrize(("spots", "sets"), SIZES)
+def test_regression_seed_hashes_no_encoding_whose_blob_the_workspace_holds(
+    tmp_path: Path, spots: int, sets: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    load = _cold_load(tmp_path, spots, sets, monkeypatch, keeps_blobs=True)
+    assert load.encoded == len(load.documents)
+    assert load.hashed == 0
+
+
+@pytest.mark.parametrize(("spots", "sets"), SIZES)
+def test_seed_hashes_each_encoding_whose_blob_left_the_workspace_once(
+    tmp_path: Path, spots: int, sets: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    load = _cold_load(tmp_path, spots, sets, monkeypatch)
+    assert load.hashed == len(load.documents)

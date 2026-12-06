@@ -23,8 +23,9 @@ per set have no cap, so the worst case grows with the forms of the cached sets. 
 
 A show decoded from storage holds new objects, so seeding records its stored digests under
 their identities, but only where encoding them gives back exactly the stored bytes. That is
-checked once per content, by the digests of the encoding: the load already checked each stored
-blob against its digest, so seeding reads no stored bytes again. Decoding is a function of the
+checked once per content, against the blob bytes the load already read and checked when the
+workspace still holds them, else by the digests of the encoding, so seeding reads no stored
+bytes again. Decoding is a function of the
 documents' bytes and the inputs a group names, so a later decode of the same bytes with the
 same inputs encodes to them too.
 
@@ -45,7 +46,7 @@ import operator
 import threading
 import weakref
 from collections import OrderedDict, deque
-from collections.abc import Collection, Hashable, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Mapping, Sequence
 from functools import partial
 from typing import NamedTuple
 
@@ -104,6 +105,12 @@ def _content(group: DocumentGroup, digests: Mapping[str, str]) -> Hashable:
     if None in stored:
         return None
     return (group.paths, stored, tuple(digests.get(path) for path in group.reads), group.inputs)
+
+
+def _encodes_to(raw: bytes, digest: str, held: Callable[[str], bytes | None] | None) -> bool:
+    """Tells whether an encoding is the stored blob: by its checked bytes when held, else hashed."""
+    stored = None if held is None else held(digest)
+    return blob_digest(raw) == digest if stored is None else raw == stored
 
 
 def _is_stored(paths: tuple[str, ...], digests: tuple[str, ...], stored: Mapping[str, str]) -> bool:
@@ -215,18 +222,27 @@ class EncodeCache:
             )
         return ShowEncoding(frozenset(paths), changed)
 
-    def seed(self, show: Show, digests: Mapping[str, str]) -> bool:
+    def seed(
+        self,
+        show: Show,
+        digests: Mapping[str, str],
+        *,
+        held: Callable[[str], bytes | None] | None = None,
+    ) -> bool:
         """Records a decoded show's stored digests under its sources, where they encode back.
 
         A group is recorded only when its encoding equals the stored bytes: checked by encoding
-        the first time its content is seen and comparing the digests of the encoding with the
-        stored ones, and by content after that. A group with a document missing, or one that
+        the first time its content is seen and comparing each document with the checked bytes
+        `held` returns for its digest, or, when it returns none, the digest of the encoding with
+        the stored one; by content after that. A group with a document missing, or one that
         encodes otherwise, is left to encode on the next save.
 
         Args:
             show: The show decode_show() returned for current-format documents whose bytes hash
                 to `digests`.
             digests: Stored path to the blob digest of each of those documents.
+            held: Returns the bytes already read and checked for a digest, or None, without
+                reading; None hashes every encoding.
 
         Returns:
             is_exact: Whether the stored show documents are exactly the show's encoding: every
@@ -249,10 +265,15 @@ class EncodeCache:
         is_exact = True
         for group in document_groups(show):
             encoded += len(group.paths)
-            is_exact = self._seed_group(group, digests) and is_exact
+            is_exact = self._seed_group(group, digests, held) and is_exact
         return is_exact and encoded == sum(1 for path in digests if is_show_doc(path))
 
-    def _seed_group(self, group: DocumentGroup, digests: Mapping[str, str]) -> bool:
+    def _seed_group(
+        self,
+        group: DocumentGroup,
+        digests: Mapping[str, str],
+        held: Callable[[str], bytes | None] | None,
+    ) -> bool:
         """Records one group's stored digests where it encodes back; True when it does."""
         content = _content(group, digests)
         if content is None:
@@ -269,7 +290,7 @@ class EncodeCache:
         if is_checked:
             return True
         documents = group.encode()
-        matches = tuple(map(blob_digest, documents)) == recorded
+        matches = all(map(partial(_encodes_to, held=held), documents, recorded))
         with self._lock:
             self.checks += len(documents)
             if matches:
