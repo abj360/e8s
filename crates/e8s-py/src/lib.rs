@@ -4,6 +4,7 @@
 //!     base: the bindings of the base area, which fill `e8s._core.core`
 //!     cache: one converted core value per frozen part, keyed by the part's identity
 //!     errors: the error boundary that turns core errors and panics into e8s exceptions
+//!     forms: the bindings of the forms area, which fill `e8s._core.forms`
 //!     geo: the bindings of the geo area, which fill `e8s._core.geo`
 //!     AREAS: names each submodule of `e8s._core` with its docstring
 //!     add_hook(): adds a private hook to a module without listing it in `__all__`
@@ -15,6 +16,7 @@
 pub mod base;
 pub mod cache;
 pub mod errors;
+pub mod forms;
 pub mod geo;
 
 use pyo3::intern;
@@ -50,6 +52,7 @@ const AREAS: [(&str, &str); 7] = [
 /// The area whose submodule also holds the binding's private hooks.
 const CORE_AREA: &str = "core";
 const GEO_AREA: &str = "geo";
+const FORMS_AREA: &str = "forms";
 
 /// Adds a private hook to a module by its own name, keeping it out of the module's `__all__`.
 ///
@@ -85,6 +88,9 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         }
         if area == GEO_AREA {
             geo::add_all(&submodule)?;
+        }
+        if area == FORMS_AREA {
+            forms::add_all(&submodule)?;
         }
         m.add(area, &submodule)?;
         modules.set_item(name, &submodule)?;
