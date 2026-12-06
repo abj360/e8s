@@ -13,6 +13,7 @@ Contains:
 """
 
 import importlib
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -26,7 +27,7 @@ FIXTURE = "no_hang_dump"
 TIMEOUT_S = 1
 SLEEP_S = 2.5
 SUBPROCESS_TIMEOUT_S = 60.0
-DUMP_HEADER = "Timeout (0:00:01)"
+DUMP_HEADER = f"Timeout ({timedelta(seconds=TIMEOUT_S)})"
 SLEEPER = """
 import time
 
@@ -61,12 +62,14 @@ def _run_sleeper(pytester: pytest.Pytester, marker: str) -> pytest.RunResult:
     )
 
 
+@pytest.mark.slow
 def test_sleeper_without_the_fixture_dumps_its_stack(pytester: pytest.Pytester) -> None:
     result = _run_sleeper(pytester, "")
     result.assert_outcomes(passed=1)
     assert DUMP_HEADER in result.stderr.str()
 
 
+@pytest.mark.slow
 def test_sleeper_with_the_fixture_writes_no_dump(pytester: pytest.Pytester) -> None:
     result = _run_sleeper(pytester, f'@pytest.mark.usefixtures("{FIXTURE}")')
     result.assert_outcomes(passed=1)
