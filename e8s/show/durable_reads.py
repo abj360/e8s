@@ -10,6 +10,8 @@ Contains:
     HELD_OPEN_PAUSES_S: sets the pause before each retry of an open Windows refused for a moment
     opened_capped(): opens a regular file of at most a given size for reading, never following a
         symlink
+    opened_checked(): opens a file for reading through a file object that owns its descriptor
+        once a check of its fstat result passes
     read_capped(): reads a regular file of at most a given size, reporting problems through a hook
     lstat_info(): returns the lstat result of a path, or None when it is absent
     lstat_mode(): returns the lstat mode of a path, or None when it is absent
@@ -30,7 +32,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import BinaryIO
 
-from e8s.show.durable_io import DIRECTORY_FLAGS, IS_WINDOWS, NOFOLLOW_FLAG, mapped_io, owning_reader
+from e8s.show.durable_io import DIRECTORY_FLAGS, IS_WINDOWS, NOFOLLOW_FLAG, mapped_io
 
 # A file swapped in between the lstat check and the open must not be followed (symlink) or
 # block the open (FIFO), so the open itself refuses both and fstat checks the descriptor.
@@ -120,17 +122,59 @@ def opened_capped(
         raise fail(path, "file is a symbolic link")
     if not stat.S_ISREG(mode):
         raise fail(path, "file is missing or not a regular file")
-    descriptor = _open_no_follow(path, fail)
-    try:
-        info = os.fstat(descriptor)
+
+    def check(info: os.stat_result) -> None:
+        """Refuses an opened descriptor that is not a regular file or is larger than `cap`."""
         if not stat.S_ISREG(info.st_mode):
             raise fail(path, "file is missing or not a regular file")
         if info.st_size > cap:
             raise fail(path, f"{kind} is larger than {cap} bytes")
-    except BaseException:
-        os.close(descriptor)
-        raise
-    return owning_reader(descriptor, info)
+
+    return opened_checked(path, fail, check)
+
+
+def opened_checked(
+    path: Path,
+    fail: Callable[[Path, str], Exception],
+    check: Callable[[os.stat_result], None],
+) -> BinaryIO:
+    """Opens a file for reading through a file object that owns its descriptor once it is checked.
+
+    The descriptor passes to the file object at its opener's return, with no Python code between,
+    and only after `check` accepts its fstat result; the opener closes it when the check or fstat
+    raises. From then on only the file object closes it: when building it fails, when wrapping it
+    fails, or when it is dropped. No path closes the number twice, which could close a file
+    another thread has just opened under it.
+
+    Args:
+        path: File to open; a symlink is refused through `fail`.
+        fail: Builds the exception raised for a refused file from its path and the reason.
+        check: Raises to refuse the opened file, given its descriptor's fstat result.
+
+    Returns:
+        handle: The open file; the caller closes it.
+
+    >>> import tempfile
+    >>> with tempfile.TemporaryDirectory() as folder:
+    ...     (Path(folder) / "a").write_bytes(b"hi")
+    ...     refuse = lambda path, why: ValueError(why)
+    ...     with opened_checked(Path(folder) / "a", refuse, lambda info: None) as handle:
+    ...         handle.read()
+    2
+    b'hi'
+    """
+
+    def opener(_name: str, _flags: int) -> int:
+        """Opens `path` without following a link and returns the descriptor once checked."""
+        descriptor = _open_no_follow(path, fail)
+        try:
+            check(os.fstat(descriptor))
+            return descriptor
+        except BaseException:
+            os.close(descriptor)
+            raise
+
+    return open(path, "rb", opener=opener)
 
 
 def read_capped(

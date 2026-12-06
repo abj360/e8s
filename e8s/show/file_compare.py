@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import BinaryIO
 
 from e8s.show import durable_reads
-from e8s.show.durable_io import owning_reader
 
 # Two files up to BLOB_MAX_BYTES each are compared a mebibyte at a time, never held whole.
 COMPARE_PIECE_BYTES = 2**20
@@ -28,7 +27,18 @@ class _RefusedError(Exception):
 
 
 def _refused(_path: Path, _reason: str) -> _RefusedError:
+    """Builds the refusal of a link found when a comparison opens a file."""
     return _RefusedError()
+
+
+class _NotRegularError(Exception):
+    """Marks an opened descriptor that is not a regular file, which a comparison never reads."""
+
+
+def _require_regular(info: os.stat_result) -> None:
+    """Refuses an opened descriptor whose fstat result is not a regular file."""
+    if not stat.S_ISREG(info.st_mode):
+        raise _NotRegularError
 
 
 def moved_file_identity(info: os.stat_result) -> tuple[int, int, int, int]:
@@ -67,22 +77,19 @@ def is_same_file(first: os.stat_result, second: os.stat_result) -> bool:
 
 
 def _open_regular(path: Path) -> BinaryIO | None:
-    """Opens a file for reading only if its descriptor is a regular file; else closes it.
+    """Opens a file for reading only if its descriptor is a regular file; else answers None.
 
     A folder, FIFO or device swapped in after the lookup is refused by the descriptor's own
-    mode, before `os.fdopen`, which raises on a folder without closing the descriptor.
+    mode, and its descriptor closed, before any file object is built for it.
     """
-    descriptor = durable_reads._open_no_follow(path, _refused)
-    is_regular = False
     try:
-        is_regular = stat.S_ISREG((info := os.fstat(descriptor)).st_mode)
-    finally:
-        if not is_regular:
-            os.close(descriptor)
-    return owning_reader(descriptor, info) if is_regular else None
+        return durable_reads.opened_checked(path, _refused, _require_regular)
+    except _NotRegularError:
+        return None
 
 
 def _pieces_match(first: BinaryIO, second: BinaryIO) -> bool:
+    """Tells whether two open files hold the same bytes, reading COMPARE_PIECE_BYTES at a time."""
     while True:
         piece = first.read(COMPARE_PIECE_BYTES)
         if piece != second.read(COMPARE_PIECE_BYTES):

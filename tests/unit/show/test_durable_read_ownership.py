@@ -3,14 +3,16 @@
 """
 test_durable_read_ownership.py --- tests that every descriptor a capped open makes is closed once
 
-Each case records the descriptors `os.open` returned and the `os.close` calls the code made. A
-file object closes its descriptor without `os.close`, so a descriptor a file object took must
-never be passed to `os.close`, and one no file object took must be passed to it exactly once.
+Each case records the descriptors `os.open` returned, the `os.close` calls the code made and the
+descriptors a file object took. A file object closes its descriptor without `os.close`, so a
+descriptor a file object took must never be passed to `os.close`, and one no file object took
+must be passed to it exactly once. The fakes replace both ways a file object is built, `open`
+with an opener and `os.fdopen`, so the same cases run against the earlier form.
 
 Contains:
     test_regression_opened_capped_closes_each_descriptor_once: closes each descriptor once on
-        every path: refused before or after opening, `os.fdopen` failing before or after it
-        builds a file object, and opened
+        every path: refused before or after opening, building the file object failing before or
+        after it takes the descriptor, an interruption that drops it, and opened
     test_regression_open_regular_closes_each_descriptor_once: closes each descriptor once on
         the same paths, where a refusal answers None
     test_opened_capped_answers_as_before: refuses and opens every kind of file as the earlier
@@ -21,13 +23,14 @@ Contains:
         calls as the earlier form on a read that succeeds
 """
 
+import builtins
 import os
 import sys
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO, BinaryIO
 
 import pytest
 
@@ -40,10 +43,16 @@ REAL_OPEN = os.open
 REAL_CLOSE = os.close
 REAL_FSTAT = os.fstat
 REAL_FDOPEN = os.fdopen
+REAL_FILE_OPEN = builtins.open
 IS_POSIX = sys.platform != "win32"
 POSIX_ONLY = pytest.mark.skipif(not IS_POSIX, reason="symlinks, FIFOs and open folders need POSIX")
+REAL = "real"
+FAILS_UNBUILT = "fails_unbuilt"
+CLOSES_BUILT = "closes_built"
+DROPS_BUILT = "drops_built"
 
 Opener = Callable[[Path], BinaryIO | None]
+FileOpener = Callable[[str, int], int]
 Outcome = tuple[object, ...]
 CappedOpen = Callable[[Path, str, int, Callable[[Path, str], Exception]], BinaryIO]
 
@@ -57,6 +66,7 @@ class _InterruptedError(BaseException):
 
 
 def _refusal(path: Path, reason: str) -> _RefusalError:
+    """Builds the refusal a read raises, naming the file without its folder."""
     return _RefusalError(path.name, reason)
 
 
@@ -68,19 +78,39 @@ class _Ledger:
         opened: Descriptors `os.open` returned, in order.
         closed: Descriptors passed to `os.close`, in order, one entry per call.
         stats: Number of `os.fstat` calls.
-        wrapped: Number of `os.fdopen` calls.
+        built: Descriptors a file object took, in order.
     """
 
     opened: list[int] = field(default_factory=list)
     closed: list[int] = field(default_factory=list)
     stats: int = 0
-    wrapped: int = 0
+    built: list[int] = field(default_factory=list)
 
 
-def _record(monkeypatch: pytest.MonkeyPatch) -> _Ledger:
-    """Wraps `os.open`, `os.close`, `os.fstat` and `os.fdopen` to record each call."""
+def _build(ledger: _Ledger, builder: str, make: Callable[[], IO[bytes]]) -> IO[bytes]:
+    """Builds a file object as `builder` says: really, or failing before or after it is built.
+
+    A failure after the build closes the file object first, as `io.open` does when wrapping
+    fails, or drops it, as an interruption does; either way the object closes its descriptor.
+    """
+    if builder == FAILS_UNBUILT:
+        raise MemoryError("no file object was built")
+    handle = make()
+    ledger.built.append(handle.fileno())
+    if builder == REAL:
+        return handle
+    if builder == CLOSES_BUILT:
+        handle.close()
+        raise MemoryError("wrapping the file object failed")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ResourceWarning)
+        del handle
+    raise _InterruptedError
+
+
+def _record(monkeypatch: pytest.MonkeyPatch, builder: str = REAL) -> _Ledger:
+    """Wraps `os.open`, `os.close`, `os.fstat` and both file object builders to record calls."""
     ledger = _Ledger()
-    wrap = os.fdopen
 
     def recording_open(path: Path, flags: int) -> int:
         descriptor = REAL_OPEN(path, flags)
@@ -95,14 +125,17 @@ def _record(monkeypatch: pytest.MonkeyPatch) -> _Ledger:
         ledger.stats += 1
         return REAL_FSTAT(descriptor)
 
-    def recording_fdopen(descriptor: int, mode: str = "r") -> object:
-        ledger.wrapped += 1
-        return wrap(descriptor, mode)
+    def building_fdopen(descriptor: int, mode: str = "r") -> IO[bytes]:
+        return _build(ledger, builder, lambda: REAL_FDOPEN(descriptor, mode))
+
+    def building_open(file: Path, mode: str, *, opener: FileOpener) -> IO[bytes]:
+        return _build(ledger, builder, lambda: REAL_FILE_OPEN(file, mode, opener=opener))
 
     monkeypatch.setattr(os, "open", recording_open)
     monkeypatch.setattr(os, "close", recording_close)
     monkeypatch.setattr(os, "fstat", recording_fstat)
-    monkeypatch.setattr(os, "fdopen", recording_fdopen)
+    monkeypatch.setattr(os, "fdopen", building_fdopen)
+    monkeypatch.setattr(durable_reads, "open", building_open, raising=False)
     return ledger
 
 
@@ -116,32 +149,6 @@ def _is_open(descriptor: int) -> bool:
     except OSError:
         return False
     return True
-
-
-def _fails_before_building(_descriptor: int, _mode: str = "r") -> BinaryIO:
-    raise MemoryError("no file object was built")
-
-
-def _closes_what_it_built(descriptor: int, mode: str = "r") -> BinaryIO:
-    """Fails as `io.open` does when wrapping fails: it closes the file object it built."""
-    REAL_FDOPEN(descriptor, mode).close()
-    raise MemoryError("wrapping the file object failed")
-
-
-def _drops_what_it_built(descriptor: int, mode: str = "r") -> BinaryIO:
-    """Is interrupted after building a file object, which closes its descriptor when dropped."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", ResourceWarning)
-        built = REAL_FDOPEN(descriptor, mode)
-        del built
-    raise _InterruptedError
-
-
-_FDOPEN_FAKES: dict[str, Callable[[int, str], BinaryIO]] = {
-    "fdopen_fails_unbuilt": _fails_before_building,
-    "fdopen_closes_built": _closes_what_it_built,
-    "fdopen_drops_built": _drops_what_it_built,
-}
 
 
 def _swap_for_fifo_on_open(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -172,60 +179,61 @@ def _prepare(folder: Path, kind: str, monkeypatch: pytest.MonkeyPatch) -> Path:
         path.symlink_to(target)
     elif kind == "fifo":
         _swap_for_fifo_on_open(monkeypatch)
-    elif kind in _FDOPEN_FAKES:
-        monkeypatch.setattr(os, "fdopen", _FDOPEN_FAKES[kind])
     return path
 
 
 @dataclass(frozen=True)
 class _Case:
-    """One path through an open: the file, the cap, and what each descriptor must see.
+    """One path through an open: the file, the cap, how the file object is built, the result.
 
     Attributes:
         kind: The file or swap `_prepare` builds.
         cap: Largest size the read accepts.
+        builder: How the file object is built: really, or failing before or after the build.
         opens: Number of descriptors the read opens.
-        our_closes: Number of `os.close` calls each opened descriptor must get.
         raised: Exception the read raises, or None when it answers.
     """
 
     kind: str
     cap: int
+    builder: str
     opens: int
-    our_closes: int
     raised: type[BaseException] | None
 
 
+_BUILD_CASES = [
+    pytest.param(_Case("file", CAP, FAILS_UNBUILT, 0, MemoryError), id=FAILS_UNBUILT),
+    pytest.param(_Case("file", CAP, CLOSES_BUILT, 1, MemoryError), id=CLOSES_BUILT),
+    pytest.param(_Case("file", CAP, DROPS_BUILT, 1, _InterruptedError), id=DROPS_BUILT),
+    pytest.param(_Case("file", CAP, REAL, 1, None), id="opened"),
+]
+
 _CAPPED_CASES = [
-    pytest.param(_Case("link", CAP, 0, 0, _RefusalError), id="link", marks=POSIX_ONLY),
-    pytest.param(_Case("missing", CAP, 0, 0, FileNotFoundError), id="missing"),
-    pytest.param(_Case("folder", CAP, 0, 0, _RefusalError), id="folder"),
-    pytest.param(_Case("file", 2, 1, 1, _RefusalError), id="too_large"),
-    pytest.param(_Case("fifo", CAP, 1, 1, _RefusalError), id="fifo", marks=POSIX_ONLY),
-    pytest.param(_Case("fdopen_fails_unbuilt", CAP, 1, 1, MemoryError), id="fdopen_fails_unbuilt"),
-    pytest.param(_Case("fdopen_closes_built", CAP, 1, 0, MemoryError), id="fdopen_closes_built"),
-    pytest.param(
-        _Case("fdopen_drops_built", CAP, 1, 0, _InterruptedError), id="fdopen_drops_built"
-    ),
-    pytest.param(_Case("file", CAP, 1, 0, None), id="opened"),
+    pytest.param(_Case("link", CAP, REAL, 0, _RefusalError), id="link", marks=POSIX_ONLY),
+    pytest.param(_Case("missing", CAP, REAL, 0, FileNotFoundError), id="missing"),
+    pytest.param(_Case("folder", CAP, REAL, 0, _RefusalError), id="folder"),
+    pytest.param(_Case("file", 2, REAL, 1, _RefusalError), id="too_large"),
+    pytest.param(_Case("fifo", CAP, REAL, 1, _RefusalError), id="fifo", marks=POSIX_ONLY),
+    *_BUILD_CASES,
 ]
 
 _REGULAR_CASES = [
-    pytest.param(_Case("link", CAP, 0, 0, file_compare._RefusedError), id="link", marks=POSIX_ONLY),
-    pytest.param(_Case("missing", CAP, 0, 0, FileNotFoundError), id="missing"),
-    pytest.param(_Case("folder", CAP, 1, 1, None), id="folder", marks=POSIX_ONLY),
-    pytest.param(_Case("fifo", CAP, 1, 1, None), id="fifo", marks=POSIX_ONLY),
-    pytest.param(_Case("fdopen_fails_unbuilt", CAP, 1, 1, MemoryError), id="fdopen_fails_unbuilt"),
-    pytest.param(_Case("fdopen_closes_built", CAP, 1, 0, MemoryError), id="fdopen_closes_built"),
     pytest.param(
-        _Case("fdopen_drops_built", CAP, 1, 0, _InterruptedError), id="fdopen_drops_built"
+        _Case("link", CAP, REAL, 0, file_compare._RefusedError), id="link", marks=POSIX_ONLY
     ),
-    pytest.param(_Case("file", CAP, 1, 0, None), id="opened"),
+    pytest.param(_Case("missing", CAP, REAL, 0, FileNotFoundError), id="missing"),
+    pytest.param(_Case("folder", CAP, REAL, 1, None), id="folder", marks=POSIX_ONLY),
+    pytest.param(_Case("fifo", CAP, REAL, 1, None), id="fifo", marks=POSIX_ONLY),
+    *_BUILD_CASES,
 ]
 
 
 def _check_closed_once(case: _Case, open_file: Opener, path: Path, ledger: _Ledger) -> None:
-    """Runs an open and checks that each descriptor it made ends closed exactly once."""
+    """Runs an open and checks that each descriptor it made ends closed exactly once.
+
+    A descriptor a file object took is closed by that object alone; any other is passed to
+    `os.close` once.
+    """
     if case.raised is None:
         handle = open_file(path)
         if handle is not None:
@@ -235,10 +243,11 @@ def _check_closed_once(case: _Case, open_file: Opener, path: Path, ledger: _Ledg
     else:
         with pytest.raises(case.raised):
             open_file(path)
-    assert len(ledger.opened) == case.opens
     for descriptor in ledger.opened:
-        assert ledger.closed.count(descriptor) == case.our_closes
+        taken = descriptor in ledger.built
+        assert ledger.closed.count(descriptor) == (0 if taken else 1)
         assert not _is_open(descriptor)
+    assert len(ledger.opened) == case.opens
 
 
 @pytest.mark.parametrize("case", _CAPPED_CASES)
@@ -251,7 +260,7 @@ def test_regression_opened_capped_closes_each_descriptor_once(
     number, and an interruption while the file object is built must not do that.
     """
     path = _prepare(tmp_path / "read", case.kind, monkeypatch)
-    ledger = _record(monkeypatch)
+    ledger = _record(monkeypatch, case.builder)
     _check_closed_once(case, _capped(durable_reads.opened_capped, case.cap), path, ledger)
 
 
@@ -259,9 +268,9 @@ def test_regression_opened_capped_closes_each_descriptor_once(
 def test_regression_open_regular_closes_each_descriptor_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: _Case
 ) -> None:
-    """A comparison's open closes a descriptor `os.fdopen` raised on before building a file."""
+    """A comparison's open never leaks a descriptor that no file object took."""
     path = _prepare(tmp_path / "read", case.kind, monkeypatch)
-    ledger = _record(monkeypatch)
+    ledger = _record(monkeypatch, case.builder)
     _check_closed_once(case, file_compare._open_regular, path, ledger)
 
 
@@ -346,5 +355,5 @@ def test_opened_capped_makes_the_same_calls_as_before(
             handle = open_file(path)
             assert handle is not None
             handle.close()
-        counts.append((len(ledger.opened), ledger.stats, len(ledger.closed), ledger.wrapped))
+        counts.append((len(ledger.opened), ledger.stats, len(ledger.closed), len(ledger.built)))
     assert counts[0] == counts[1] == (1, 1, 0, 1)

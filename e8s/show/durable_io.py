@@ -31,8 +31,6 @@ Contains:
     open_new(): creates an empty file only where no file or link has its name
     write_new(): writes a new file's bytes in one call, raising when it writes fewer
     create_new(): creates a file under a new name, writes it in one call and flushes it
-    owning_reader(): hands a checked descriptor to a file object for reading, closing it only
-        if no file object took it
     remove_file(): removes a file when it exists
     freshen(): sets a file's modification time to the file system's current time
     move_new(): moves a file to a name no file has, never replacing one
@@ -49,7 +47,6 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import BinaryIO
 
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import StorageError
@@ -365,30 +362,6 @@ def create_new(target: Path, data: bytes) -> bool:
     finally:
         os.close(descriptor)
     return True
-
-
-def owning_reader(descriptor: int, info: os.stat_result) -> BinaryIO:
-    """Hands a checked descriptor, with its fstat `info`, to a file object that reads and owns it.
-
-    `os.fdopen` that fails before it builds a file object leaves the descriptor open. Once it has
-    built one, that object closes the descriptor itself, whether wrapping it fails or an
-    interruption drops it, and a second close could close a file another thread has just opened
-    under the same number. So the descriptor is closed here only while it still names `info`'s file.
-    """
-    try:
-        return os.fdopen(descriptor, "rb")
-    except BaseException:
-        _close_if_unowned(descriptor, info)
-        raise
-
-
-def _close_if_unowned(descriptor: int, info: os.stat_result) -> None:
-    try:
-        current = os.fstat(descriptor)
-    except OSError:
-        return
-    if (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino):
-        os.close(descriptor)
 
 
 def remove_file(path: Path) -> None:
