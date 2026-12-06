@@ -30,7 +30,7 @@ from collections.abc import Callable, Iterable, Mapping
 
 import pytest
 
-import e8s.show.validate as validate_module
+import e8s.show.validate_transition as validate_transition
 from e8s.choreo.engine import PathEngine
 from e8s.choreo.models import PlacementPatch
 from e8s.choreo.motion import (
@@ -290,7 +290,7 @@ def test_registry_reaches_one_engine_per_transition(monkeypatch: pytest.MonkeyPa
         built(self, fns)
 
     with monkeypatch.context() as patched:
-        patched.setattr(validate_module, "PathEngine", engine)
+        patched.setattr(validate_transition, "PathEngine", engine)
         patched.setattr(MotionRegistry, "__init__", registry)
         assert validate_show(show, motions=MOTIONS).ok
     assert len(engines) == len(show.transition_ids())
