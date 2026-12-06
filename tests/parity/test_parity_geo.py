@@ -230,6 +230,10 @@ def test_region_validity_matches_v040(parity_area: Callable[[str], AreaRun]) -> 
         "region_validity_timed",
         "region_model_timed",
         "region_spiky_stars_timed",
+        "region_combs_timed",
+        "region_crenellations_timed",
+        "region_spirals_timed",
+        "region_fans_timed",
     ):
         _matched(run, case)
 

@@ -3,8 +3,9 @@
 """
 cases_geo.py --- parity cases for the geo area: curve evaluation, arc length and projection,
 through geo_text.py SVG path data, stroke fonts and text layout, and through geo_transforms.py
-affine maps, transforms and snapping, through geo_regions.py region validity, area and covers,
-and through geo_shapes.py the shape constructors a ledger defect changed
+affine maps, transforms and snapping, through geo_regions.py and geo_region_shapes.py region
+validity, area and covers, and through geo_shapes.py the shape constructors a ledger defect
+changed
 
 Every curve kind is built on the side under test from the same fields, and seeded curves come
 from `e8s.seeded_rng(SEED)`, so the oracle and the working tree evaluate the same curves.
@@ -44,7 +45,7 @@ Contains:
     deep_curve_nesting(): records what deeply nested trims and joins do
     CASES: the geo area's cases, with geo_text.py's TEXT_CASES, geo_transforms.py's
         TRANSFORM_CASES, geo_allocations.py's ALLOCATION_CASES, geo_regions.py's
-        REGION_CASES and geo_shapes.py's SHAPE_CASES
+        REGION_CASES, geo_region_shapes.py's REGION_SHAPE_CASES and geo_shapes.py's SHAPE_CASES
 """
 
 import math
@@ -57,6 +58,7 @@ from pydantic import JsonValue
 
 from tests.parity.cases import Case, Output
 from tests.parity.geo_allocations import ALLOCATION_CASES
+from tests.parity.geo_region_shapes import REGION_SHAPE_CASES
 from tests.parity.geo_regions import REGION_CASES
 from tests.parity.geo_shapes import SHAPE_CASES
 from tests.parity.geo_text import TEXT_CASES
@@ -653,5 +655,6 @@ CASES = (
     *TRANSFORM_CASES,
     *ALLOCATION_CASES,
     *REGION_CASES,
+    *REGION_SHAPE_CASES,
     *SHAPE_CASES,
 )
