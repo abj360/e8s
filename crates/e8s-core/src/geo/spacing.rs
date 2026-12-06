@@ -146,7 +146,8 @@ fn stop_of(length: f64, closed: bool, start: f64, end: Option<f64>) -> CoreResul
 ///
 /// `end` defaults to the curve's length, and on a closed curve to one full loop past `start`,
 /// so a loop spaced from a later start still closes evenly; a closed curve wraps every arc
-/// length onto its loop. With `endpoints` false, spots sit at the centers of n equal cells; a
+/// length onto its loop, a start outside it first, so a start of any size keeps its
+/// precision. With `endpoints` false, spots sit at the centers of n equal cells; a
 /// closed curve spaced over its full length never repeats the start. One spot sits halfway.
 ///
 /// # Errors
@@ -166,22 +167,28 @@ pub fn along_stations(
     let length = finite_length("length", length)?;
     let start = finite_length("start", start)?;
     let stop = stop_of(length, closed, start, end)?;
-    let wrap = |s: f64| {
-        if closed && length > 0.0 {
-            remainder(s, length)
-        } else {
-            s
-        }
+    let looped = closed && length > 0.0;
+    let wrap = |s: f64| if looped { remainder(s, length) } else { s };
+    let rebased = looped && !(0.0..length).contains(&start);
+    let (first, span) = if rebased {
+        let span = if end.is_some() { stop - start } else { length };
+        (remainder(start, length), span)
+    } else {
+        (start, stop - start)
     };
     let mut stations = vec_for(n, STATIONS)?;
     if n == 1 {
-        stations.push(wrap((start + stop) / 2.0));
+        let middle = if rebased {
+            first + span / 2.0
+        } else {
+            (start + stop) / 2.0
+        };
+        stations.push(wrap(middle));
         return Ok(stations);
     }
-    let span = stop - start;
     if !endpoints {
         let step = span / n as f64;
-        stations.extend((0..n).map(|k| wrap(start + step * (k as f64 + 0.5))));
+        stations.extend((0..n).map(|k| wrap(first + step * (k as f64 + 0.5))));
         return Ok(stations);
     }
     let divisions = if closed && is_full_loop(span, length) {
@@ -189,7 +196,7 @@ pub fn along_stations(
     } else {
         n - 1
     } as f64;
-    stations.extend((0..n).map(|k| wrap(start + span * k as f64 / divisions)));
+    stations.extend((0..n).map(|k| wrap(first + span * k as f64 / divisions)));
     Ok(stations)
 }
 
@@ -373,6 +380,19 @@ mod tests {
             vec![1.0, 2.0, 3.0, 0.0]
         );
         assert_eq!(along_stations(4.0, true, 1, 1.0, None, true)?, vec![3.0]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_closed_curve_wraps_a_huge_start_before_spacing_from_it() -> CoreResult<()> {
+        assert_eq!(
+            along_stations(4.0, true, 4, 1e17, None, true)?,
+            vec![0.0, 1.0, 2.0, 3.0]
+        );
+        assert_eq!(
+            along_stations(4.0, true, 4, -3.0, None, true)?,
+            vec![1.0, 2.0, 3.0, 0.0]
+        );
         Ok(())
     }
 

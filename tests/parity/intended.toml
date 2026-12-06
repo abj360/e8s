@@ -1633,3 +1633,20 @@ reason = """\
   15.8 s. v0.4.0 had no cap and ran for minutes, so the oracle side does not make these calls"""
 expect = { caps = [52000000000, 5000000000], refused = { error = "GeometryError", code = "GEOMETRY" } }
 
+[[case]]
+name = "geo.space_along_huge_start"
+reason = """\
+  space_along on a closed curve wraps a start outside the loop onto it before spacing from \
+  it, so 4 spots from a start of 1e17 m or 1e308 m on a unit circle are evenly spaced; v0.4.0 \
+  added the length to the huge start first, stacking the spots on one point at 1e17 m and \
+  raising GeometryError at 1e308 m"""
+expect = { "pos:gaps" = [
+  1.4142135623730951,
+  1.4142135623730951,
+  1.4142135623730951,
+  1.4142135623730951,
+  1.4142135623730951,
+  1.4142135623730951,
+  1.4142135623730951,
+  1.4142135623730951,
+], errors = [] }

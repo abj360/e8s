@@ -16,6 +16,8 @@ Contains:
         origin instead of returning NaN spots
     test_regression_scatter_reads_a_float32_gap_as_float64: scatters with a float32 gap exactly
         as with the same float64 gap
+    test_regression_space_along_wraps_a_huge_start_onto_a_closed_curve: spaces 4 spots evenly
+        round a circle from a start of 1e17 m or 1e308 m instead of stacking them on one point
 """
 
 import math
@@ -27,6 +29,7 @@ import numpy.ma as ma
 import pytest
 
 from e8s.core.errors import SchemaError, SpacingError
+from e8s.core.util import approx_equal
 from e8s.geo.regions import region
 from e8s.geo.shapes import circle, line
 from e8s.geo.spacing import block, concentric, distribute_on_points, fill, scatter, space_along
@@ -35,6 +38,7 @@ LINE = line((0.0, 0.0), (10.0, 0.0))
 SQUARE = region([(0, 0), (10, 0), (10, 10), (0, 10)])
 CANDIDATES = [(0.0, 0.0), (1.0, 0.0), (9.0, 0.0)]
 HUGE_COUNT = 2**70
+RING_SPOTS = 4
 
 
 @pytest.mark.parametrize("count", [3.0, np.float32(3.0), 2.5, math.nan, np.array([3]), -1])
@@ -105,3 +109,11 @@ def test_regression_scatter_reads_a_float32_gap_as_float64() -> None:
     """Scatters with a float32 gap as with the float64 gap it holds, not with float32 radii."""
     narrow = scatter(SQUARE, 3, cast(float, np.float32(1.5)), 2)
     assert np.array_equal(narrow, scatter(SQUARE, 3, 1.5, 2))
+
+
+@pytest.mark.parametrize("start", [1e17, 1e308, -1e17])
+def test_regression_space_along_wraps_a_huge_start_onto_a_closed_curve(start: float) -> None:
+    """Wraps a start far past a closed curve's length onto its loop before spacing from it."""
+    spots = space_along(circle((0.0, 0.0), 1.0), RING_SPOTS, start=start)
+    gaps = np.linalg.norm(spots - np.roll(spots, -1, axis=0), axis=1)
+    assert approx_equal(gaps, [math.sqrt(2.0)] * RING_SPOTS, abs_tol=1e-9)

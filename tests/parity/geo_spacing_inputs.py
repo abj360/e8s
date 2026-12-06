@@ -15,6 +15,8 @@ Contains:
     spacing_nan_and_float32_inputs(): records NaN candidates and a float32 gap
     spacing_work_caps(): records the step caps and a farthest-point pick refused past its cap,
         on the core side only
+    space_along_huge_start(): records 4 spots spaced round a circle from starts of 1e17 m and
+        1e308 m
     INPUT_CASES: the cases above
 """
 
@@ -184,9 +186,36 @@ def spacing_work_caps(e8s: ModuleType) -> Mapping[str, Output]:
     }
 
 
+HUGE_STARTS_M = (1e17, 1e308)
+RING_SPOTS = 4
+
+
+def space_along_huge_start(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records the gaps of 4 spots spaced round a unit circle from starts far past its length.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: Per start, the 4 gaps, the last closing the loop, or the error raised.
+    """
+    ring = e8s.circle((0.0, 0.0), 1.0)
+    gaps: list[float] = []
+    errors: list[JsonValue] = []
+    for start in HUGE_STARTS_M:
+        try:
+            spots = np.asarray(e8s.space_along(ring, RING_SPOTS, start=start), dtype=np.float64)
+        except e8s.E8sError as error:
+            errors.append({"error": type(error).__name__, "code": str(error.code.value)})
+            continue
+        gaps.extend(np.linalg.norm(spots - np.roll(spots, -1, axis=0), axis=1).tolist())
+    return {"pos:gaps": np.asarray(gaps, dtype=np.float64), "errors": errors}
+
+
 INPUT_CASES = (
     Case(area="geo", name="spacing_count_types", run=spacing_count_types),
     Case(area="geo", name="spacing_real_types", run=spacing_real_types),
     Case(area="geo", name="spacing_nan_and_float32_inputs", run=spacing_nan_and_float32_inputs),
     Case(area="geo", name="spacing_work_caps", run=spacing_work_caps),
+    Case(area="geo", name="space_along_huge_start", run=space_along_huge_start),
 )
