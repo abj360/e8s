@@ -13,7 +13,8 @@ Contains:
     form_key_issues(): reports forms stored under a key other than their ID
     selection_issues(): reports named selections holding spots outside the cast
     id_issues(): reports show, set and form IDs that cannot be stored
-    has_non_finite(): tells whether a value holds an infinite or NaN number anywhere inside
+    NonFiniteScan: searches values for infinite and NaN numbers, answering values asked about
+        before from memory
     non_finite_issues(): reports infinite and NaN numbers by their field path, skipping values
         shared with a show known to hold none
 """
@@ -36,6 +37,8 @@ from e8s.show.set_keys import set_key
 from e8s.show.validate_issue import ERROR, WARNING, make_issue
 
 MAX_NON_FINITE_ISSUES = 100
+_ATOMS: frozenset[type] = frozenset({str, int, bool, type(None)})
+type _Answers = dict[int, tuple[FrozenModel, bool]]
 
 
 def sequence_issues(show: Show) -> list[ValidationIssue]:
@@ -254,31 +257,112 @@ def _non_finite_values(value: object, path: str, known: object) -> Iterator[tupl
             yield from _non_finite_values(item, f"{path}[{index}]", inner)
 
 
-def has_non_finite(value: object, known: object = None) -> bool:
-    """Tells whether a value holds an infinite or NaN number in any field, item or entry.
+def _new_model_holds(model: FrozenModel, answers: _Answers) -> bool:
+    if answers:
+        answer = answers.get(id(model))
+        if answer is not None:
+            return answer[1]
+    for name in type(model)._field_names():
+        inner = getattr(model, name)
+        kind = type(inner)
+        if kind in _ATOMS:
+            continue
+        if kind is float:
+            if not math.isfinite(inner):
+                return True
+        elif _holds(inner, None, answers):
+            return True
+    return False
 
-    Args:
-        value: The model, mapping, sequence or number to search.
-        known: The value's counterpart in a show that holds no non-finite number; parts of
-            `value` that are the very objects found at the same place in it are skipped.
 
-    Returns:
-        found: Whether a non-finite number was found.
+def _model_holds(model: FrozenModel, known: object, answers: _Answers) -> bool:
+    if type(known) is not type(model):
+        return _new_model_holds(model, answers)
+    for name in type(model)._field_names():
+        if _holds(getattr(model, name), getattr(known, name), answers):
+            return True
+    return False
+
+
+def _mapping_holds(value: Mapping[object, object], known: object, answers: _Answers) -> bool:
+    if not isinstance(known, Mapping):
+        return any(_holds(item, None, answers) for item in value.values())
+    return any(_holds(item, known.get(key), answers) for key, item in value.items())
+
+
+def _sequence_holds(
+    value: tuple[object, ...] | list[object], known: object, answers: _Answers
+) -> bool:
+    if not isinstance(known, tuple | list):
+        return any(_holds(item, None, answers) for item in value)
+    return any(
+        _holds(item, known[index] if index < len(known) else None, answers)
+        for index, item in enumerate(value)
+    )
+
+
+def _holds(value: object, known: object, answers: _Answers) -> bool:
+    """Tells whether `_non_finite_values` would find anything, without building field paths."""
+    if value is known or type(value) in _ATOMS:
+        return False
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if isinstance(value, FrozenModel):
+        return _model_holds(value, known, answers)
+    if isinstance(value, Mapping):
+        return _mapping_holds(value, known, answers)
+    if isinstance(value, tuple | list):
+        return _sequence_holds(value, known, answers)
+    return False
+
+
+class NonFiniteScan:
+    """Searches values for infinite and NaN numbers, answering a model asked about before at once.
+
+    Models are frozen, so an answer stays true while the scan lives, and the scan keeps every
+    model it answered, so no other object takes its identity. One scan serves a whole-show
+    validation: a set that two transitions reach, and the search of the whole show after them,
+    read each set's numbers once.
 
     >>> from e8s.examples import two_set_show
-    >>> has_non_finite(two_set_show())
-    False
+    >>> scan = NonFiniteScan()
+    >>> show = two_set_show()
+    >>> scan.holds(show.sets[0]), scan.holds(show)
+    (False, False)
     """
-    return next(_non_finite_values(value, "", known), None) is not None
+
+    __slots__ = ("_answers",)
+
+    def __init__(self) -> None:
+        self._answers: _Answers = {}
+
+    def holds(self, value: object, known: object = None) -> bool:
+        """Tells whether a value holds an infinite or NaN number in any field, item or entry.
+
+        Args:
+            value: The model, mapping, sequence or number to search.
+            known: The value's counterpart in a show that holds no non-finite number; parts of
+                `value` that are the very objects found at the same place in it are skipped.
+
+        Returns:
+            found: Whether a non-finite number was found.
+        """
+        found = _holds(value, known, self._answers)
+        if known is None and isinstance(value, FrozenModel):
+            self._answers[id(value)] = (value, found)
+        return found
 
 
-def non_finite_issues(show: Show, known: Show | None = None) -> list[ValidationIssue]:
+def non_finite_issues(
+    show: Show, known: Show | None = None, *, scan: NonFiniteScan | None = None
+) -> list[ValidationIssue]:
     """Reports the first MAX_NON_FINITE_ISSUES infinite or NaN numbers by field path.
 
     Args:
         show: The show to search, in field order.
         known: An earlier show that holds no non-finite number; values of `show` that are the
             very objects at the same place in it are skipped, so only edited values are read.
+        scan: A scan that already searched some of the show's models; a fresh one by default.
 
     Returns:
         issues: One NOT_FINITE issue per value found, in field order.
@@ -287,6 +371,8 @@ def non_finite_issues(show: Show, known: Show | None = None) -> list[ValidationI
     >>> non_finite_issues(two_set_show())
     []
     """
+    if not (NonFiniteScan() if scan is None else scan).holds(show, known):
+        return []
     found = islice(_non_finite_values(show, "", known), MAX_NON_FINITE_ISSUES)
     return [
         ValidationIssue(

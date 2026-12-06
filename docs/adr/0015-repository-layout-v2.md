@@ -1224,3 +1224,49 @@ encoding; the rest was the decode, more than half of it model validation in the 
   2.84 s and 3.40 s): mostly pydantic's dump of each model and the JSON text, in Rust and C. The
   decode is the rest: model validation with the validators of the set, placement and path models,
   the strict JSON parse and the blob reads, each blob read once and hashed once.
+
+### Addendum 2026-12-06: whole-show validation lists placed spots once and reads each number once
+
+`validate_show` took 1.37 s, 24.2 s and 102.4 s at 300 x 60, 300 x 1,000 and 5,000 x 60
+(`validate_whole.py` shows, min of 3, 1 and 1, load 1.8 to 2.1). Two show-side costs grew faster
+than the show:
+
+- **Placed spots.** `compile_issues` listed both sets' spots again for every cast spot it checked,
+  so each transition cost spots squared: 36,000 `Set.entity_ids` calls at 300 x 60, and at 5,000
+  spots two 5,000-item lists per spot, about 50 million list items per transition. It now builds
+  the set of spots placed in both sets once per transition and keeps the cast order of its issues.
+- **Non-finite search.** Each set was searched for infinite and NaN numbers by both transitions that
+  reach it, then the whole show again for the NOT_FINITE issues, by a generator that built a field
+  path for every number. A `NonFiniteScan` now answers with a plain recursive search and remembers
+  its answer for each model it was asked about; one scan serves a validation's transition skips and
+  its whole-show search, so each set and paths document is read once. `non_finite_issues` builds
+  field paths only after the search finds something, so its issues, order and cap are unchanged. A
+  model is frozen and the scan keeps each model it answered, so a remembered identity cannot be
+  reused by another object while the scan lives. `revalidate` uses the search with a fresh scan per
+  call, skipping the parts shared with the earlier show as before; `has_non_finite` had no caller
+  left and was removed.
+- **Proved the same.** A test-only reference keeps the earlier functions. Property tests compare
+  `validate_show`, each transition's skip and issues, `validate_paths`, the non-finite issues and
+  `revalidate` with it, on seeded shows after random edits (pins, forms, unknown and faced spots,
+  counts mismatches, negative and infinite counts) plus non-finite placements, path rows and
+  transition counts, a NaN flood past the 100-issue cap, a set added after the earlier show's last
+  one, and spots following an unknown route. Reversing the compile loop, and skipping mappings,
+  sequences, model fields, inline numbers or a remembered answer, each fail them. A unit test sets
+  each float field kind of every public model's example to NaN, an infinity or a numpy float and
+  compares the scan with the full search; ignoring float subclasses fails it.
+- **Counted.** At 12 and 120 sets the number of `Set.entity_ids` calls does not depend on the cast
+  size (91 at 12 sets for 6 and 24 spots; 201 and 597 before), and a clean show's numbers are each
+  read once by the search, plus the counts checks' own reads (1,050 reads for 1,027 numbers at 12
+  sets; 1,898 before).
+- **Numbers** (before measured with the reference in the same process, alternating; load 1.8 to
+  2.4): `validate_show` 1.37 s to 0.76 s, 24.2 s to 14.0 s and 102.4 s to 13.4 s. Storage bench
+  `test_validate_show[300x60]` 1,379 ms to 773 ms. `test_revalidate[300x60]`, a like-for-like pair
+  at load about 2: 3.40 ms before, 3.19 to 3.26 ms after. At the caps the runs had different loads:
+  12.0 and 63.1 ms after at load about 2, against 12.2 and 88.9 ms before at load 4.5; neither
+  pair shows a regression.
+- **What bounds validation now.** The engine's compile of each spot's path: `compile_entity` is
+  about 70% of a 300 x 60 profile and 68% at 300 x 1,000, one call per placed spot per transition,
+  outside the show package. The non-finite search is about 10% (1.35 s at 300 x 1,000 and 1.32 s
+  at 5,000 x 60, one pass over every model); a search that reads each model's fields with one
+  `attrgetter` call took it to 0.89 s and 0.85 s in a trial and is left out for its small share.
+  The rest of `validate_show` is about 5%.
