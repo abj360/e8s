@@ -1168,3 +1168,45 @@ check stops a worker at the first wrong mark), and none after the fix.
   load 5.8 to 7.4) 2.8 ms and 2.7 ms; new workspace 17.3 ms and 19.6 ms, rerun 20.0 ms and 16.7 ms.
   300 x 1,000: memory session 4.9 ms and 4.7 ms, files session 21.6 ms and 19.9 ms, new workspace
   74.6 ms and 70.5 ms. Every difference is within the spread between passes.
+
+### Addendum 2026-12-05: a cold load reads each blob once and keeps its encode check
+
+`load_show` on a reopened repository took 422 ms, 8.26 s and 9.77 s at 300 x 60, 300 x 1,000 and
+5,000 x 60 (`cold_load.py`, min of 5, 2 and 2, load 2.2 to 2.9). In profiles, 35% to 51% of it was
+the encode seed, which encodes every document to learn whether the stored tree is exactly the show's
+encoding; the rest was the decode, more than half of it model validation in the choreography models.
+
+- **Seed by digest.** The seed compared each group's encoding with the stored bytes, looked up again
+  through the workspace's blob cache. Past that cache's 64 MiB, at 300 x 1,000, it re-read and
+  re-hashed about 4,000 blobs: 10,006 blob reads for 6,004 documents. It now compares the digests of
+  the encoding with the tree's digests, which the decode already checked every blob against. It
+  records the same groups and reports the same exactness: equal digests mean equal bytes, as every
+  other digest comparison of the encode cache assumes.
+- **Line scan.** `dump_dumped_json` found its longest line by splitting the text into one string per
+  line, about a third of each dump. It now reads the newline positions of the encoded bytes in one
+  vectorized pass. A line is never shorter in bytes than in characters, so the slow path runs
+  whenever it did, and also for non-ASCII lines near the cap; both paths write the same bytes. Every
+  save's encode gains too.
+- **Role documents.** Splitting and joining role documents sorts each role's fields once, builds the
+  placement-order set once per role, and checks a row's fields with one subset test. Refusals keep
+  their messages and contexts.
+- **Kept at load: the encode check.** Recording groups unchecked and checking them when a save first
+  asks would make the load 37% to 42% faster, but a save's changes and its normalizing revision need
+  every group's verdict, so the first save after a load would encode the whole show: a one-spot save
+  after a load would no longer be proportional, which the 2026-12-05 one-spot save addendum promises
+  and its counting tests pin. Moving that cost needs a decision on which of the two to keep.
+  Deriving the verdict from the decode costs as much as encoding: the stored text must equal the
+  canonical text of its parse, and the model's dump must equal that parse, value for value and type
+  for type.
+- **Counted.** At 12 and 120 sets, a cold load reads each document's blob once, plus four version
+  checks of show.json; parses and encodes each document once; validates each set, form and paths
+  document once. Reading every document twice failed the read count before.
+- **Numbers** (same drivers, before and after alternating, load 2.2 to 2.9): cold load 422 ms to 396
+  ms, 8.26 s to 7.53 s and 9.77 s to 9.13 s. `load_edit_save` reopened, 300 x 60: 503 ms to 481 ms.
+  The P1 and P2 save rows do not move beyond their spread: 300 x 60 same and new workspace 13.7 and
+  20.8 ms to 14.0 and 19.1 ms, files session 11.0 to 9.8 ms, memory session 2.7 to 2.5 ms; 300 x
+  1,000 files session 20.0 to 21.6 ms.
+- **What bounds the load now.** The seed is 42%, 37% and 37% of the load at the three sizes (168 ms,
+  2.84 s and 3.40 s): mostly pydantic's dump of each model and the JSON text, in Rust and C. The
+  decode is the rest: model validation with the validators of the set, placement and path models,
+  the strict JSON parse and the blob reads, each blob read once and hashed once.
