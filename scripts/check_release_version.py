@@ -5,8 +5,9 @@ check_release_version.py --- refuses a release tag that names another version th
 
 `[workspace.package] version` in Cargo.toml is the one source of the version maturin writes into
 every wheel, and the release commit bumps it, so a tag vX.Y.Z must name that version exactly.
-The wasm crate is its own Cargo workspace and cannot inherit that version, so its manifest and
-its lock file's entries for e8s-core and e8s-wasm repeat it; the release commit bumps those too,
+The wasm crate is its own Cargo workspace and cannot inherit that version, so its manifest
+repeats it, and every lock file records our crates at it: the root lock (e8s-core, e8s-py), the
+wasm lock (e8s-core, e8s-wasm) and the fuzz lock (e8s-core). The release commit bumps every copy,
 and a copy that differs fails the check. Runs on the runner's system Python, so it uses the
 standard library only.
 
@@ -14,10 +15,11 @@ Contains:
     CARGO_TOML: the repository's Cargo.toml, which main checks a tag against
     WASM_MANIFEST: the wasm crate's manifest, relative to the checkout
     WASM_LOCK: the wasm workspace's lock file, relative to the checkout
+    LOCKED_COPIES: each lock file, relative to the checkout, and the crates of ours it records
     error_exit(): prints an `E:` line and returns the SystemExit that ends the check
     workspace_version(): reads `[workspace.package] version` from a Cargo.toml
-    wasm_versions(): reads each copy of the version that the wasm workspace keeps
-    check_release_version(): exits 1 when a tag or a wasm copy differs from the Cargo.toml version
+    version_copies(): reads each copy of the version that the manifests and locks keep
+    check_release_version(): exits 1 when a tag or a copy differs from the Cargo.toml version
     main(): checks the one tag given on the command line against CARGO_TOML
 """
 
@@ -29,7 +31,11 @@ from pathlib import Path
 CARGO_TOML = Path(__file__).resolve().parents[1] / "Cargo.toml"
 WASM_MANIFEST = Path("crates/e8s-wasm/Cargo.toml")
 WASM_LOCK = Path("crates/e8s-wasm/Cargo.lock")
-LOCKED_OWN_CRATES = ("e8s-core", "e8s-wasm")
+LOCKED_COPIES = (
+    (Path("Cargo.lock"), ("e8s-core", "e8s-py")),
+    (WASM_LOCK, ("e8s-core", "e8s-wasm")),
+    (Path("fuzz/Cargo.lock"), ("e8s-core",)),
+)
 TAG_PREFIX = "v"
 FAILED = 1
 USAGE_ERROR = 2
@@ -57,8 +63,8 @@ def workspace_version(cargo_toml: Path) -> str:
     return version
 
 
-def wasm_versions(checkout: Path) -> dict[str, object]:
-    """Reads each copy of the version that the wasm workspace keeps.
+def version_copies(checkout: Path) -> dict[str, object]:
+    """Reads each copy of the version that the wasm manifest and the lock files keep.
 
     Args:
         checkout: The folder that holds the root Cargo.toml.
@@ -68,25 +74,26 @@ def wasm_versions(checkout: Path) -> dict[str, object]:
             where the copy is missing.
     """
     manifest = tomllib.loads((checkout / WASM_MANIFEST).read_text(encoding="utf-8"))
-    lock = tomllib.loads((checkout / WASM_LOCK).read_text(encoding="utf-8"))
-    locked = {package.get("name"): package.get("version") for package in lock.get("package", [])}
     versions: dict[str, object] = {
         WASM_MANIFEST.as_posix(): manifest.get("package", {}).get("version")
     }
-    for name in LOCKED_OWN_CRATES:
-        versions[f"{WASM_LOCK.as_posix()} {name}"] = locked.get(name)
+    for lock_file, crates in LOCKED_COPIES:
+        lock = tomllib.loads((checkout / lock_file).read_text(encoding="utf-8"))
+        locked = {entry.get("name"): entry.get("version") for entry in lock.get("package", [])}
+        for name in crates:
+            versions[f"{lock_file.as_posix()} {name}"] = locked.get(name)
     return versions
 
 
 def check_release_version(tag: str, cargo_toml: Path) -> None:
-    """Exits 1 unless the tag and every wasm copy name the Cargo.toml workspace version.
+    """Exits 1 unless the tag and every copy of the version name the Cargo.toml workspace version.
 
     Args:
         tag: The release tag, such as v0.6.0.
         cargo_toml: The workspace manifest that holds the version, at the checkout's root.
     """
     version = workspace_version(cargo_toml)
-    for place, found in wasm_versions(cargo_toml.parent).items():
+    for place, found in version_copies(cargo_toml.parent).items():
         if found != version:
             raise error_exit(f"{place} version {found} does not match {cargo_toml.name} {version}")
     if tag != f"{TAG_PREFIX}{version}":
