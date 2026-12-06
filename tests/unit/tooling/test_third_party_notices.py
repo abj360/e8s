@@ -21,6 +21,8 @@ Contains:
         copyright and conditions, and the licence expression names BSD-3-Clause
     test_regression_notice_carries_numpy_randoms_component_notices: the notice reproduces the
         numpy.random, PCG64 and SeedSequence copyright notices the rng port follows
+    test_regression_notice_carries_scipys_bsd3_licence: the notice reproduces SciPy's copyright
+        and conditions, the licence of the assignment solver the core translates
     test_ported_licences_reads_each_project_under_its_heading: one block per ported project
     test_ported_licences_fails_closed_on_an_edited_licence_file: a changed licence text raises
     test_notice_licences_reads_only_licence_headers: proves the notice parser can fail
@@ -96,6 +98,12 @@ NUMPY_RANDOM_NOTICES = {
         "Copyright (c) 2015 Melissa E. O'Neill\nCopyright (c) 2019 NumPy Developers"
     ),
 }
+# SciPy's LICENSE.txt at v1.18.1, the release whose linear_sum_assignment the core translates.
+SCIPY_LICENCE_SHA256 = "221e59f5e910fd7f94e44f0dac77436a11338c285c6346232e4a850a50da0e94"
+SCIPY_COPYRIGHT = (
+    "Copyright (c) 2001-2002 Enthought, Inc. 2003, SciPy Developers.\nAll rights reserved."
+)
+SCIPY_ENDORSEMENT = "Neither the name of the copyright holder nor the names of its"
 SEPARATOR = "=" * 80
 # Compile-time crates of pyo3: its proc macros and their dependencies, and its build script's.
 UNLINKED_CRATES = {
@@ -217,6 +225,18 @@ def test_regression_notice_carries_numpys_bsd3_licence() -> None:
     project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
     assert "BSD-3-Clause" in project["license"].split(" AND ")
     assert "BSD-3-Clause" in noxfile_license_expression().split(" AND ")
+
+
+def test_regression_notice_carries_scipys_bsd3_licence() -> None:
+    (scipy,) = (project for project in PORTED_PROJECTS if project.name == "scipy")
+    assert (scipy.licence, scipy.version, scipy.sha256) == (
+        "BSD-3-Clause",
+        "1.18.1",
+        SCIPY_LICENCE_SHA256,
+    )
+    notice = NOTICE.read_text(encoding="utf-8")
+    assert SCIPY_COPYRIGHT in notice
+    assert SCIPY_ENDORSEMENT in notice
 
 
 def test_regression_notice_carries_numpy_randoms_component_notices() -> None:
