@@ -6,8 +6,9 @@
 //! from every sample in the 5 x 5 cells around its own, and a sample with no kept candidate
 //! leaves the active list, which keeps its order. A seeded generator therefore keeps v0.4.0's
 //! samples in the same order with identical counts and decisions, their positions within the
-//! last bits of the platform's sine and cosine (3.55e-15 m over seeds 0 to 99). The active list is held as alive flags over the samples
-//! in a Fenwick tree, so drawing and dropping its k-th member take logarithmic time.
+//! last bits of the platform's sine and cosine (3.55e-15 m over seeds 0 to 99). The active
+//! list is held as alive flags over the samples in a Fenwick tree, so drawing and dropping its
+//! k-th member take logarithmic time.
 //!
 //! Contains:
 //!     BRIDSON_ATTEMPTS: the candidates tried around an active sample before it is dropped
@@ -34,18 +35,25 @@ use super::spacing::require_estimate;
 /// The candidates tried around an active sample before it is dropped.
 pub const BRIDSON_ATTEMPTS: usize = 30;
 /// Bounds the work one scatter may spend, in quarter-nanosecond steps: each counted operation
-/// weighs what it measured on macOS arm64 (a fit of the core's time to its counts over ten
-/// outlines, within 20% on each). A try (two draws, sine, cosine, box test) weighs 40, a ring
-/// whose box is tested 1, an edge of a ring scanned whole 2, an edge read through a ring's
-/// height bands 7, a grid cell a gap test reads 18. The cap is 13 s of that work,
-/// 52,000,000,000 steps. A 109.7 x 48.8 m field at the smallest gap the sample cap allows
-/// (0.11 m, 1.3 s) spends 9.7% of it, a regular 10,000-gon of radius 50 m at 0.15 m (1.2 s)
-/// 7.9%, 10,000 unit squares at 0.3 m (0.7 s) 4.3%. These finish: a field cut by 300 slits at
-/// 0.12 m (4.4 s, 35%), by 1,000 slits (12.0 s, 99%), a 10,000-vertex star of radii 40 and
-/// 50 m at 0.15 m (9.3 s, 72%). These are refused at the cap, after 11.5 s to 15.8 s, where
-/// uncapped they ran for longer: a 500-tooth comb on a field at 0.12 m (13.0 s), a
-/// 20,000-vertex star of radii 40 and 50 m (17.4 s), a 10,000-vertex star of radii 10 and 50 m
-/// (29.8 s), a 2,500-tooth comb (79 s) and a 200,000-vertex star at 0.05 m (110 s).
+/// weighs its cost measured on macOS arm64 (Apple M4), fitted to the core's time over ten
+/// outlines. A try (two draws, sine, cosine, box test) weighs 40, a ring whose box is tested
+/// 1, an edge of a ring scanned whole 2, an edge read through a ring's height bands 7, a grid
+/// cell a gap test reads 18. The cap is 52,000,000,000 steps, about 13 s of that work. The
+/// fit's error across shapes is -17% to +30%, so a call near the cap takes about 11.5 s to
+/// 17 s on that machine, and proportionally longer on a slower one (about twice as long on
+/// x86 CI). The count, not the time, is the cap: it is the same on every platform. Measured on
+/// the M4, share of the cap and time:
+///
+/// - 109.7 x 48.8 m field at 0.11 m (the smallest gap the sample cap allows): 9.7%, 1.27 s
+/// - regular 10,000-gon of radius 50 m at 0.15 m: 7.9%, 1.24 s
+/// - 10,000 unit squares at 0.3 m: 4.3%, 0.65 s
+/// - field cut by 300 slits at 0.12 m: 35.2%, 4.44 s; by 500: 53.2%, 6.61 s; by 1,000: 98.7%,
+///   12.03 s; all finish
+/// - 10,000-vertex star of radii 40 and 50 m at 0.15 m: 71.6%, 10.15 s, finishes
+/// - refused at the cap: a field cut by 1,200 slits (116%, after 11.95 s), a 10,000-vertex
+///   star of radii 10 and 50 m (223%, 14.49 s), a 20,001-vertex star of radii 40 and 50 m
+///   (138%, 13.68 s), a 2,500-tooth comb on a field (621%, 16.88 s) and a 200,000-vertex star
+///   at 0.05 m (869%, 13.09 s), which ran for 110 s uncapped
 pub const MAX_SCATTER_STEPS: u64 = 52_000_000_000;
 /// The weight of one try: its two draws, sine, cosine and box test, about 10 ns.
 pub const TRY_WEIGHT: u64 = 40;

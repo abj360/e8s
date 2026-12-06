@@ -1625,12 +1625,15 @@ reason = """\
   of N candidates with GeometryError when n * N passes MAX_THINNING_STEPS = 5,000,000,000 (a \
   cast's MAX_SPOTS from MAX_POINTS candidates, about 8 s), before allocating; scatter refuses \
   with GeometryError once its counted work passes MAX_SCATTER_STEPS = 52,000,000,000 \
-  quarter-nanosecond steps, about 13 s on macOS arm64 (each try, ring box test, scanned edge, \
-  banded edge and grid cell weighs its measured cost). A field at 0.11 m spends 9.7% of it, a \
-  10,000-gon 7.9%, 10,000 squares 4.3%; a field cut by 300 slits (4.4 s) and a 40/50 m \
-  10,000-vertex star (9.3 s) finish; a 500-tooth comb, a 20,000-vertex star, a 10/50 m \
-  10,000-vertex star, a 2,500-tooth comb and a 200,000-vertex star are refused after 11.5 s to \
-  15.8 s. v0.4.0 had no cap and ran for minutes, so the oracle side does not make these calls"""
+  quarter-nanosecond steps, each try, ring box test, scanned edge, banded edge and grid cell \
+  weighted by its cost fitted on macOS arm64 (M4), within -17% to +30% across shapes. The \
+  count, not the time, is the cap and is the same on every platform; on the M4 a call near the \
+  cap takes about 11.5 s to 17 s (about twice as long on x86 CI). A field at 0.11 m spends 9.7% \
+  (1.27 s), a 10,000-gon 7.9%, 10,000 squares 4.3%; fields cut by 300, 500 and 1,000 slits \
+  (up to 98.7%, 12.03 s) and a 40/50 m 10,000-vertex star (71.6%, 10.15 s) finish; a field \
+  cut by 1,200 slits, a 10/50 m 10,000-vertex star, a 20,001-vertex star, a 2,500-tooth comb \
+  and a 200,000-vertex star are refused after 11.95 s to 16.88 s. v0.4.0 had no cap and ran \
+  for minutes, so the oracle side does not make these calls"""
 expect = { caps = [52000000000, 5000000000], refused = { error = "GeometryError", code = "GEOMETRY" } }
 
 [[case]]
