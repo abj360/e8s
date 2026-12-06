@@ -1224,3 +1224,28 @@ encoding; the rest was the decode, more than half of it model validation in the 
   2.84 s and 3.40 s): mostly pydantic's dump of each model and the JSON text, in Rust and C. The
   decode is the rest: model validation with the validators of the set, placement and path models,
   the strict JSON parse and the blob reads, each blob read once and hashed once.
+
+### Addendum 2026-12-06: the race tests cancel pytest's hang dump
+
+- **What happened.** CI run 46597968876 (windows-2022, `slow`, Python 3.14.10) lost worker gw3
+  in `test_one_winner_creating_in_place` with `Windows fatal exception: access violation`. The
+  line is printed inside the per-test hang dump that `faulthandler_timeout = 60` arms: the dump
+  had started on that test's eight racing threads, and the C stack named is the watchdog's. An
+  earlier dump in the same session shows `test_one_winner_without_hard_links` also ran past 60 s.
+  It happened once; the rerun passed. It is not reproduced locally: no Windows runner is at hand,
+  and the slow race tests on macOS never crashed.
+- **Reading.** The dump walks every thread's frames from a watchdog thread without holding the
+  GIL. The race tests run 200 trials of 8 threads that create, rename and delete files, so frames
+  are made and freed while the dump reads them. The fault is the dump's, not the commit path's: a
+  reread of `durable_io` and `durable_reads` found each descriptor closed once on every path.
+- **Decision.** Both race tests request the `no_hang_dump` fixture, which cancels that test's
+  dump and changes nothing else. Their own bounds still stop a hang: the 60 s barrier timeout, the
+  300 s join timeout and the check that no racer is alive. No trial count, timeout or assertion
+  changed. Every other test keeps the 60 s dump.
+- **Tested.** A throwaway pytest process with a 1 s dump runs a test that sleeps 2.5 s: without
+  the fixture its stderr holds `Timeout (0:00:01)`, with it nothing; a no-op fixture fails the
+  second check. A third test fails if either race test stops requesting the fixture. Locally,
+  both race tests run under a 1 s dump with no dump written (8.0 s and 4.7 s).
+- **What would change our mind.** A crash in a race test with the fixture in place, or an access
+  violation outside any dump, points back at the commit path or the interpreter, and is
+  investigated there.
