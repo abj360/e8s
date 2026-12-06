@@ -1270,3 +1270,37 @@ than the show:
   at 5,000 x 60, one pass over every model); a search that reads each model's fields with one
   `attrgetter` call took it to 0.89 s and 0.85 s in a trial and is left out for its small share.
   The rest of `validate_show` is about 5%.
+
+### Addendum 2026-12-06: encoding makes no comparison that returns an array
+
+The nightly storage fuzz run of 2026-12-06 (run 47650411461, main `bd52456d`) stopped
+`test_cached_documents_equal_a_fresh_encode_after_random_edits` at libFuzzer's 2,048 MB limit
+after about 4,900 inputs: RSS rose from 329 MB at 596 inputs to 1,597 MB at 4,096, about 0.36 MB
+per input. Two other targets that encode shows grew the same way:
+`test_named_documents_equal_the_whole_encode_filtered` to 1,104 MB and
+`test_repository_saves_equal_a_fresh_encode` to 1,136 MB. The crash and stateful targets stayed
+at 329 MB. The run of 2026-12-05 (`9b8e1b8d`) held every target at 339 MB.
+
+- **Cause.** Atheris replaces each `<`, `<=`, `==`, `!=`, `>` and `>=` in instrumented code with a
+  call of its native `_trace_cmp`, which returns `PyObject_RichCompare`'s new reference as a
+  pybind11 `handle`; pybind11 adds a reference to a returned handle, so every comparison result
+  stays alive. Bools are immortal, so that costs nothing for them. The 2026-12-05 line scan of
+  `dump_dumped_json` compared the encoded bytes with the newline as a numpy array, `array ==
+NEWLINE`, which returns a new array the size of the document: every dumped document longer than
+  `MAX_INT_DIGITS` bytes leaked one such array under the fuzzer, and nothing without it.
+- **Fix.** The scan calls `np.equal`, a function call atheris does not hook, so the array is freed
+  as before. The bytes, revisions and refusals are unchanged: the same ufunc runs either way.
+- **Kept that way.** A regression test routes every single comparison of the loaded `e8s.show` and
+  `e8s.core` modules through a hook that keeps each non-bool result, as atheris does, then encodes,
+  compares through an encode cache and saves a show over 12 edits: the hook must keep nothing. It
+  kept 202 arrays before the fix and keeps none after; the encodings equal those of the code
+  without the hook.
+- **Bisected and measured** with atheris' own bytecode instrumentation and a pure-Python stand-in
+  for its native side that adds the same extra reference, on macOS, 1,000 random inputs of the
+  first target (RSS at 0 and the last input): `9b8e1b8d` 122 to 125 MB, #201 113 to 117 MB, #204
+  112 to 114 MB, #205 113 to 245 MB after 400 inputs, `bd52456d` 113 to 454 MB, and the fix 113
+  to 116 MB. Without the extra reference, `bd52456d` stays at 112 to 117 MB. After the fix no
+  comparison anywhere in `e8s` returns anything but a bool on any of the six fuzz targets.
+- **What would change our mind.** An atheris release that returns its comparison result without
+  the extra reference would make the rule unnecessary for the fuzz run, but the test stays: any
+  comparison hook that keeps results would hit the same array.
