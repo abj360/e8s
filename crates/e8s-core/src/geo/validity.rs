@@ -19,9 +19,10 @@ use crate::base::CoreResult;
 use super::alloc::{push, vec_for};
 use super::budget::{Budget, MAX_VALIDITY_STEPS};
 use super::chains::{Segment, chains_of};
+use super::locate::RingIndex;
 use super::numeric::Point;
 use super::predicates::{SegmentMeet, angle_order, meet_in_boxes};
-use super::rings::{Location, Ring, locate_in_ring};
+use super::rings::{Envelope, Location, Ring};
 use super::sweep::for_each_pair;
 
 const MIN_RING_VERTICES: usize = 3;
@@ -192,11 +193,14 @@ fn crosses_at(rings: &[Ring], touch: &Touch) -> bool {
 
 /// Returns where the first vertex of `ring` off the boundary of `outer` lies against it, or
 /// None when every vertex is on that boundary.
-fn side_of(ring: &Ring, outer: &Ring, budget: &mut Budget) -> CoreResult<Option<Location>> {
-    let cost = i64::try_from(outer.points.len()).unwrap_or(i64::MAX);
+fn side_of(
+    ring: &Ring,
+    outer: &RingIndex<'_>,
+    budget: &mut Budget,
+) -> CoreResult<Option<Location>> {
     for &p in ring.points.iter().take(ring.vertex_count()) {
-        budget.spend_many(cost)?;
-        match locate_in_ring(p, &outer.points) {
+        budget.spend_many(i64::try_from(outer.cost(p[1])).unwrap_or(i64::MAX))?;
+        match outer.locate(p) {
             Location::Boundary => {}
             other => return Ok(Some(other)),
         }
@@ -215,26 +219,70 @@ fn hole_defect(rings: &[Ring], budget: &mut Budget) -> CoreResult<Option<Defect>
         return Ok(None);
     }
     let shell_box = shell.envelope();
+    let shell_index = RingIndex::of(&shell.points)?;
     let mut boxes = vec_for(holes.len(), RINGS)?;
     boxes.extend(holes.iter().map(Ring::envelope));
     for (hole, hole_box) in holes.iter().zip(&boxes) {
         budget.spend()?;
         let outside = !shell_box.covers(hole_box)
-            || side_of(hole, shell, budget)? == Some(Location::Exterior);
+            || side_of(hole, &shell_index, budget)? == Some(Location::Exterior);
         if outside {
             return Ok(Some(Defect::HoleOutsideShell));
         }
     }
-    for (a, (inner, inner_box)) in holes.iter().zip(&boxes).enumerate() {
-        for (b, (outer, outer_box)) in holes.iter().zip(&boxes).enumerate() {
-            budget.spend()?;
-            if a == b || !outer_box.covers(inner_box) {
+    nested_hole(holes, &boxes, budget)
+}
+
+/// Tells whether a hole lies inside another. Only a hole whose box holds the other's can
+/// hold it, so the holes are swept in order of their low end along the axis their boxes
+/// crowd least, each tested against the holes whose boxes still reach it there.
+fn nested_hole(
+    holes: &[Ring],
+    boxes: &[Envelope],
+    budget: &mut Budget,
+) -> CoreResult<Option<Defect>> {
+    let spread = |axis: usize| -> f64 {
+        boxes
+            .iter()
+            .map(|b| b.along(axis).1 - b.along(axis).0)
+            .sum()
+    };
+    let axis = usize::from(spread(1) < spread(0));
+    let mut order = vec_for(holes.len(), RINGS)?;
+    order.extend(0..holes.len());
+    let low = |i: &usize| boxes.get(*i).map_or(0.0, |b| b.along(axis).0);
+    order.sort_unstable_by(|a, b| low(a).total_cmp(&low(b)).then(a.cmp(b)));
+    let mut open: Vec<usize> = vec_for(holes.len(), RINGS)?;
+    for &next in &order {
+        let (Some(hole), Some(hole_box)) = (holes.get(next), boxes.get(next)) else {
+            continue;
+        };
+        let start = hole_box.along(axis).0;
+        let mut k = 0;
+        while let Some(&other) = open.get(k) {
+            let (Some(outer), Some(outer_box)) = (holes.get(other), boxes.get(other)) else {
+                open.swap_remove(k);
+                continue;
+            };
+            if outer_box.along(axis).1 < start {
+                open.swap_remove(k);
                 continue;
             }
-            if side_of(inner, outer, budget)? == Some(Location::Interior) {
-                return Ok(Some(Defect::NestedHoles));
+            k += 1;
+            budget.spend()?;
+            for (inner, inner_box, around, around_box) in [
+                (hole, hole_box, outer, outer_box),
+                (outer, outer_box, hole, hole_box),
+            ] {
+                if around_box.covers(inner_box)
+                    && side_of(inner, &RingIndex::Whole(&around.points), budget)?
+                        == Some(Location::Interior)
+                {
+                    return Ok(Some(Defect::NestedHoles));
+                }
             }
         }
+        open.push(next);
     }
     Ok(None)
 }
@@ -335,6 +383,42 @@ mod tests {
         let b: &[Point] = &[[0.0, 0.0], [1.0, 2.0], [1.0, 1.5]];
         assert_eq!(check(&SQUARE, &[a, b]), None);
         assert_eq!(check(&SQUARE, &[&[]]), None);
+    }
+
+    fn grid_of_holes(side: u32) -> Vec<Vec<Point>> {
+        (0..side * side)
+            .map(|i| {
+                let (x, y) = (
+                    f64::from(i % side) * 2.0 + 1.0,
+                    f64::from(i / side) * 2.0 + 1.0,
+                );
+                vec![[x, y], [x + 0.5, y], [x + 0.5, y + 0.5]]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn many_holes_are_checked_in_near_linear_steps() -> CoreResult<()> {
+        let side = 50;
+        let edge = f64::from(side) * 2.0 + 1.0;
+        let shell = vec![[0.0, 0.0], [edge, 0.0], [edge, edge], [0.0, edge]];
+        let mut rings = vec![Ring::from_coords(&shell)?];
+        for hole in grid_of_holes(side) {
+            rings.push(Ring::from_coords(&hole)?);
+        }
+        let mut budget = Budget::new(MAX_VALIDITY_STEPS);
+        assert_eq!(hole_defect(&rings, &mut budget)?, None);
+        let mut left = 0_i64;
+        while budget.spend().is_ok() {
+            left += 1;
+        }
+        let spent = MAX_VALIDITY_STEPS - left;
+        assert!(spent < 40 * i64::from(side * side), "{spent} steps");
+        let big = vec![[10.6, 10.6], [14.4, 10.6], [14.4, 14.4], [10.6, 14.4]];
+        rings.push(Ring::from_coords(&big)?);
+        let mut budget = Budget::new(MAX_VALIDITY_STEPS);
+        assert_eq!(hole_defect(&rings, &mut budget)?, Some(Defect::NestedHoles));
+        Ok(())
     }
 
     #[test]

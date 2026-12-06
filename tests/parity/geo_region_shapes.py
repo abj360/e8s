@@ -2,7 +2,8 @@
 
 """
 geo_region_shapes.py --- timed parity cases for regions built from outlines whose edges run
-alongside each other by the thousand: combs, crenellations, spirals and fans
+alongside each other by the thousand (combs, crenellations, spirals and fans), and Region
+models with thousands of holes
 
 Each outline is built the same way on both sides from numpy and math only, and `region()` is
 called on it; the verdict is the case's output, and `--speed` compares the time.
@@ -14,6 +15,7 @@ Contains:
     fan(): returns a star whose points alternate between radii 6 m and 5 cm
     region_combs_timed(), region_crenellations_timed(), region_spirals_timed(),
         region_fans_timed(): build regions from those outlines at two sizes each
+    region_many_holes_timed(): builds Region models holding 10,000 and 17,000 small holes
     REGION_SHAPE_CASES: the cases above
 """
 
@@ -36,6 +38,9 @@ FAN_SEED = 3
 COMB_SIZES = (2_000, 20_000)
 SPIRAL_SIZES = (4_000, 20_000)
 FAN_SIZES = (1_000, 4_000)
+HOLE_COUNTS = (10_000, 17_000)
+HOLE_SIDE_M = 0.5
+HOLE_PITCH_M = 2.0
 
 type Outline = npt.NDArray[np.float64]
 
@@ -153,9 +158,42 @@ def region_fans_timed(e8s: ModuleType) -> Mapping[str, Output]:
     return {"counts": _built(e8s, fan, FAN_SIZES)}
 
 
+def _holed(e8s: ModuleType, count: int) -> object:
+    side = math.isqrt(count) + 1
+    holes = []
+    for i in range(count):
+        x = (i % side) * HOLE_PITCH_M + 1.0
+        y = (i // side) * HOLE_PITCH_M + 1.0
+        holes.append(((x, y), (x + HOLE_SIDE_M, y), (x + HOLE_SIDE_M, y + HOLE_SIDE_M)))
+    edge = side * HOLE_PITCH_M + 1.0
+    shell = ((0.0, 0.0), (edge, 0.0), (edge, edge), (0.0, edge))
+    return e8s.Region(exterior=shell, holes=tuple(holes))
+
+
+def region_many_holes_timed(e8s: ModuleType) -> Mapping[str, Output]:
+    """Builds Region models holding 10,000 and 17,000 small triangular holes on a grid.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: "ok" per model, or the error's class.
+    """
+    outcomes: list[JsonValue] = []
+    for count in HOLE_COUNTS:
+        try:
+            _holed(e8s, count)
+        except Exception as error:
+            outcomes.append(type(error).__name__)
+        else:
+            outcomes.append("ok")
+    return {"outcomes": outcomes}
+
+
 REGION_SHAPE_CASES = (
     Case(area="geo", name="region_combs_timed", run=region_combs_timed, timed=True),
     Case(area="geo", name="region_crenellations_timed", run=region_crenellations_timed, timed=True),
     Case(area="geo", name="region_spirals_timed", run=region_spirals_timed, timed=True),
     Case(area="geo", name="region_fans_timed", run=region_fans_timed, timed=True),
+    Case(area="geo", name="region_many_holes_timed", run=region_many_holes_timed, timed=True),
 )

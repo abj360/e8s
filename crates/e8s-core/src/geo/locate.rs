@@ -9,6 +9,9 @@
 //! Contains:
 //!     MIN_INDEXED_EDGES: the edge count from which a ring is banded
 //!     MAX_BAND_ENTRIES_PER_EDGE: bounds the band entries a ring's index holds per edge
+//!     Bands: a ring's edges listed by the bands of height they reach
+//!     RingIndex: a ring indexed for locating points, banded or scanned whole
+//!     RingIndex::of(), locate(), cost(): index a ring, locate a point, bound the work
 //!     locate_points(): tells where each point lies against a polygon with holes
 
 use crate::base::CoreResult;
@@ -25,7 +28,7 @@ const BANDS: &str = "ring bands";
 const FOUND: &str = "point locations";
 
 /// A ring's edges listed by the bands of height they reach.
-struct Bands<'a> {
+pub struct Bands<'a> {
     coords: &'a [Point],
     low: f64,
     high: f64,
@@ -137,16 +140,21 @@ impl<'a> Bands<'a> {
         Ok(())
     }
 
-    /// Tells where `p` lies against the area the ring encloses, from its band's edges.
-    fn locate(&self, p: Point) -> Location {
-        if p[1].is_nan() || p[1] < self.low || p[1] > self.high {
-            return Location::Exterior;
+    /// Returns the range of `edges` listing the band of height `y`, empty outside the ring.
+    fn listed(&self, y: f64) -> (usize, usize) {
+        if y.is_nan() || y < self.low || y > self.high {
+            return (0, 0);
         }
-        let band = self.band(p[1]);
-        let (from, to) = (
+        let band = self.band(y);
+        (
             self.starts.get(band).copied().unwrap_or(0),
             self.starts.get(band + 1).copied().unwrap_or(0),
-        );
+        )
+    }
+
+    /// Tells where `p` lies against the area the ring encloses, from its band's edges.
+    fn locate(&self, p: Point) -> Location {
+        let (from, to) = self.listed(p[1]);
         let mut crossings = 0_usize;
         for &edge in self.edges.get(from..to).unwrap_or(&[]) {
             let (a, b) = (
@@ -161,21 +169,42 @@ impl<'a> Bands<'a> {
     }
 }
 
-/// A ring located against through its bands, or scanned whole.
-enum Indexed<'a> {
+/// A ring located against through its bands, or scanned whole when small or flat.
+pub enum RingIndex<'a> {
+    /// The ring's edges listed by bands of height.
     Banded(Bands<'a>),
+    /// The ring's coordinates, scanned edge by edge.
     Whole(&'a [Point]),
 }
 
-impl<'a> Indexed<'a> {
-    fn of(coords: &'a [Point]) -> CoreResult<Self> {
+impl<'a> RingIndex<'a> {
+    /// Indexes a ring's coordinates, closed or not.
+    ///
+    /// # Errors
+    ///
+    /// Returns the out-of-memory error when the bands cannot be held.
+    pub fn of(coords: &'a [Point]) -> CoreResult<Self> {
         Ok(Bands::build(coords)?.map_or(Self::Whole(coords), Self::Banded))
     }
 
-    fn locate(&self, p: Point) -> Location {
+    /// Tells where `p` lies against the area the ring encloses.
+    #[must_use]
+    pub fn locate(&self, p: Point) -> Location {
         match self {
             Self::Banded(bands) => bands.locate(p),
             Self::Whole(coords) => locate_in_ring(p, coords),
+        }
+    }
+
+    /// Returns how many edges locating a point at height `y` tests: a bound on its work.
+    #[must_use]
+    pub fn cost(&self, y: f64) -> usize {
+        match self {
+            Self::Banded(bands) => {
+                let (from, to) = bands.listed(y);
+                to - from
+            }
+            Self::Whole(coords) => coords.len(),
         }
     }
 }
@@ -191,10 +220,10 @@ pub fn locate_points(
     shell: &[Point],
     holes: &[&[Point]],
 ) -> CoreResult<Vec<Location>> {
-    let outer = Indexed::of(shell)?;
+    let outer = RingIndex::of(shell)?;
     let mut inner = vec_for(holes.len(), BANDS)?;
     for hole in holes {
-        inner.push(Indexed::of(hole)?);
+        inner.push(RingIndex::of(hole)?);
     }
     let mut found = vec_for(points.len(), FOUND)?;
     for &p in points {
@@ -245,7 +274,7 @@ mod tests {
         }
         for ring in [&shell, &comb] {
             let found = locate_points(&points, ring, &[&hole])?;
-            assert!(matches!(Indexed::of(ring)?, Indexed::Banded(_)));
+            assert!(matches!(RingIndex::of(ring)?, RingIndex::Banded(_)));
             for (p, at) in points.iter().zip(found) {
                 assert_eq!(at, locate_in_polygon(*p, ring, &[&hole]), "{p:?}");
             }

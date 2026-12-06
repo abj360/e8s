@@ -22,6 +22,8 @@ Contains:
     test_area_matches_shapely: measures polygons with holes and signed rings as Shapely does
     test_region_validity_comes_from_the_core: serves region()'s check and its step cap from the
         core
+    test_regression_region_holds_17000_holes: accepts 17,000 small holes, as v0.4.0 did, where
+        checking every pair of holes passed the step cap
     test_regression_validity_refuses_past_its_step_cap_with_geometry_error: refuses a random
         star of 80,000 spikes, which GEOS checked in about 7 s, naming the cap
 """
@@ -46,6 +48,7 @@ HOLE = ((1.0, 1.0), (2.0, 1.0), (2.0, 2.0), (1.0, 2.0))
 REGION_MESSAGE = "a region must be a simple ring: no self-crossing, holes inside"
 LINEARRING_MESSAGE = "A linearring requires at least 4 coordinates."
 CAPPED_SPIKES = 80_000
+MANY_HOLES = 17_000
 CAPPED_SEED = 7
 OVERFLOWING_TRIANGLE = ((4e300, 3e300), (2e300, 1e300), (0.0, 0.0))
 WIDE_SPIKE = ((1.0, 4e150), (4e150, 1.0), (2e150, 2e150), (1e150, 1e150))
@@ -142,6 +145,17 @@ def test_area_matches_shapely() -> None:
 def test_region_validity_comes_from_the_core() -> None:
     assert geo.MAX_VALIDITY_STEPS == 2**28
     assert vars(regions)["polygon_defect"] is geo.polygon_defect
+
+
+def test_regression_region_holds_17000_holes() -> None:
+    side = math.isqrt(MANY_HOLES) + 1
+    holes = []
+    for i in range(MANY_HOLES):
+        x, y = (i % side) * 2.0 + 1.0, (i // side) * 2.0 + 1.0
+        holes.append(((x, y), (x + 0.5, y), (x + 0.5, y + 0.5)))
+    edge = side * 2.0 + 1.0
+    shell = ((0.0, 0.0), (edge, 0.0), (edge, edge), (0.0, edge))
+    assert len(Region(exterior=shell, holes=tuple(holes)).holes) == MANY_HOLES
 
 
 @pytest.mark.slow
