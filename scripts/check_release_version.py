@@ -17,6 +17,7 @@ Contains:
     WASM_LOCK: the wasm workspace's lock file, relative to the checkout
     LOCKED_COPIES: each lock file, relative to the checkout, and the crates of ours it records
     error_exit(): prints an `E:` line and returns the SystemExit that ends the check
+    read_toml(): reads one TOML file of the checkout, exiting 1 when it is missing
     workspace_version(): reads `[workspace.package] version` from a Cargo.toml
     version_copies(): reads each copy of the version that the manifests and locks keep
     check_release_version(): exits 1 when a tag or a copy differs from the Cargo.toml version
@@ -47,6 +48,22 @@ def error_exit(message: str, code: int = FAILED) -> SystemExit:
     return SystemExit(code)
 
 
+def read_toml(checkout: Path, relative: Path) -> dict[str, object]:
+    """Reads one TOML file of the checkout, exiting 1 with an `E:` line when it is missing.
+
+    Args:
+        checkout: The folder that holds the root Cargo.toml.
+        relative: The file, relative to checkout, as an error names it.
+
+    Returns:
+        document: The parsed file.
+    """
+    try:
+        return tomllib.loads((checkout / relative).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise error_exit(f"{relative.as_posix()} is missing") from None
+
+
 def workspace_version(cargo_toml: Path) -> str:
     """Reads `[workspace.package] version` from a Cargo.toml.
 
@@ -73,13 +90,14 @@ def version_copies(checkout: Path) -> dict[str, object]:
         versions: Each copy's place, as an error names it, to the version found there; None
             where the copy is missing.
     """
-    manifest = tomllib.loads((checkout / WASM_MANIFEST).read_text(encoding="utf-8"))
+    package = read_toml(checkout, WASM_MANIFEST).get("package", {})
     versions: dict[str, object] = {
-        WASM_MANIFEST.as_posix(): manifest.get("package", {}).get("version")
+        WASM_MANIFEST.as_posix(): package.get("version") if isinstance(package, dict) else None
     }
     for lock_file, crates in LOCKED_COPIES:
-        lock = tomllib.loads((checkout / lock_file).read_text(encoding="utf-8"))
-        locked = {entry.get("name"): entry.get("version") for entry in lock.get("package", [])}
+        entries = read_toml(checkout, lock_file).get("package", [])
+        packages = entries if isinstance(entries, list) else []
+        locked = {entry.get("name"): entry.get("version") for entry in packages}
         for name in crates:
             versions[f"{lock_file.as_posix()} {name}"] = locked.get(name)
     return versions

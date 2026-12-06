@@ -14,6 +14,8 @@ Contains:
         exits 1 naming it
     test_regression_refuses_a_lock_left_behind: an entry of the root, wasm or fuzz lock that
         the bump missed, or a missing one, exits 1 naming it
+    test_regression_refuses_a_missing_version_copy: a missing wasm manifest or lock file exits 1
+        with an `E:` line naming it, not a traceback
     test_main_checks_the_repository_manifest: main reads the repository's Cargo.toml
     test_main_refuses_anything_but_one_tag: no tag or two tags exit 2
     test_script_exits_one_on_a_mismatched_tag: the command line fails the job
@@ -156,6 +158,21 @@ def test_regression_refuses_a_lock_left_behind(
     assert capsys.readouterr().err == (
         f"E: {lock_file} {message} does not match Cargo.toml 0.6.0\n"
     )
+
+
+@pytest.mark.parametrize(
+    "missing", ["crates/e8s-wasm/Cargo.toml", "crates/e8s-wasm/Cargo.lock", "fuzz/Cargo.lock"]
+)
+def test_regression_refuses_a_missing_version_copy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], missing: str
+) -> None:
+    """A missing copy raised FileNotFoundError with a traceback instead of an `E:` line."""
+    manifest = write_manifest(tmp_path, f'version = "{VERSION}"\n')
+    (tmp_path / missing).unlink()
+    with pytest.raises(SystemExit) as stop:
+        check_release_version(f"v{VERSION}", manifest)
+    assert stop.value.code == 1
+    assert capsys.readouterr().err == f"E: {missing} is missing\n"
 
 
 def test_main_checks_the_repository_manifest() -> None:
