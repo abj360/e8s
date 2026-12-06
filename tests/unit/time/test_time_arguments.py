@@ -25,6 +25,8 @@ Contains:
     test_regression_batches_refuse_masked_arrays_and_values: refuses a masked array, with or
         without masked entries, and a sequence holding a masked value, never reading under the
         mask
+    test_batches_read_lists_of_numpy_scalars: converts lists of numpy float and int scalars as
+        the float64 conversion of their values
 """
 
 import math
@@ -258,6 +260,8 @@ MASKED_BATCHES = (
     np.ma.array([2.0, 8.0], mask=[True, False]),
     np.ma.array([2.0, 8.0], dtype=np.float32, mask=[False, True]),
     [2.0, np.ma.masked],
+    [np.float64(2.0), np.float64(3.0), np.ma.masked],
+    [np.int64(2), np.ma.array(3.0)],
     (np.ma.masked,),
     np.array([2.0, np.ma.masked], dtype=object),
 )
@@ -269,3 +273,12 @@ def test_regression_batches_refuse_masked_arrays_and_values(name: str) -> None:
         with pytest.raises(SchemaError) as raised:
             BATCHES[name](values)
         assert raised.value.hint == MASKED_HINT, values
+
+
+def test_batches_read_lists_of_numpy_scalars() -> None:
+    for values in (np.arange(1_000, dtype=np.float64) * 0.25, np.arange(1_000) * 7):
+        expected = core_time.count_to_seconds_batch(MEASURED, values.astype(np.float64))
+        # Any: numpy scalars stand where the stub names floats.
+        scalars: list[Any] = list(values)
+        found = core_time.count_to_seconds_batch(MEASURED, scalars)
+        assert np.array_equal(found.view(np.int64), expected.view(np.int64))

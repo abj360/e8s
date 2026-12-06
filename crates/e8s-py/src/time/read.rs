@@ -75,24 +75,53 @@ fn known_len(values: &Bound<'_, PyAny>) -> usize {
         .map_or(0, PyTupleMethods::len)
 }
 
-/// Reads one item of a batch: a float as it is, an int that fits in 64 bits rounded to the
-/// nearest float as `float(int)` rounds it, a masked value (`numpy.ma.masked` or any masked
-/// array) refused, and anything else as `number` reads it.
+/// Reads one item of a batch whose type is known not to be masked: an int that fits in 64 bits
+/// rounded to the nearest float as `float(int)` rounds it, a float or float subclass such as
+/// `numpy.float64` as the double it holds, and anything else as `number` reads it.
 #[inline]
-fn batch_item(item: &Bound<'_, PyAny>, what: &str, masked: &Bound<'_, PyType>) -> PyResult<f64> {
-    if let Ok(float) = item.cast_exact::<PyFloat>() {
-        return Ok(float.value());
+fn unmasked_item(item: &Bound<'_, PyAny>, what: &str) -> PyResult<f64> {
+    if item.is_exact_instance_of::<PyInt>()
+        && let Ok(int) = item.extract::<i64>()
+    {
+        return Ok(int as f64);
     }
-    if item.is_exact_instance_of::<PyInt>() {
-        return match item.extract::<i64>() {
-            Ok(int) => Ok(int as f64),
-            Err(_) => number(item, what),
-        };
+    match item.extract::<f64>() {
+        Ok(number) => Ok(number),
+        Err(_) => number(item, what),
     }
-    if item.is_instance(masked)? {
-        return Err(masked_error(item, what, "holds a masked value"));
+}
+
+/// Reads the items of a batch in order: a float as it is, and any other item after its type is
+/// checked against `masked`, so `numpy.ma.masked` or any masked array is refused before its
+/// `__float__` runs. A type found unmasked is remembered while the next items share it, so a
+/// list of one type pays the check once.
+fn batch_items(
+    items: Bound<'_, PyIterator>,
+    what: &str,
+    masked: &Bound<'_, PyType>,
+    size: usize,
+) -> PyResult<Vec<f64>> {
+    let mut read = Vec::with_capacity(size);
+    let mut unmasked: Option<Bound<'_, PyType>> = None;
+    for item in items {
+        let item = item?;
+        if let Ok(float) = item.cast_exact::<PyFloat>() {
+            read.push(float.value());
+            continue;
+        }
+        let known = unmasked
+            .as_ref()
+            .is_some_and(|kind| kind.as_type_ptr() == item.get_type_ptr());
+        if !known {
+            let kind = item.get_type();
+            if kind.is_subclass(masked)? {
+                return Err(masked_error(&item, what, "holds a masked value"));
+            }
+            unmasked = Some(kind);
+        }
+        read.push(unmasked_item(&item, what)?);
     }
-    number(item, what)
+    Ok(read)
 }
 
 /// Builds the SchemaError for `value`, named `what`, which is not `expected`.
@@ -305,14 +334,6 @@ pub fn with_numbers<T>(
     let Ok(items) = values.try_iter() else {
         return Err(wrong_kind(values, what, A_SEQUENCE));
     };
-    let mut read = Vec::with_capacity(known_len(values));
-    for item in items {
-        let item = item?;
-        if let Ok(float) = item.cast_exact::<PyFloat>() {
-            read.push(float.value());
-        } else {
-            read.push(batch_item(&item, what, masked)?);
-        }
-    }
+    let read = batch_items(items, what, masked, known_len(values))?;
     use_them(&read)
 }
