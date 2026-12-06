@@ -76,7 +76,9 @@ def _role_fields(roles: tuple[str, ...]) -> frozenset[str]:
 ROLE_FIELDS: Mapping[str, frozenset[str]] = MappingProxyType(
     {name: _role_fields(roles) for name, roles in DOCUMENT_ROLES.items()}
 )
-_SORTED_ROLE_FIELDS = {name: tuple(sorted(fields)) for name, fields in ROLE_FIELDS.items()}
+_SORTED_ROLE_FIELDS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {name: tuple(sorted(fields)) for name, fields in ROLE_FIELDS.items()}
+)
 
 
 def set_documents(current: Set) -> dict[str, JsonObject]:
