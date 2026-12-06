@@ -15,7 +15,6 @@ Contains:
     id_issues(): reports show, set and form IDs that cannot be stored
     NonFiniteScan: searches values for infinite and NaN numbers, answering values asked about
         before from memory
-    has_non_finite(): tells whether a value holds an infinite or NaN number anywhere inside
     non_finite_issues(): reports infinite and NaN numbers by their field path, skipping values
         shared with a show known to hold none
 """
@@ -338,7 +337,7 @@ class NonFiniteScan:
         self._answers: _Answers = {}
 
     def holds(self, value: object, known: object = None) -> bool:
-        """Tells whether a value holds an infinite or NaN number, as has_non_finite does.
+        """Tells whether a value holds an infinite or NaN number in any field, item or entry.
 
         Args:
             value: The model, mapping, sequence or number to search.
@@ -352,24 +351,6 @@ class NonFiniteScan:
         if known is None and isinstance(value, FrozenModel):
             self._answers[id(value)] = (value, found)
         return found
-
-
-def has_non_finite(value: object, known: object = None) -> bool:
-    """Tells whether a value holds an infinite or NaN number in any field, item or entry.
-
-    Args:
-        value: The model, mapping, sequence or number to search.
-        known: The value's counterpart in a show that holds no non-finite number; parts of
-            `value` that are the very objects found at the same place in it are skipped.
-
-    Returns:
-        found: Whether a non-finite number was found.
-
-    >>> from e8s.examples import two_set_show
-    >>> has_non_finite(two_set_show())
-    False
-    """
-    return _holds(value, known, {})
 
 
 def non_finite_issues(

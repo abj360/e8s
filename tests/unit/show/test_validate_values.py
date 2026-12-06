@@ -10,7 +10,7 @@ Contains:
 
 import math
 
-from e8s.show.validate_values import has_non_finite, non_finite_issues
+from e8s.show.validate_values import NonFiniteScan, non_finite_issues
 from tests.fixtures.shows import two_set_show
 
 
@@ -23,5 +23,5 @@ def test_non_finite_scan_skips_values_shared_with_a_known_show() -> None:
     assert [issue.where for issue in found] == ["sets[1].counts"]
     assert non_finite_issues(edited, known=show) == found
     assert non_finite_issues(edited, known=edited) == []
-    assert has_non_finite(infinite)
-    assert not has_non_finite(infinite, known=infinite)
+    assert NonFiniteScan().holds(infinite)
+    assert not NonFiniteScan().holds(infinite, known=infinite)
