@@ -39,7 +39,7 @@ Contains:
 
 import math
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from fractions import Fraction
 
 import numpy as np
@@ -138,14 +138,19 @@ def test_regression_refused_overflowing_outline_raises_no_runtime_warning() -> N
     assert [str(warning.message) for warning in caught] == []
 
 
+def _loose(function: Callable[..., object]) -> Callable[..., object]:
+    """Returns `function` typed to take anything, so a test can pass it what it refuses."""
+    return function
+
+
 def test_regression_region_core_refuses_rings_of_another_shape() -> None:
-    refused = (np.zeros((2, 3, 2)), np.float64(1.0), np.zeros((4, 3)), 5)
+    refused: tuple[object, ...] = (np.zeros((2, 3, 2)), np.float64(1.0), np.zeros((4, 3)), 5)
     for ring in refused:
         for call in (geo.polygon_defect, geo.polygon_area, geo.ring_signed_area):
             with pytest.raises(SchemaError):
-                call(ring)
+                _loose(call)(ring)
         with pytest.raises(SchemaError):
-            geo.locate_points(SQUARE, [], ring)
+            _loose(geo.locate_points)(SQUARE, [], ring)
     assert geo.polygon_defect(np.zeros((0, 2))) is None
 
 
