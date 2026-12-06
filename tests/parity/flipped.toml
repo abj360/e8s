@@ -25,3 +25,23 @@ expect = { similar = [true, true, true] }
 name = "geo.is_similarity_small_anisotropy"
 ledger = "UP-9.1-18"
 expect = { similar = [false, false, false] }
+
+[[case]]
+name = "geo.offset_clockwise_circle"
+ledger = "UP-9.1-13"
+expect = { kind = "CircleCurve", "pos:radius" = [3.0] }
+
+[[case]]
+name = "geo.offset_closed_ring_outward"
+ledger = "UP-9.1-15"
+expect = { closed = [true], points = [68] }
+
+[[case]]
+name = "geo.svg_outline_degenerate_span"
+ledger = "UP-9.1-37"
+expect = { "pos:width" = [20.0] }
+
+[[case]]
+name = "geo.svg_outline_data_d"
+ledger = "UP-9.1-38"
+expect = { curves = [1] }
