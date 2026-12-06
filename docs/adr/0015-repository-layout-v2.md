@@ -1435,3 +1435,64 @@ before a file object existed leaked the descriptor.
   before. To keep `durable_reads.py` under the 500-line cap for show modules, the lstat identity
   helpers, `has_same_bytes`, `_open_regular` and `file_pieces` moved to `file_compare.py` first,
   with no change in behaviour.
+
+### Addendum 2026-12-06: each descriptor an asset write opens is closed or handed over once
+
+`FileAssetStore.put` opened its temp file with `tempfile.mkstemp`, and its in-place file (where
+the file system has no hard links) with `os.open`, then built the file object with `os.fdopen`.
+When that build failed before a file object existed (an audit hook, a `MemoryError`, a signal
+handler raising at the call), no code closed the descriptor. There was no double close, since
+neither handler called `os.close`, but on Windows the leaked handle made the cleanup's
+`unlink` raise `PermissionError`. That error replaced the original one, and the temp file, or an
+empty asset under its final name, stayed behind.
+
+- **Rule.** A write's descriptor passes to its file object at a C boundary, as a read's does.
+  `_create_in_place` calls `open(path, "wb", opener=...)`; the opener calls `os.open` with
+  `CREATE_FLAGS` and `ASSET_FILE_MODE`, sets a flag that the file was created, and returns the
+  descriptor. `FileExistsError` before the flag is set still means another writer stored the
+  asset, so the write returns; any failure after it removes the file and re-raises.
+  `_link_from_temp` calls `open(temp_dir, "wb", opener=...)`; the opener calls
+  `tempfile.mkstemp` unchanged and keeps the name for the `finally` that removes the temp file.
+  From the opener's return on, only the file object closes the descriptor, and the cleanup runs
+  after the `with` has closed it.
+- **Rejected.** Keeping `mkstemp` outside and closing its descriptor in an `except` around
+  `open(descriptor, "wb", closefd=True)` closes twice when the failure comes after the file object
+  exists, which `io.open` already closed. Generating the temp name in the opener needs
+  `tempfile`'s private name sequence; calling `mkstemp` inside the opener keeps its names, flags,
+  mode 0o600, retry count, Windows retry on `PermissionError` and audit event with no private
+  name. `tempfile.NamedTemporaryFile(delete=False)` also hands over at an opener, but its name
+  reaches the caller only after it returns, so an interruption there leaves the temp file.
+- **What is left.** An interruption between `os.open` returning and the opener's `return` leaks
+  the descriptor: inside `mkstemp`'s own returns for the temp file, before the flag is set for
+  the in-place file. Only the periodic check right after the `os.open` call can run a signal
+  handler there; the rest is reachable only by a tracer. Injecting an exception at every
+  bytecode (Python 3.14, `sys.settrace` opcode events, the write functions plus `mkstemp`)
+  gives no double close in either form. With hard links: 12 leaks, 7 in `mkstemp` and 5 in the
+  opener, against 20 before (7 in `mkstemp`, 13 up to the end of `os.fdopen`, 6 of them masked).
+  Without: 17 against 28; the in-place file's leaks fall from 8 to 5, and each still leaves an
+  empty asset, as before. Both forms leave the temp file when the injection lands in the `with`
+  exit call (4 each) or in the `finally` itself (12 now, 6 before: the `if temp_name` test adds
+  instructions, none with a periodic check).
+- **Changed.** The file object's `name` is the temp folder for the temp file and the asset path
+  for the in-place file; no code reads it. On POSIX, `FileIO` marks a descriptor from an opener
+  non-inheritable itself, one system call per file: creating, writing one byte, closing and
+  removing a file took 67.03 us against 66.69 us, +0.4 us (+0.6%), median of 40 batches of
+  2,000 at load average 3.3. A put makes one such call with hard links and two without, next to
+  two `fsync` calls.
+- **Tested.** Recording every descriptor `os.open` returns (`mkstemp`'s included), each
+  `os.close`, both ways a file object is built and each `fsync` and `os.link`, with `Path.unlink`
+  refusing while a recorded descriptor no file object took is open (as Windows does): every
+  descriptor is closed once or taken once, the original exception propagates, and no temp file
+  or partial asset is left, for a store, the temp or in-place build failing before or after it
+  takes the descriptor, an interruption that drops it, a failing `fsync`, a taken name, no hard
+  links, and no hard links with the name taken (zero in-place descriptors). Against the earlier
+  code the two failures before the build raise `StorageError` from the refused unlink instead of
+  `MemoryError` and leave the files. A test-only copy of the earlier code is the oracle for two
+  puts each under stores, no hard links, taken names, `ENOSPC` in the temp and in-place file,
+  a failing folder sync, and a read-only `assets/` or `tmp/` folder: same errors (type, code,
+  message, hint, context, cause and errno), same opens (path, flags, mode), syncs, closes and
+  links, and the same files with the same bytes and modes.
+- **Counted.** A put that stores makes 2 `os.open`, 2 `os.fsync`, 1 `os.close` and 1 `os.link`
+  with hard links, and 3, 3, 1 and 1 without, as before.
+- **Found, not changed.** A linked asset keeps the temp file's mode 0o600, while one created in
+  place gets `ASSET_FILE_MODE` (0o644 less the umask). The write keeps both as they were.
