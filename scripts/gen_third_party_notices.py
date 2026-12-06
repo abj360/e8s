@@ -156,6 +156,16 @@ PORTED_PROJECTS = (
         licence_file=Path("crates/e8s-core/licenses/numpy-seedsequence-LICENSE.txt"),
         sha256="a11ee42261d1f21442889f8596f716b62e3d63d4e6e29416f3829a4a14b4cccd",
     ),
+    # e8s-core's assign module translates scipy.optimize.linear_sum_assignment (Crouse's shortest
+    # augmenting path, rectangular_lsap.cpp) step for step, so ties resolve as scipy resolves them.
+    PortedProject(
+        name="scipy",
+        version="1.18.1",
+        licence="BSD-3-Clause",
+        source="https://github.com/scipy/scipy/blob/v1.18.1/LICENSE.txt",
+        licence_file=Path("crates/e8s-core/licenses/scipy-LICENSE.txt"),
+        sha256="221e59f5e910fd7f94e44f0dac77436a11338c285c6346232e4a850a50da0e94",
+    ),
 )
 
 
