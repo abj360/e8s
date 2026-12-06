@@ -14,6 +14,7 @@ import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO
 
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import (
@@ -109,18 +110,36 @@ def _flush_directory(directory: Path) -> None:
         os.close(descriptor)
 
 
+def _write_synced(handle: BinaryIO, data: bytes) -> None:
+    handle.write(data)
+    handle.flush()
+    os.fsync(handle.fileno())
+
+
 def _create_in_place(path: Path, data: bytes) -> None:
-    try:
+    """Creates `path` exclusively and writes `data`; an existing file is left as it is.
+
+    The descriptor passes to the file object at the opener's return, with no Python code
+    between. From then on only the file object closes it, and it does so before a failed file is
+    removed, which Windows refuses while the file is open.
+    """
+    is_created = False
+
+    def opener(_name: str, _flags: int) -> int:
+        """Creates the file, failing with FileExistsError where any file or link has its name."""
+        nonlocal is_created
         descriptor = os.open(path, CREATE_FLAGS, ASSET_FILE_MODE)
-    except FileExistsError:
-        return
+        is_created = True
+        return descriptor
+
     try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-    except BaseException:
-        path.unlink(missing_ok=True)
+        with open(path, "wb", opener=opener) as handle:
+            _write_synced(handle, data)
+    except BaseException as error:
+        if is_created:
+            path.unlink(missing_ok=True)
+        elif isinstance(error, FileExistsError):
+            return
         raise
 
 
@@ -129,16 +148,25 @@ def _lacks_hard_links(error: OSError) -> bool:
 
 
 def _link_from_temp(temp_dir: Path, path: Path, data: bytes) -> None:
+    """Writes `data` to a new temp file and links it to `path`, or creates `path` without links.
+
+    The temp file's descriptor passes to its file object at the opener's return, with no Python
+    code between, and the temp file is removed however the write ends.
+    """
     temp_dir.mkdir(parents=True, exist_ok=True)
-    descriptor, name = tempfile.mkstemp(dir=temp_dir, prefix=TEMP_PREFIX)
-    temp = Path(name)
+    temp_name = ""
+
+    def opener(_name: str, _flags: int) -> int:
+        """Creates a temp file under a new name, as `tempfile.mkstemp` does, and keeps the name."""
+        nonlocal temp_name
+        descriptor, temp_name = tempfile.mkstemp(dir=temp_dir, prefix=TEMP_PREFIX)
+        return descriptor
+
     try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
+        with open(temp_dir, "wb", opener=opener) as handle:
+            _write_synced(handle, data)
         try:
-            os.link(temp, path)
+            os.link(Path(temp_name), path)
         except FileExistsError:
             return
         except OSError as error:
@@ -146,7 +174,8 @@ def _link_from_temp(temp_dir: Path, path: Path, data: bytes) -> None:
                 raise
             _create_in_place(path, data)
     finally:
-        temp.unlink(missing_ok=True)
+        if temp_name:
+            Path(temp_name).unlink(missing_ok=True)
 
 
 def _corrupt(uri: str, path: Path, reason: str) -> StorageError:
