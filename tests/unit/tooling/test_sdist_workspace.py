@@ -15,9 +15,9 @@ Contains:
     test_regression_every_root_member_ships_in_the_sdist: the root members are exactly the
         extension crate and the crates it reaches, as maturin keeps them
     test_regression_wasm_crate_is_its_own_workspace_root: the wasm manifest declares an empty
-        workspace table and the root workspace excludes it
+        workspace table and the root workspace excludes exactly it and fuzz/
     test_wasm_manifest_matches_the_root_workspace: the wasm crate repeats the root's package
-        fields, lints and the profiles its build uses
+        fields, lints and every root profile except the extension-only fma-check
     test_regression_sdist_lock_matches_its_workspace: cargo accepts the built sdist's Cargo.lock
         under --locked
     test_regression_rust_session_wasm_holds_no_checkout_path: the wasm module `nox -s rust`
@@ -43,6 +43,9 @@ MANIFEST_NAME = "Cargo.toml"
 DEPENDENCY_TABLES = ("dependencies", "build-dependencies")
 INHERITED_PACKAGE_FIELDS = ("version", "edition", "license", "rust-version", "publish")
 WASM_PROFILES = ("release", "dist")
+# fma-check builds only the extension; every other root profile must be mirrored in WASM_PROFILES.
+ROOT_PROFILES = {*WASM_PROFILES, "fma-check"}
+ROOT_EXCLUDES = ["crates/e8s-wasm", "fuzz"]
 LOCKED_BUILD = {"MATURIN_PEP517_ARGS": "--locked"}
 WASM_MODULE = Path("wasm32-unknown-unknown") / "dist" / "e8s_wasm.wasm"
 RUST_SESSION = "uv run nox -s rust"
@@ -107,7 +110,7 @@ def test_regression_wasm_crate_is_its_own_workspace_root() -> None:
     workspace = _manifest(ROOT_MANIFEST)["workspace"]
     assert isinstance(workspace, dict)
     assert manifest["workspace"] == {}
-    assert str(WASM_CRATE) in workspace["exclude"]
+    assert sorted(workspace["exclude"]) == ROOT_EXCLUDES
     assert (ROOT / WASM_CRATE / "Cargo.lock").is_file()
 
 
@@ -123,6 +126,7 @@ def test_wasm_manifest_matches_the_root_workspace() -> None:
     assert wasm["lints"] == workspace["lints"]
     root_profiles = root["profile"]
     assert isinstance(root_profiles, dict)
+    assert set(root_profiles) <= ROOT_PROFILES
     assert wasm["profile"] == {name: root_profiles[name] for name in WASM_PROFILES}
 
 
