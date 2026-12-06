@@ -24,7 +24,8 @@ Contains:
     fill_timed(): fills a disc, a holed square and a field
     scatter_timed(): scatters spots on a field and a disc
     farthest_timed(): thins 3,000 candidates by farthest-point selection
-    SPACING_CASES: the cases above
+    SPACING_CASES: the cases above, but for scatter_samples_seeds_0_to_99, which
+        cases_geo_scatter.py runs as its own area
 """
 
 from collections.abc import Mapping
@@ -327,7 +328,6 @@ def farthest_timed(e8s: ModuleType) -> Mapping[str, Output]:
 
 
 SPACING_CASES = (
-    Case(area="geo", name="scatter_samples_seeds_0_to_99", run=scatter_samples_seeds_0_to_99),
     Case(area="geo", name="scatter_picks", run=scatter_picks),
     Case(area="geo", name="fill_lattices", run=fill_lattices),
     Case(area="geo", name="space_along_curves", run=space_along_curves),

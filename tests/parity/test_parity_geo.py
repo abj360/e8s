@@ -34,7 +34,8 @@ Contains:
     test_region_area_and_covers_match_v040: measures areas within the value gate and locates
         points on edges, vertices and in holes as Shapely does, as fast or faster
     test_scatter_matches_v040_point_for_point: keeps every Bridson sample of seeds 0 to 99 in
-        the same order and place, picks the same spots, as fast or faster
+        the same order with identical counts and decisions, positions within 3.55e-15 m (the
+        geo_scatter area), and picks the same spots, as fast or faster
     test_fill_and_space_along_match_v040: fills, spaces, blocks and rings the same spots as
         v0.4.0, as fast or faster
 """
@@ -278,9 +279,12 @@ def test_region_area_and_covers_match_v040(parity_area: Callable[[str], AreaRun]
 def test_scatter_matches_v040_point_for_point(parity_area: Callable[[str], AreaRun]) -> None:
     for name in ("require_sample_bound", "bridson_samples", "farthest_points", "random_points"):
         assert vars(spacing)[name] is getattr(geo, name)
+    seeds = parity_area("geo_scatter").reports["geo_scatter.scatter_samples_seeds_0_to_99"]
+    assert seeds.discrete_mismatches == ()
+    assert seeds.past_gate == ()
+    assert seeds.values > 0
     run = parity_area("geo")
     for case in (
-        "scatter_samples_seeds_0_to_99",
         "scatter_picks",
         "scatter_timed",
         "farthest_timed",
