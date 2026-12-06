@@ -472,8 +472,6 @@ def test_regression_space_along_rejects_end_before_start() -> None:
         space_along(LINE, 3, start=8.0, end=2.0)
 
 
-@pytest.mark.defect("UP-9.1-31")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-31")
 def test_regression_space_along_rejects_end_past_length() -> None:
     """Rejects end > L instead of stacking spots on the clamped end (audit 9.1)."""
     with pytest.raises(SpacingError):

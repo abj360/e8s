@@ -8,6 +8,7 @@ Contains:
     outcome(): records how many spots a call returned, or the class and code of its error
     space_along_closed_later_start(): records the gaps of 4 spots around a circle from 1 m on
     space_along_end_before_start(): records a window whose end comes before its start
+    space_along_end_past_length(): records a window that ends past an open curve's length
     FIX_CASES: the cases above
 """
 
@@ -91,7 +92,27 @@ def space_along_end_before_start(e8s: ModuleType) -> Mapping[str, Output]:
     }
 
 
+def space_along_end_past_length(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records windows that end at 20 m on a 10 m line and on a unit circle, which wraps.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: One record per curve.
+    """
+    line = e8s.line((0.0, 0.0), (LINE_END_M, 0.0))
+    ring = e8s.circle((0.0, 0.0), 1.0)
+    return {
+        "windows": [
+            outcome(e8s.space_along, line, 3, end=2 * LINE_END_M),
+            outcome(e8s.space_along, ring, 3, end=2 * LINE_END_M),
+        ]
+    }
+
+
 FIX_CASES = (
     Case(area="geo", name="space_along_closed_later_start", run=space_along_closed_later_start),
     Case(area="geo", name="space_along_end_before_start", run=space_along_end_before_start),
+    Case(area="geo", name="space_along_end_past_length", run=space_along_end_past_length),
 )

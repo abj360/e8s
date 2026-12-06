@@ -62,3 +62,8 @@ expect = { windows = [
   { error = "SpacingError", code = "SPACING" },
   { error = "SpacingError", code = "SPACING" },
 ] }
+
+[[case]]
+name = "geo.space_along_end_past_length"
+ledger = "UP-9.1-31"
+expect = { windows = [{ error = "SpacingError", code = "SPACING" }, { spots = 3 }] }

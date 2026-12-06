@@ -107,7 +107,8 @@ fn is_full_loop(a: f64, b: f64) -> bool {
 }
 
 /// Returns the end of a spacing: `end` when given, else the curve's length, or one full loop
-/// past `start` on a closed curve. An end before the start is refused.
+/// past `start` on a closed curve. An end before the start, or past an open curve's length,
+/// is refused.
 fn stop_of(length: f64, closed: bool, start: f64, end: Option<f64>) -> CoreResult<f64> {
     let stop = match end {
         Some(end) => finite_length("end", end)?,
@@ -126,6 +127,18 @@ fn stop_of(length: f64, closed: bool, start: f64, end: Option<f64>) -> CoreResul
         .with_context("start", start)
         .with_context("end", stop));
     }
+    if !closed && stop > length {
+        return Err(spacing_error(
+            format!(
+                "end {} m is past the curve's length of {} m",
+                py_float_repr(stop),
+                py_float_repr(length)
+            ),
+            "pass end <= the curve's length, or leave end out",
+        )
+        .with_context("end", stop)
+        .with_context("length", length));
+    }
     Ok(stop)
 }
 
@@ -139,7 +152,8 @@ fn stop_of(length: f64, closed: bool, start: f64, end: Option<f64>) -> CoreResul
 /// # Errors
 ///
 /// Returns a SchemaError for a NaN length, start or end, and a SpacingError for n of 0 or over
-/// MAX_POINTS, a non-finite length, start or end, or an end before the start.
+/// MAX_POINTS, a non-finite length, start or end, an end before the start, or an end past the
+/// length of an open curve.
 pub fn along_stations(
     length: f64,
     closed: bool,
@@ -362,6 +376,13 @@ mod tests {
         assert_eq!(backward.map_err(|e| e.kind()), Err(ErrorKind::Spacing));
         let past_the_end = along_stations(TEN, false, 3, 12.0, None, true);
         assert_eq!(past_the_end.map_err(|e| e.kind()), Err(ErrorKind::Spacing));
+    }
+
+    #[test]
+    fn spacing_refuses_an_end_past_an_open_curve() {
+        let overlong = along_stations(TEN, false, 3, 0.0, Some(20.0), true);
+        assert_eq!(overlong.map_err(|e| e.kind()), Err(ErrorKind::Spacing));
+        assert!(along_stations(TEN, true, 3, 0.0, Some(20.0), true).is_ok());
     }
 
     #[test]
