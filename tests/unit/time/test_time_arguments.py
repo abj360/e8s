@@ -22,6 +22,9 @@ Contains:
         uint and float arrays as numpy casts them to float64, never item by item
     test_regression_batches_refuse_nan_and_non_numeric_arrays: refuses NaN in a float32 array,
         and text, bytes, object and 2-D arrays, with SchemaError
+    test_regression_batches_refuse_masked_arrays_and_values: refuses a masked array, with or
+        without masked entries, and a sequence holding a masked value, never reading under the
+        mask
 """
 
 import math
@@ -245,3 +248,24 @@ def test_regression_batches_refuse_nan_and_non_numeric_arrays(name: str) -> None
     for values in refused:
         with pytest.raises(SchemaError):
             BATCHES[name](values)
+
+
+MASKED_HINT = "fill or drop masked values first, e.g. arr.filled(...)"
+MASKED_BATCHES = (
+    np.ma.array([2, 8], dtype=np.int64),
+    np.ma.array([2, 8], mask=[False, True], dtype=np.int64),
+    np.ma.array([2.0, 8.0]),
+    np.ma.array([2.0, 8.0], mask=[True, False]),
+    np.ma.array([2.0, 8.0], dtype=np.float32, mask=[False, True]),
+    [2.0, np.ma.masked],
+    (np.ma.masked,),
+    np.array([2.0, np.ma.masked], dtype=object),
+)
+
+
+@pytest.mark.parametrize("name", sorted(BATCHES))
+def test_regression_batches_refuse_masked_arrays_and_values(name: str) -> None:
+    for values in MASKED_BATCHES:
+        with pytest.raises(SchemaError) as raised:
+            BATCHES[name](values)
+        assert raised.value.hint == MASKED_HINT, values

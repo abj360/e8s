@@ -15,8 +15,10 @@
 //!     pair(): reads two numbers, as a tuple or list of two
 //!     pairs(): reads a sequence of pairs
 //!     count(), seconds(), count_in_measure(): read the like-named arguments
-//!     with_numbers(): reads a numeric array or a sequence of numbers and hands them on
+//!     with_numbers(): reads a numeric array or a sequence of numbers and hands them on,
+//!         refusing masked arrays and masked values
 
+use e8s_core::base::{CoreError, ErrorCode, ErrorKind};
 use e8s_core::time::timeline::wrong_type;
 use numpy::{
     PyArray1, PyArrayDescrMethods, PyArrayMethods, PyUntypedArray, PyUntypedArrayMethods, dtype,
@@ -24,7 +26,7 @@ use numpy::{
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyByteArray, PyBytes, PyInt, PyIterator, PyString, PyType};
+use pyo3::types::{PyByteArray, PyBytes, PyFloat, PyInt, PyIterator, PyString, PyType};
 
 use crate::base::host::read_text;
 use crate::errors::to_py_err;
@@ -35,8 +37,50 @@ const A_SEQUENCE: &str = "a sequence of numbers";
 const NUMERIC_KINDS: &[u8] = b"biuf";
 const MODELS_MODULE: &str = "e8s.time.models";
 const TIMELINE_CLASS: &str = "Timeline";
+const MASKED_MODULE: &str = "numpy.ma";
+const MASKED_CLASS: &str = "MaskedArray";
+const MASKED_HINT: &str = "fill or drop masked values first, e.g. arr.filled(...)";
 
 static TIMELINE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+static MASKED: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+
+/// Builds the SchemaError for masked data given as `what`: the values under a mask are not
+/// the caller's numbers, so they are never read.
+fn masked_error(value: &Bound<'_, PyAny>, what: &str, problem: &str) -> PyErr {
+    let found = value
+        .get_type()
+        .name()
+        .map_or_else(|_| "?".to_owned(), |name| name.to_string());
+    let err = CoreError::new(
+        ErrorKind::Schema,
+        ErrorCode::Schema,
+        format!("{what} {problem}"),
+        MASKED_HINT,
+    )
+    .with_context("field", what)
+    .with_context("type", found);
+    to_py_err(value.py(), &err)
+}
+
+/// Reads one item of a batch: a float as it is, an int that fits in 64 bits rounded to the
+/// nearest float as `float(int)` rounds it, a masked value (`numpy.ma.masked` or any masked
+/// array) refused, and anything else as `number` reads it.
+#[inline]
+fn batch_item(item: &Bound<'_, PyAny>, what: &str, masked: &Bound<'_, PyType>) -> PyResult<f64> {
+    if let Ok(float) = item.cast_exact::<PyFloat>() {
+        return Ok(float.value());
+    }
+    if item.is_exact_instance_of::<PyInt>() {
+        return match item.extract::<i64>() {
+            Ok(int) => Ok(int as f64),
+            Err(_) => number(item, what),
+        };
+    }
+    if item.is_instance(masked)? {
+        return Err(masked_error(item, what, "holds a masked value"));
+    }
+    number(item, what)
+}
 
 /// Builds the SchemaError for `value`, named `what`, which is not `expected`.
 pub fn wrong_kind(value: &Bound<'_, PyAny>, what: &str, expected: &str) -> PyErr {
@@ -199,12 +243,13 @@ fn as_float_array<'py>(values: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py,
 /// Reads a numeric array, or a sequence of ints and floats, and hands the numbers to
 /// `use_them`; a contiguous float64 array is read in place, any other 1-D bool, int, uint or
 /// float array is cast to float64 first, and anything else is read item by item, as `number`
-/// reads one value (in one pass where every item converts to a float).
+/// reads one value. A masked array, whatever its mask, and a masked item are refused, never
+/// read as the data under the mask.
 ///
 /// # Errors
 ///
-/// Returns a SchemaError naming `what` for text, bytes, anything that is not a sequence, or an
-/// item that is not an int or a float, or the error of `use_them`.
+/// Returns a SchemaError naming `what` for text, bytes, masked data, anything that is not a
+/// sequence, or an item that is not an int or a float, or the error of `use_them`.
 pub fn with_numbers<T>(
     values: &Bound<'_, PyAny>,
     what: &str,
@@ -215,6 +260,10 @@ pub fn with_numbers<T>(
         || values.is_instance_of::<PyByteArray>()
     {
         return Err(wrong_kind(values, what, A_SEQUENCE));
+    }
+    let masked = MASKED.import(values.py(), MASKED_MODULE, MASKED_CLASS)?;
+    if values.is_instance(masked)? {
+        return Err(masked_error(values, what, "is a masked array"));
     }
     let cast = match values.cast::<PyArray1<f64>>() {
         Ok(_) => None,
@@ -229,14 +278,17 @@ pub fn with_numbers<T>(
             Err(_) => use_them(&array.as_array().iter().copied().collect::<Vec<f64>>()),
         };
     }
-    if let Ok(read) = values.extract::<Vec<f64>>() {
-        return use_them(&read);
-    }
     let Ok(items) = values.try_iter() else {
         return Err(wrong_kind(values, what, A_SEQUENCE));
     };
-    let read = items
-        .map(|item| number(&item?, what))
-        .collect::<PyResult<Vec<f64>>>()?;
+    let mut read = Vec::with_capacity(values.len().unwrap_or(0));
+    for item in items {
+        let item = item?;
+        if let Ok(float) = item.cast_exact::<PyFloat>() {
+            read.push(float.value());
+        } else {
+            read.push(batch_item(&item, what, masked)?);
+        }
+    }
     use_them(&read)
 }
