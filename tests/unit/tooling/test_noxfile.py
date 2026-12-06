@@ -390,7 +390,12 @@ PINNED_IMAGE = re.compile(r"@(?:sha256:[0-9a-f]{64}|<matrix\.digest_\d+>)$")
 IMAGE_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 IMAGE_LOOP = 'for image in "$IMAGE_313" "$IMAGE_314"; do'
 LOCK_UNCHANGED = "run: git diff --exit-code -- Cargo.lock"
-SDIST_WHEEL_RUN = "uv build --wheel --out-dir sdist-wheel dist/*.tar.gz"
+MATURIN_CONSTRAINTS = "scripts/maturin_build.txt"
+SDIST_WHEEL_RUN = (
+    f"uv build --wheel --build-constraints {MATURIN_CONSTRAINTS} --require-hashes"
+    " --out-dir sdist-wheel dist/*.tar.gz"
+)
+PINNED_HASH = re.compile(r"^    --hash=sha256:[0-9a-f]{64}", re.MULTILINE)
 SDIST_WHEEL_ARGS = "--locked --profile dist"
 ON_A_TAG = "github.ref_type == 'tag'"
 RELEASE_VERSION_RUN = 'python3 scripts/check_release_version.py "$TAG"'
@@ -1459,6 +1464,15 @@ def test_regression_sdist_job_builds_a_wheel_from_the_sdist_locked() -> None:
     assert runs.index(TOOLCHAIN_STEP) < runs.index(SDIST_WHEEL_RUN)
     uploaded = next(index for index, step in enumerate(steps) if UPLOAD_STEP in step)
     assert uploaded < runs.index(SDIST_WHEEL_RUN)
+
+
+def test_sdist_wheel_build_installs_maturin_by_hash() -> None:
+    """uv fetched the build backend from PyPI with nothing to check it against."""
+    requires = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["build-system"]["requires"]
+    constraints = (ROOT / MATURIN_CONSTRAINTS).read_text(encoding="utf-8")
+    pinned = [line.rstrip(" \\") for line in constraints.splitlines() if line[:1].isalpha()]
+    assert pinned == requires
+    assert PINNED_HASH.search(constraints)
 
 
 def test_wheels_jobs_wait_for_the_release_version_check() -> None:

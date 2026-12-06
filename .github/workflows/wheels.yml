@@ -332,6 +332,8 @@ jobs:
       - name: Build a wheel from the sdist with the locked Cargo.lock
         env:
           MATURIN_PEP517_ARGS: --locked --profile dist
-        run: uv build --wheel --out-dir sdist-wheel dist/*.tar.gz
+        run: >-
+          uv build --wheel --build-constraints scripts/maturin_build.txt --require-hashes
+          --out-dir sdist-wheel dist/*.tar.gz
       - name: Check the build used the pinned toolchain
         run: eval "$CHECK_PINNED_RUSTC"
