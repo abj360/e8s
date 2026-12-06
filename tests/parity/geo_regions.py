@@ -246,7 +246,6 @@ def _valid_polygons() -> list[Polygon]:
         (shell, holes)
         for shell, holes in outlines()
         if shapely.is_valid(shapely.Polygon(shell, holes))
-        and not any(abs(v) < 1e-100 and v for p in shell for v in p)
     ]
 
 
