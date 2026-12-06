@@ -12,7 +12,8 @@ Contains:
     group_probes(): lists a probe per document group of a show, after checking it can be stored
     set_probe(): probes a set's set and role documents
     forms_probe(): probes the forms document of one set
-    paths_probe(): probes the paths document of one stored transition
+    paths_probe(): probes the paths document of one stored transition, given its destination
+        set's counts
     document_groups(): lists the document groups of a show, after checking it can be stored
     encode_groups(): encodes every document of some groups, without a cache
 """
@@ -28,6 +29,7 @@ from e8s.core.caps import MAX_SETS
 from e8s.core.ids import SetId
 from e8s.core.types import FrozenModel
 from e8s.show.document_dump import dump_dumped_json, dump_show_doc
+from e8s.show.document_parts import is_same_float
 from e8s.show.document_paths import (
     CAST_DOC,
     CAST_FIELD,
@@ -184,8 +186,8 @@ def _forms_group_key(found: tuple[Form, ...], folder: str) -> Hashable:
     return (FORMS_GROUP, folder, tuple(map(id, found)))
 
 
-def _paths_group_key(spec: TransitionSpec, folders: tuple[str, str]) -> Hashable:
-    return (PATHS_GROUP, folders, id(spec))
+def _paths_group_key(spec: TransitionSpec, folders: tuple[str, str], counts: float) -> Hashable:
+    return (PATHS_GROUP, folders, id(spec), repr(counts))
 
 
 def _set_group(current: Set, folder: str) -> DocumentGroup:
@@ -200,11 +202,23 @@ def _forms_group(found: tuple[Form, ...], folder: str) -> DocumentGroup:
     return DocumentGroup(key, found, (forms_doc(folder),), partial(_dump_models, found))
 
 
-def _transition_group(spec: TransitionSpec, folders: tuple[str, str]) -> DocumentGroup:
-    """Groups a transition's paths; decoding gives them the destination set's counts."""
-    encode = partial(_dump_model, spec)
-    key = _paths_group_key(spec, folders)
-    return DocumentGroup(key, (spec,), (paths_doc(folders),), encode, (repr(spec.counts),))
+def _dump_paths(spec: TransitionSpec, counts: float) -> tuple[bytes, ...]:
+    """Dumps paths with their destination set's counts, which decoding gives them back."""
+    return _dump_model(spec if is_same_float(spec.counts, counts) else spec.replace(counts=counts))
+
+
+def _transition_group(
+    spec: TransitionSpec, folders: tuple[str, str], counts: float
+) -> DocumentGroup:
+    """Groups a transition's paths, stored with the destination set's counts.
+
+    Decoding gives paths the destination set's counts whatever the document holds, so paths
+    whose own counts differ store those counts instead: the stored document is then exactly
+    the encoding of what a decode of it returns.
+    """
+    encode = partial(_dump_paths, spec, counts)
+    key = _paths_group_key(spec, folders, counts)
+    return DocumentGroup(key, (spec,), (paths_doc(folders),), encode, (repr(counts),))
 
 
 def _built(group: DocumentGroup) -> DocumentGroup:
@@ -239,10 +253,19 @@ def forms_probe(found: tuple[Form, ...], folder: str) -> GroupProbe:
     return GroupProbe(key, found, partial(_forms_group, found, folder))
 
 
-def paths_probe(spec: TransitionSpec, folders: tuple[str, str]) -> GroupProbe:
-    """Probes the paths document of one stored transition, between the two set folders."""
-    key = _paths_group_key(spec, folders)
-    return GroupProbe(key, (spec,), partial(_transition_group, spec, folders))
+def paths_probe(spec: TransitionSpec, folders: tuple[str, str], counts: float) -> GroupProbe:
+    """Probes the paths document of one stored transition, between the two set folders.
+
+    Args:
+        spec: The stored paths.
+        folders: Stored folders of the pair's two sets.
+        counts: The destination set's counts, which the stored paths carry.
+
+    Returns:
+        probe: The probe of the paths group.
+    """
+    key = _paths_group_key(spec, folders, counts)
+    return GroupProbe(key, (spec,), partial(_transition_group, spec, folders, counts))
 
 
 def _transition_probes(
@@ -251,11 +274,12 @@ def _transition_probes(
     """Probes the paths of each stored transition; named paths only."""
     if only is not None and not any(p.startswith(TRANSITIONS_PREFIX) for p in only):
         return []
+    counts = {s.id: s.counts for s in show.sets}
     probes: list[GroupProbe] = []
     for spec in show.transitions:
         folders = (keys[spec.id[0]], keys[spec.id[1]])
         if only is None or paths_doc(folders) in only:
-            probes.append(paths_probe(spec, folders))
+            probes.append(paths_probe(spec, folders, counts[spec.id[1]]))
     return probes
 
 

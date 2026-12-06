@@ -19,6 +19,8 @@ Contains:
     test_changes_from_base_list_what_show_changes_lists: compares both listings on random edits
     test_one_set_edit_is_listed_from_the_base: checks that the fast path, not the whole-show
         save, lists a one-set edit, so the property above compares two paths
+    test_regression_paths_into_a_recounted_set_are_listed_in_show_order: lists paths added
+        before a count change that re-encodes earlier stored paths, in the show's order
     test_saves_with_and_without_shortcuts_store_alike: compares two repositories' revisions,
         trees and refusals over random reloading and carried sessions
     test_every_edit_on_every_base_kind_stores_alike: compares the two repositories on each edit
@@ -236,6 +238,11 @@ def test_one_set_edit_is_listed_from_the_base() -> None:
     show = seeded_show(3, 6, 4)
     for kind in ("move", "counts", "form_edit", "paths_edit", "paths_delete"):
         assert _compare(show, [(kind, 2, 1)]), kind
+
+
+def test_regression_paths_into_a_recounted_set_are_listed_in_show_order() -> None:
+    show = seeded_show(3, 6, SWEEP_SETS)
+    assert _compare(show, [("paths_add", 0, 0), ("counts", 2, 0)])
 
 
 class _NoBases(DecodedBases):
