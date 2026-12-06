@@ -30,6 +30,7 @@ texts = st.one_of(
     st.sampled_from(LOOKALIKES),
     st.just("\ud800"),
     st.text(min_size=700, max_size=700, alphabet="0123456789"),
+    st.text(min_size=400, max_size=400, alphabet="é€"),
 )
 floats = st.one_of(
     st.floats(allow_nan=True, allow_infinity=True),
