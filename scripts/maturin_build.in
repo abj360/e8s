@@ -1,0 +1,4 @@
+# The build requirement of e8s: pyproject.toml's build-system.requires. scripts/maturin_build.txt
+# pins it with hashes for the wheels workflow's build from the sdist; regenerate it with the
+# command in its header whenever the maturin pin changes.
+maturin==1.16.0
