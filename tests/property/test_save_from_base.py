@@ -13,7 +13,9 @@ refusal must always leave them None. Random sessions on canonical, non-canonical
 stale-form bases then save through two repositories, one with the shortcuts switched off, and
 must land the same revisions, trees and refusals, whether each save reloads the show or carries
 the show loaded once from save to save; after every save, each live show a commit check may build
-on must equal a decode of its revision's tree.
+on must equal a decode of its revision's tree, the saved revision must store exactly the encoding
+of its own decode, and a save after a save must land as one revision, with no normalizing revision
+before it, even when a count change leaves paths with other counts than their destination set.
 
 Contains:
     test_changes_from_base_list_what_show_changes_lists: compares both listings on random edits
@@ -38,9 +40,11 @@ from e8s.choreo.path_models import TransitionSpec
 from e8s.core.errors import E8sError
 from e8s.core.ids import FormId, TransitionId
 from e8s.show.commit_decode import DecodedBases
+from e8s.show.document_paths import is_show_doc
 from e8s.show.documents import decode_show, encode_show
 from e8s.show.encode_cache import EncodeCache
 from e8s.show.files import show_changes
+from e8s.show.history_models import Revision
 from e8s.show.integrity import LazyBlobs, blob_digest
 from e8s.show.memory_backend import InMemoryRepository
 from e8s.show.models import Show
@@ -305,7 +309,23 @@ def _session(
         assert isinstance(tree, LazyBlobs)
         outcomes.append(("saved", saved.id, head, dict(tree.digests)))
         _require_bases_decode(repo)
+        _require_one_canonical_revision(repo, saved, outcomes)
     return outcomes
+
+
+def _require_one_canonical_revision(
+    repo: InMemoryRepository, saved: Revision, outcomes: list[Outcome]
+) -> None:
+    """Checks a save stored its own decode's encoding, in one revision after an earlier save.
+
+    A save that changes nothing returns the head it was made against and lands no revision.
+    """
+    tree = repo.documents(SHOW_ID, saved.id)
+    stored = {path: raw for path, raw in tree.items() if is_show_doc(path)}
+    assert encode_show(decode_show(tree)) == stored, saved.id
+    earlier = [outcome[1] for outcome in outcomes[:-1] if outcome[0] == "saved"]
+    if earlier and saved.id != earlier[-1]:
+        assert saved.parent == earlier[-1], saved.id
 
 
 def _require_bases_decode(repo: InMemoryRepository) -> None:
@@ -341,6 +361,7 @@ def _kept_session(
         assert isinstance(tree, LazyBlobs)
         outcomes.append(("saved", saved.id, dict(tree.digests)))
         _require_bases_decode(repo)
+        _require_one_canonical_revision(repo, saved, outcomes)
         show = edited.replace(revision=saved.id)
     return outcomes
 
