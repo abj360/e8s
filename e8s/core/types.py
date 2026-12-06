@@ -429,9 +429,14 @@ class Region(FrozenModel):
 
     @model_validator(mode="after")
     def _require_simple_ring(self) -> Self:
+        from e8s._core.geo import polygon_defect
+
         if len(set(self.exterior)) < MIN_RING_POINTS:
             raise ValueError("a region needs at least 3 distinct exterior points")
-        if not shapely.is_valid(self.to_shapely()):
+        # Shapely refused a hole of one or two points this way before checking validity.
+        if any(0 < len(hole) < MIN_RING_POINTS for hole in self.holes):
+            raise ValueError("A linearring requires at least 4 coordinates.")
+        if polygon_defect(self.exterior, self.holes) is not None:
             raise ValueError("a region must be a simple ring: no self-crossing, holes inside")
         return self
 

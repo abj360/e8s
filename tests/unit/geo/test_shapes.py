@@ -10,8 +10,10 @@ Contains:
         treating it as "right"
     test_regression_outward_offset_of_closed_curve_stays_closed: keeps the ring closed when
         offsetting a closed polyline outward
-    test_regression_arc_through_is_accurate_far_from_the_origin: recovers a 1 km radius within 1 um
-        when the arc sits 10,000 km from the origin
+    test_arc_through_far_past_the_coordinate_cap_is_refused: refuses a 1 km arc 10,000 km from
+        the origin with SchemaError, its centre past MAX_COORD_M
+    test_arc_through_is_accurate_at_the_largest_legal_distance: recovers a 1 km radius within 1 um
+        when the arc's points reach MAX_COORD_M
     test_regression_text_outline_loops_are_closed_without_repeated_start: emits glyph loops as
         closed polylines that do not repeat their start point
     test_regression_simplex_text_outline_keeps_its_geometry: keeps every simplex glyph's points,
@@ -30,7 +32,8 @@ import math
 import numpy as np
 import pytest
 
-from e8s.core.errors import E8sError, GeometryError, GlyphError, UnknownRefError
+from e8s.core.caps import MAX_COORD_M
+from e8s.core.errors import E8sError, GeometryError, GlyphError, SchemaError, UnknownRefError
 from e8s.core.util import approx_equal
 from e8s.geo.curves import CircleCurve, Polyline
 from e8s.geo.shapes import (
@@ -57,6 +60,7 @@ from e8s.geo.text import SIMPLEX
 OFFSET_M = 1.0
 CIRCLE_RADIUS_M = 2.0
 FAR_CENTER_M = 1e7
+LEGAL_FAR_CENTER_M = 999_000.0
 FAR_RADIUS_M = 1000.0
 FAR_ARC_ANGLES_DEG = (0.0, 45.0, 90.0)
 RADIUS_TOL_M = 1e-6
@@ -173,8 +177,6 @@ def test_offset_through_center_raises() -> None:
         offset(circle((0, 0), 1.0), 1.0, side="left")
 
 
-@pytest.mark.defect("UP-9.1-13")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-13")
 def test_regression_offset_honours_clockwise_circles() -> None:
     """Grows a clockwise circle when offsetting to its left, the outward side (audit 9.1)."""
     clockwise = CircleCurve(center=(0.0, 0.0), radius=CIRCLE_RADIUS_M, ccw=False)
@@ -189,25 +191,34 @@ def test_regression_offset_rejects_unknown_side() -> None:
         offset(line((0.0, 0.0), (1.0, 0.0)), OFFSET_M, "up")
 
 
-@pytest.mark.defect("UP-9.1-15")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-15")
 def test_regression_outward_offset_of_closed_curve_stays_closed() -> None:
     """Keeps the ring closed when offsetting a closed polyline outward (audit 9.1)."""
     outward = offset(rect((0.0, 0.0), SQUARE_SIDE_M, SQUARE_SIDE_M), OFFSET_M, "right")
     assert outward.closed
 
 
-@pytest.mark.defect("UP-9.1-16")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-16")
-def test_regression_arc_through_is_accurate_far_from_the_origin() -> None:
-    """Recovers a 1 km radius within 1 um when the arc sits 10,000 km from the origin."""
-    points = [
+def _far_arc(center_m: float) -> list[tuple[float, float]]:
+    return [
         (
-            FAR_CENTER_M + FAR_RADIUS_M * math.cos(math.radians(d)),
-            FAR_CENTER_M + FAR_RADIUS_M * math.sin(math.radians(d)),
+            center_m + FAR_RADIUS_M * math.cos(math.radians(d)),
+            center_m + FAR_RADIUS_M * math.sin(math.radians(d)),
         )
         for d in FAR_ARC_ANGLES_DEG
     ]
+
+
+def test_arc_through_far_past_the_coordinate_cap_is_refused() -> None:
+    """Refuses a 1 km arc 10,000 km from the origin: its centre is past MAX_COORD_M."""
+    with pytest.raises(E8sError) as refused:
+        arc_through(*_far_arc(FAR_CENTER_M))
+    assert type(refused.value) is SchemaError
+    assert refused.value.code.value == "SCHEMA"
+
+
+def test_arc_through_is_accurate_at_the_largest_legal_distance() -> None:
+    """Recovers a 1 km radius within 1 um when the arc's points reach MAX_COORD_M."""
+    points = _far_arc(LEGAL_FAR_CENTER_M)
+    assert max(max(p) for p in points) <= MAX_COORD_M
     assert abs(arc_through(*points).radius - FAR_RADIUS_M) < RADIUS_TOL_M
 
 

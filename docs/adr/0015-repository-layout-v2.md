@@ -1271,6 +1271,123 @@ than the show:
   `attrgetter` call took it to 0.89 s and 0.85 s in a trial and is left out for its small share.
   The rest of `validate_show` is about 5%.
 
+### Addendum 2026-12-06: encoding makes no comparison that returns an array
+
+The nightly storage fuzz run of 2026-12-06 (run 47650411461, main `bd52456d`) stopped
+`test_cached_documents_equal_a_fresh_encode_after_random_edits` at libFuzzer's 2,048 MB limit
+after about 4,900 inputs: RSS rose from 329 MB at 596 inputs to 1,597 MB at 4,096, about 0.36 MB
+per input. Two other targets that encode shows grew the same way:
+`test_named_documents_equal_the_whole_encode_filtered` to 1,104 MB and
+`test_repository_saves_equal_a_fresh_encode` to 1,136 MB. The crash and stateful targets stayed
+at 329 MB. The run of 2026-12-05 (`9b8e1b8d`) held every target at 339 MB.
+
+- **Cause.** Atheris replaces each `<`, `<=`, `==`, `!=`, `>` and `>=` in instrumented code with a
+  call of its native `_trace_cmp`, which returns `PyObject_RichCompare`'s new reference as a
+  pybind11 `handle`; pybind11 adds a reference to a returned handle, so every comparison result
+  stays alive. Bools are immortal, so that costs nothing for them. The 2026-12-05 line scan of
+  `dump_dumped_json` compared the encoded bytes with the newline as a numpy array, `array ==
+NEWLINE`, which returns a new array the size of the document: every dumped document longer than
+  `MAX_INT_DIGITS` bytes leaked one such array under the fuzzer, and nothing without it.
+- **Fix.** The scan calls `np.equal`, a function call atheris does not hook, so the array is freed
+  as before. The bytes, revisions and refusals are unchanged: the same ufunc runs either way.
+- **Kept that way.** Regression tests route every single comparison of the loaded `e8s.show` and
+  `e8s.core` modules through a hook that keeps each result that is not a singleton (a bool,
+  numpy's two bool scalars or NotImplemented), as atheris does. One encodes, compares through an
+  encode cache and saves a show over 12 edits; the others run the fuzz target's own check over a
+  chain of every edit it generates (moves, title, extensions, form lock, paths, sets added,
+  removed and reversed, rebuild, revert), for three seeds, with distinct and colliding identities
+  and both cache sizes. The hook must keep nothing. Before the fix it kept 202 to 485 arrays per
+  test; after it, none, and the encodings equal those of the code without the hook. Routing all
+  139 loaded `e8s` modules, `e8s.choreo` and `e8s.geo` included, over twelve such chains kept none.
+- **Bisected and measured** on macOS with atheris' own bytecode instrumentation and a pure-Python
+  stand-in for its native side that adds the same extra reference; atheris installs on Linux
+  x86_64 only, so real atheris was not run. RSS of the first target at the first and last random
+  input: `9b8e1b8d` 122 to 125 MB, #201 113 to 117 MB and #204 112 to 114 MB over 400 inputs each;
+  #205 113 to 245 MB over 400; `bd52456d` 113 to 454 MB over 1,000; the fix 113 to 116 MB over
+  1,000. Without the extra reference, `bd52456d` stays at 112 to 117 MB over 1,000. After the fix
+  no comparison anywhere in `e8s` returns anything but a bool on any of the six fuzz targets
+  (1,000, 400, 400, 400, 200 and 400 inputs). The real proof, the next nightly storage fuzz run
+  after this merges, is still pending.
+- **What would change our mind.** An atheris release that returns its comparison result without
+  the extra reference would make the rule unnecessary for the fuzz run, but the test stays: any
+  comparison hook that keeps results would hit the same array.
+
+### Addendum 2026-12-06: validation compiles with the caller's motions
+
+A stored show keeps only a custom row's motion name and parameters, so `validate_show`,
+`compile_issues` and `revalidate` reported `UNKNOWN_REF` for every registered user motion: they
+built their engine with the default motions (ADR 0027, Context fact 4). Lane P made ADR 0027's
+decision 12:
+
+- **The keyword.** `validate_show`, `validate_paths`, `compile_issues` and `revalidate` take a
+  keyword-only `motions: MotionRegistry = DEFAULT_MOTIONS`, and so do the helpers between them and
+  the engine (`whole_show_checks`, `transition_issues`, and revalidate's per-run state). Each
+  transition's engine is built once with it, as before; no registry is built, stored or hashed.
+  `validate_paths` is a top-level public name too, so the API snapshot changed for three names:
+  `validate_show`, `validate_paths` and `revalidate` (`compile_issues` is not in the snapshot).
+- **Unchanged by default.** With the default registry every report equals the test-only reference
+  of the earlier code, issue order and fields included, on the seeded shows and random edits of
+  the revalidation property, with and without custom rows. A name the registry lacks still reports
+  `UNKNOWN_REF` with the same code, place and message; its hint lists, or suggests from, the
+  registry passed. A motion that raises a non-library exception while compiling still escapes as
+  raised, since the compile loop catches only `E8sError`.
+- **Revalidation.** `revalidate(previous, before, after, motions=m)` equals
+  `validate_show(after, motions=m)`, order included, when `previous` is
+  `validate_show(before, motions=m)`; a property test checks it over random edits that add,
+  change and drop custom rows naming a registered motion, one that returns too few samples at
+  compile and an unregistered name.
+- **Proved wired.** Dropping `motions=` at any of the ten places in the chain (the engine built
+  in `compile_issues`; the calls in `validate_paths`, `transition_issues`, `whole_show_checks`
+  and `validate_show`; revalidate's per-spot recompile, its whole-transition check, its
+  full-validation fallback and both of its run builders) fails the unit tests and, separately,
+  the property test. A counting test builds one engine per transition, each holding
+  the registry passed, and no `MotionRegistry`.
+
+### Addendum 2026-12-06: the race tests cancel pytest's hang dump
+
+- **What happened.** CI run 46597968876 (windows-2022, `slow`, Python 3.14.10) lost worker gw3
+  in `test_one_winner_creating_in_place` with `Windows fatal exception: access violation`. The
+  line is printed inside the per-test hang dump that `faulthandler_timeout = 60` arms, which had
+  started on that test's eight racing threads. An earlier dump in the same session shows
+  `test_one_winner_without_hard_links` also ran past 60 s. It happened once; the rerun passed. It
+  is not reproduced locally: no Windows runner is at hand, and the slow race tests on macOS never
+  crashed.
+- **Reading.** The dump walks every thread's frames from a watchdog thread without holding the
+  GIL. The race tests run 200 trials of 8 threads that create, rename and delete files, so frames
+  are made and freed while the dump reads them. The log points at the dump, not the commit path:
+  the dump broke off mid-line in racer Thread-2793's `_check_manifest` frame, and the fatal
+  handler's own dump, which follows, shows that thread already past it, in `make_folder`; no
+  thread there is marked as the current thread, which fits a fault in the watchdog, a thread
+  that runs no Python code. A reread of `durable_io` and `durable_reads` found each descriptor
+  closed once on every path; that only supports the log, it does not rule out a fault elsewhere.
+- **Decision.** Both race tests request the `no_hang_dump` fixture, which cancels that test's
+  dump and changes nothing else. Without the dump, the tests' own bounds (a 60 s barrier, then a
+  300 s join for each of 8 racers) could run past CI's 30-minute `slow` job, which would then be
+  cancelled with no test named. So both tests also carry pytest-timeout's
+  `timeout(600, method="thread")`: its timer thread holds the GIL, then ends the process. Under
+  pytest-xdist, as CI runs these tests, only the test's name is printed, as
+  `worker 'gw0' crashed while running ...`; the stacks are printed only in a run without workers
+  (`-n 0`).
+- **The 600 s fits the job.** `nox -s slow` runs, for each of two seeds, a parallel run and then
+  a `slow and timing` run with `-n 0`. On the green windows-2022 run 47620347310 (job
+  145989824846, 1,140 s in all): setup 85 s, seed 1 parallel 395 s, seed 1 timing 139 s, seed 2
+  parallel 378 s from +624 s, seed 2 timing 131 s. Seed 2's race tests start at +718 s and +799 s,
+  so a hang is named by +1,318 s or +1,399 s, under the 1,800 s job. In the crash run the second
+  race test starts near +825 s and would be named near +1,425 s, a margin of at least 375 s. A
+  Windows race takes about 100 s. No trial count, timeout or assertion changed. Every other test
+  keeps the 60 s dump.
+- **Tested.** Throwaway pytest processes run with a 1 s dump. A test that sleeps 2.5 s writes
+  `Timeout (0:00:01)` to stderr without the fixture and nothing with it; a no-op fixture fails the
+  second check. A test whose two threads wait forever, with the fixture and a 2 s thread timeout,
+  exits non-zero within 20 s, names the test and writes no dump; without the timeout mark it hangs
+  until the 60 s subprocess bound fails it. Two more tests fail if either race test drops the
+  fixture or the timeout mark. Locally, both race tests run under a 1 s dump with no dump written
+  (8.0 s and 4.7 s). Under pytest-xdist, a hung test with the mark is reported as
+  `worker 'gw0' crashed while running 'test_hang.py::test_racers_hang'`.
+- **What would change our mind.** A crash in a race test with the fixture in place, or an access
+  violation outside any dump, points back at the commit path or the interpreter, and is
+  investigated there.
+
 ### Addendum 2026-12-06: each descriptor a stored read opens is closed exactly once
 
 `opened_capped` closed its descriptor in an `except BaseException` that also covered `os.fdopen`.

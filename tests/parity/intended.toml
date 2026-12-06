@@ -1120,6 +1120,74 @@ error = "GeometryError"
 code = "GEOMETRY"
 
 [[case]]
+name = "geo.region_non_finite"
+reason = """\
+  region() refuses an outline with a NaN coordinate with SchemaError at the core boundary, \
+  as every core function refuses NaN; v0.4.0 built the polygon and raised GeometryError \
+  'Invalid Coordinate[nan 0]'. An infinite coordinate still raises v0.4.0's GeometryError and \
+  message"""
+[case.expect]
+nan = "SchemaError:SCHEMA"
+inf = "GeometryError:GEOMETRY"
+nan_and_crossing = "SchemaError:SCHEMA"
+
+[[case]]
+name = "geo.region_orientation_overflow"
+reason = """\
+  region() and Region decide validity with exact orientations. v0.4.0 asked GEOS, whose \
+  double-double orientations overflow for coordinates past about 1e154 m and round when one \
+  orientation mixes coordinates more than about 32 orders of magnitude apart: it refused these \
+  valid triangles and this spike as self-intersecting and accepted this crossing outline. Where \
+  GEOS finds nothing wrong, the GeometryError message is the core's name of the defect, \
+  'Self-intersection', with no location. Exactly collinear and exactly-on-an-edge inputs at \
+  ordinary magnitudes are recorded in geo.region_exact_degenerate_inputs. Near underflow \
+  (sides about 1e-154 m) the core and GEOS also differ: of 60,000 seeded triangles, 629 that \
+  GEOS refused are accepted and 28 that it accepted are refused"""
+expect = { verdicts = ["ok", "ok", "ok", "ok", "ok", "GeometryError:GEOMETRY"] }
+
+[[case]]
+name = "geo.region_validity_step_cap"
+reason = """\
+  checking an outline's validity spends at most MAX_VALIDITY_STEPS = 268,435,456 box tests \
+  and segment pairs, so input built to need quadratic work ends in about 3 s with \
+  GeometryError instead of running unbounded: this random star of 80,000 spikes, whose \
+  spikes' boxes all overlap near its centre, is refused; v0.4.0 accepted it after about 7 s \
+  in GEOS. Regular polygons, crenellations, combs and spirals spend 0.3 to 14 steps per \
+  point, a random star of 8,000 spikes about 720"""
+expect = { refused = ["GeometryError:GEOMETRY", 268435456] }
+
+[[case]]
+name = "geo.region_exact_degenerate_inputs"
+reason = """\
+  validity and point location are exact. GEOS's double-double orientation misjudges inputs \
+  that are exactly collinear or exactly on an edge whenever the coordinate differences need \
+  more than 53 bits, which ordinary millimetre values do: the triangle (40.129, 32.756), \
+  (-23.677, -43.527), (24.1775, 13.68525) has a determinant of exactly 0, and v0.4.0 accepted \
+  it in region() and Region, while the core refuses it (GeometryError 'Self-intersection', \
+  SchemaError); the point (0.09975, -1.86775) lies exactly on the closing edge of this \
+  quadrilateral, and GEOS covers called it outside, while the core puts it on the boundary. \
+  No public e8s function locates points yet; the parity case asks Shapely and the core"""
+
+[case.expect]
+region = "GeometryError:GEOMETRY"
+model = "SchemaError:SCHEMA"
+location = [0]
+
+[[case]]
+name = "geo.region_overflow_warnings"
+reason = """\
+  region() raises no RuntimeWarning on outlines whose orientation products overflow doubles: \
+  the core decides them exactly, and GEOS's explain_validity, which still words a refusal, runs \
+  with floating-point warnings off. v0.4.0 warned 'overflow encountered in is_valid_reason' and \
+  'invalid value encountered in is_valid_reason' when refusing the third outline, which the \
+  core accepts; the fourth, which the core refuses, raises GeometryError without a warning"""
+
+[case.expect]
+outcomes = ["ok", "ok", "ok", "GeometryError:GEOMETRY"]
+warnings = [[], [], [], []]
+
+
+[[case]]
 name = "time.clock_ramp_round_trips_on_10000_seeded_timelines"
 reason = """\
   the count round trip through a ramp is ill-conditioned: a 1-ulp libm difference in the \
@@ -1368,3 +1436,13 @@ reason = """\
   is positive zero; v0.4.0 kept whichever zero np.unique's sort put first, so its sign depended \
   on the number, order and platform of the costs (either sign occurs for mixed zeros)"""
 expect = { thresholds = ["0.0", "0.0", "0.0", "0.0", "0.0", "0.0"] }
+
+[[case]]
+name = "geo.region_model_step_cap"
+reason = """\
+  the validity step cap (MAX_VALIDITY_STEPS = 268,435,456) also bounds Region: 6,000 \
+  concentric C-shaped holes, each one's box holding the boxes of all smaller ones, pair every \
+  hole with every larger one, so the Region is refused with GeometryError after about 1 s; \
+  v0.4.0 accepted it after about 3 s in GEOS, which is quadratic there too (3,000 such holes: \
+  0.73 s in the core, 0.79 s in v0.4.0)"""
+expect = { refused = ["GeometryError:GEOMETRY", 268435456] }

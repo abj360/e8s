@@ -1,6 +1,10 @@
 """
 regions.py --- areas on the stage plane: building them from outlines and combining them
 
+The core decides whether an outline is a valid polygon, exactly and as `shapely.is_valid`
+decides it. Shapely still holds the polygons these functions return, explains why an outline
+is refused, and grows and combines areas.
+
 Contains:
     Area: names a Shapely Polygon or MultiPolygon
     region(): builds a valid polygon from a closed curve or points
@@ -10,15 +14,18 @@ Contains:
     intersection(): keeps the overlap of two areas
 """
 
+import numpy as np
 import shapely
 import shapely.validation
 
+from e8s._core.geo import polygon_defect
 from e8s.core.errors import GeometryError
 from e8s.core.util import as_points
 from e8s.geo.curve_base import Curve
 
 REGION_TOL = 0.001
 MIN_RING_POINTS = 3
+GEOS_VALID = "Valid Geometry"
 
 type Area = shapely.Polygon | shapely.MultiPolygon
 
@@ -36,10 +43,15 @@ def region(outline: Curve | object) -> shapely.Polygon:
             hint="pass a closed curve or three or more points",
             context={"points": len(pts)},
         )
+    defect = polygon_defect(pts)
     polygon = shapely.Polygon(pts)
-    if not polygon.is_valid:
-        reason = shapely.validation.explain_validity(polygon)
-        raise GeometryError(reason, hint="remove crossing edges from the outline")
+    if defect is not None:
+        # GEOS words the refusal with the place it found; where its rounded arithmetic
+        # overflows and finds nothing wrong, the core's name of the defect stands.
+        with np.errstate(over="ignore", invalid="ignore"):
+            reason = shapely.validation.explain_validity(polygon)
+        message = defect if reason == GEOS_VALID else reason
+        raise GeometryError(message, hint="remove crossing edges from the outline")
     return polygon
 
 
