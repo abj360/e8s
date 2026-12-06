@@ -53,6 +53,20 @@ Contains:
     polygon_area(): returns a polygon's area: its shell's less its holes'
     ring_signed_area(): returns a ring's area, positive when it runs counter-clockwise
     locate_points(): tells where each point lies against a polygon: 1 inside, 0 on, -1 outside
+    along_stations(): returns the arc lengths of n spots spaced evenly along a curve
+    interval_stations(): returns the arc lengths of spots a fixed interval apart
+    gap_stations(): returns the arc lengths of spots spaced evenly with extra room
+    block_points(): returns the points of a block, front row first
+    ring_points(): returns points spaced evenly around a circle
+    require_lattice_size(): refuses a fill whose lattice would pass MAX_POINTS
+    fill_points(): returns the lattice points inside an area
+    nearest_points(): picks the points nearest an anchor
+    require_sample_bound(): refuses a scatter whose sample bound would pass MAX_POINTS
+    bridson_samples(): samples an area by Bridson's method from its seeds
+    farthest_points(): picks well-spread candidates by greedy farthest-point selection
+    random_points(): picks distinct candidates with a seeded draw
+    FIT_EPS, HEX_ROW_FACTOR, BRIDSON_ATTEMPTS: the fit tolerance, hex row step and Bridson
+        attempts of spacing and scatter
     MAX_VALIDITY_STEPS: bounds the box tests and segment pairs one validity check may spend
 """
 
@@ -72,12 +86,15 @@ __all__ = [
     "ADVANCE",
     "ARC_FIT_TOL",
     "BREAK_MERGE_TOL_M",
+    "BRIDSON_ATTEMPTS",
     "DERIVATIVE_STEP",
     "FALLBACK_TOL",
+    "FIT_EPS",
     "FONTS",
     "GLYPH_HEIGHT",
     "GLYPH_WIDTH",
     "GOLDEN",
+    "HEX_ROW_FACTOR",
     "INITIAL_SPLITS",
     "KNOT_FLOOR",
     "MAX_BEZIER_DEGREE",
@@ -104,7 +121,10 @@ __all__ = [
     "SVG_SAMPLES_PER_PIECE",
     "TABLE_SAMPLES",
     "align_points",
+    "along_stations",
     "blend_points",
+    "block_points",
+    "bridson_samples",
     "check_font_strokes",
     "compose_rows",
     "curve_breaks",
@@ -116,18 +136,27 @@ __all__ = [
     "curve_tangent_at",
     "curve_to_polyline",
     "distribute_points",
+    "farthest_points",
+    "fill_points",
+    "gap_stations",
     "glyph_strokes",
+    "interval_stations",
     "is_similarity",
     "lay_out_strokes",
     "linear_det",
     "locate_points",
     "map_ring",
     "mirror_matrix",
+    "nearest_points",
     "pick",
     "polygon_area",
     "polygon_defect",
     "push_radially",
+    "random_points",
+    "require_lattice_size",
+    "require_sample_bound",
     "respace_points",
+    "ring_points",
     "ring_signed_area",
     "rotation_matrix",
     "round_frame",
@@ -173,6 +202,9 @@ SIMILARITY_TOL: float
 FALLBACK_TOL: float
 MOVE_TOL: float
 SNAP_EPS: float
+FIT_EPS: float
+HEX_ROW_FACTOR: float
+BRIDSON_ATTEMPTS: int
 GLYPH_WIDTH: float
 GLYPH_HEIGHT: float
 ADVANCE: float
@@ -247,3 +279,49 @@ def locate_points(
 ) -> npt.NDArray[np.int8]: ...
 
 MAX_VALIDITY_STEPS: int
+
+def along_stations(
+    length: float,
+    closed: bool,
+    n: int,
+    start: float,
+    end: float | None,
+    endpoints: bool,
+) -> npt.NDArray[np.float64]: ...
+def interval_stations(
+    length: float, interval: float, start: float, count: int, share: float
+) -> npt.NDArray[np.float64]: ...
+def gap_stations(length: float, extra: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]: ...
+def block_points(
+    origin: Point,
+    rows: int,
+    cols: int,
+    interval: float,
+    facing: Degrees,
+    depth_share: float,
+    width_share: float,
+) -> Points: ...
+def ring_points(center: Point, radius: float, count: int, start_deg: Degrees) -> Points: ...
+def require_lattice_size(
+    bounds: tuple[float, float, float, float], interval: float, pattern: str
+) -> None: ...
+def fill_points(
+    rings: Sequence[Points],
+    bounds: tuple[float, float, float, float],
+    origin: Point,
+    interval: float,
+    pattern: str,
+    angle_deg: Degrees,
+    limit: int | None,
+) -> Points: ...
+def nearest_points(points: Points, anchor: Point, n: int) -> Points: ...
+def require_sample_bound(bounds: tuple[float, float, float, float], min_gap: float) -> None: ...
+def bridson_samples(
+    rings: Sequence[Points],
+    bounds: tuple[float, float, float, float],
+    seeds: Sequence[Point],
+    min_gap: float,
+    seed: int,
+) -> Points: ...
+def farthest_points(candidates: Points, n: int) -> Points: ...
+def random_points(candidates: Points, n: int, seed: int) -> Points: ...

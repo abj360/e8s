@@ -46,7 +46,8 @@ Contains:
     CASES: the geo area's cases, with geo_text.py's TEXT_CASES, geo_transforms.py's
         TRANSFORM_CASES, geo_allocations.py's ALLOCATION_CASES, geo_regions.py's
         REGION_CASES, geo_region_shapes.py's REGION_SHAPE_CASES, geo_region_exact.py's
-        EXACT_CASES, geo_shapes.py's SHAPE_CASES and geo_spacing.py's SPACING_CASES
+        EXACT_CASES, geo_shapes.py's SHAPE_CASES, geo_spacing.py's SPACING_CASES and
+        geo_spacing_inputs.py's INPUT_CASES
 """
 
 import math
@@ -64,6 +65,7 @@ from tests.parity.geo_region_shapes import REGION_SHAPE_CASES
 from tests.parity.geo_regions import REGION_CASES
 from tests.parity.geo_shapes import SHAPE_CASES
 from tests.parity.geo_spacing import SPACING_CASES
+from tests.parity.geo_spacing_inputs import INPUT_CASES
 from tests.parity.geo_text import TEXT_CASES
 from tests.parity.geo_transforms import TRANSFORM_CASES
 
@@ -662,4 +664,5 @@ CASES = (
     *EXACT_CASES,
     *SHAPE_CASES,
     *SPACING_CASES,
+    *INPUT_CASES,
 )

@@ -1,6 +1,12 @@
 """
 spacing.py --- places spots evenly along curves, inside areas, in blocks, rings and scatters
 
+The compiled core computes the arc lengths, lattices, blocks, rings, Bridson samples and picks,
+with the same seeds and draw order as numpy's generator. This module checks the caller's numbers
+and words their errors, measures curves through the Curve protocol, keeps the exact integer
+arithmetic of apportion, and asks Shapely for what stays on GEOS: an area's centroid, its
+representative points, its margin and the fit tolerance a fill grows it by.
+
 Contains:
     apportion(): shares n spots across curves by length, above per-curve minimums
     space_along(): spaces n spots evenly by arc length
@@ -16,31 +22,42 @@ Contains:
 """
 
 import math
+import operator
+import sys
 from collections.abc import Sequence
 from numbers import Integral
-from typing import Literal
+from typing import Literal, SupportsIndex
 
 import numpy as np
 import shapely
 import shapely.affinity
 from shapely.errors import GEOSException
-from shapely.prepared import prep
 
+from e8s._core.geo import BRIDSON_ATTEMPTS as BRIDSON_ATTEMPTS
+from e8s._core.geo import FIT_EPS as FIT_EPS
+from e8s._core.geo import HEX_ROW_FACTOR as HEX_ROW_FACTOR
+from e8s._core.geo import (
+    along_stations,
+    block_points,
+    bridson_samples,
+    farthest_points,
+    fill_points,
+    gap_stations,
+    interval_stations,
+    nearest_points,
+    random_points,
+    require_lattice_size,
+    require_sample_bound,
+    ring_points,
+)
 from e8s.core.caps import MAX_POINTS, require_size
 from e8s.core.error_codes import ErrorCode
 from e8s.core.errors import SpacingError, bounded_repr
 from e8s.core.types import Degrees, Meters, Point, Points
-from e8s.core.units import facing_vector
 from e8s.core.util import as_points, seeded_rng
 from e8s.geo.checks import pick, require_finite_as
 from e8s.geo.curve_base import Curve
 from e8s.geo.regions import Area
-
-BRIDSON_ATTEMPTS = 30
-HEX_ROW_FACTOR = math.sqrt(3) / 2
-FIT_EPS = 1e-9
-LATTICE_ROW_PAD = 5
-LATTICE_COL_PAD = 7
 
 INTERVAL_ALIGN_SHARE = {"start": 0.0, "end": 1.0, "center": 0.5}
 BLOCK_ANCHORS = {
@@ -52,21 +69,13 @@ BLOCK_ANCHORS = {
     "back-center": ("back", "center"),
     "back-right": ("back", "right"),
 }
+BLOCK_DEPTH_SHARE = {"front": 0.0, "center": 0.5, "back": 1.0}
+BLOCK_WIDTH_SHARE = {"left": 0.0, "center": 0.5, "right": 1.0}
 
 type FillPattern = Literal["grid", "offset", "hex"]
 type BlockAnchor = Literal[
     "center", "front-left", "front-center", "front-right", "back-left", "back-center", "back-right"
 ]
-
-
-def _require_points(estimate: float, what: str) -> None:
-    if not math.isfinite(estimate):
-        raise SpacingError(
-            f"{what} count is not finite",
-            hint="use a larger gap or a finite area",
-            context={"what": what},
-        )
-    require_size(math.ceil(estimate), MAX_POINTS, what=what, error=SpacingError)
 
 
 def _require_count(n: int) -> None:
@@ -89,15 +98,9 @@ def space_along(
     """
     _require_count(n)
     require_size(n, MAX_POINTS, what="spots", error=SpacingError)
-    stop = curve.length() if end is None else end
-    if n == 1:
-        return curve.point_at(np.array([(start + stop) / 2]))
-    full_loop = curve.closed and math.isclose(stop - start, curve.length())
-    if not endpoints:
-        step = (stop - start) / n
-        return curve.point_at(start + step * (np.arange(n) + 0.5))
-    divisions = n if full_loop else n - 1
-    return curve.point_at(start + (stop - start) * np.arange(n) / divisions)
+    length, closed = curve.length(), bool(curve.closed)
+    stations = along_stations(length, closed, operator.index(n), start, end, bool(endpoints))
+    return curve.point_at(stations)
 
 
 def space_by_interval(
@@ -113,16 +116,17 @@ def space_by_interval(
     >>> len(space_by_interval(line((0, 0), (9, 0)), 3.0))
     4
     """
-    require_finite_as(SpacingError, interval, name="interval", low=0.0, low_open=True)
-    require_finite_as(SpacingError, start, name="start")
-    available = curve.length() - start
-    if not math.isfinite(available / interval):
+    step = require_finite_as(SpacingError, interval, name="interval", low=0.0, low_open=True)
+    first = require_finite_as(SpacingError, start, name="start")
+    length = curve.length()
+    available = length - first
+    if not math.isfinite(available / step):
         raise SpacingError(
             f"interval {interval} m is too small for {available:.2f} m",
             hint="use a larger interval",
             context={"interval": interval},
         )
-    max_fit = math.floor(available / interval + FIT_EPS) + 1
+    max_fit = math.floor(available / step + FIT_EPS) + 1
     count = max_fit if n is None else n
     if count > max_fit:
         raise SpacingError(
@@ -132,9 +136,31 @@ def space_by_interval(
         )
     _require_count(count)
     require_size(count, MAX_POINTS, what="spots", error=SpacingError)
-    spare = available - (count - 1) * interval
-    shift = spare * pick("align", align, INTERVAL_ALIGN_SHARE)
-    return curve.point_at(start + shift + interval * np.arange(count))
+    share = pick("align", align, INTERVAL_ALIGN_SHARE)
+    stations = interval_stations(length, step, first, operator.index(count), share)
+    return curve.point_at(stations)
+
+
+def _count(value: object, name: str) -> int:
+    """Reads a count as Python reads an index: ints, numpy ints, bools and 0-d integer arrays.
+
+    A count past the largest allocation size is capped there, so the core raises MemoryError.
+    """
+    try:
+        count = operator.index(value) if isinstance(value, SupportsIndex) else None
+    except TypeError:
+        count = None
+    if count is None:
+        raise SpacingError(
+            f"{name} must be a whole number",
+            hint=f"pass {name} as an int",
+            context={"name": name, "value": bounded_repr(value)},
+        )
+    if count < 0:
+        raise SpacingError(
+            f"{name} must be >= 0", hint=f"pass {name} >= 0", context={"name": name, "value": count}
+        )
+    return min(count, sys.maxsize)
 
 
 def _require_whole(value: object, name: str) -> int:
@@ -257,53 +283,8 @@ def space_with_gaps(curve: Curve, n: int, gaps: Sequence[tuple[int, Meters]]) ->
         if not 0 <= index < n - 1:
             raise SpacingError(f"gap index {index} out of range", hint=f"use 0..{n - 2}")
         extra[index] += meters
-    step = (curve.length() - extra.sum()) / max(n - 1, 1)
-    if step < 0:
-        raise SpacingError("gaps exceed the curve length", hint="shrink the gaps")
-    stations = np.concatenate([[0.0], np.cumsum(step + extra)])
+    stations = gap_stations(curve.length(), extra)
     return curve.point_at(stations)
-
-
-def _lattice_estimate(bounds: tuple[float, ...], interval: Meters, pattern: FillPattern) -> float:
-    minx, miny, maxx, maxy = bounds
-    row_step = interval * HEX_ROW_FACTOR if pattern == "hex" else interval
-    rows = maxy / row_step - miny / row_step + LATTICE_ROW_PAD
-    cols = maxx / interval - minx / interval + LATTICE_COL_PAD
-    return rows * cols
-
-
-def _require_lattice_size(
-    bounds: tuple[float, ...], interval: Meters, pattern: FillPattern
-) -> None:
-    _require_points(_lattice_estimate(bounds, interval, pattern), "lattice points")
-
-
-def _lattice_axes(
-    bounds: tuple[float, ...], interval: Meters, pattern: FillPattern
-) -> tuple[Meters, range, range]:
-    minx, miny, maxx, maxy = bounds
-    row_step = interval * HEX_ROW_FACTOR if pattern == "hex" else interval
-    rows = range(math.floor(miny / row_step) - 1, math.ceil(maxy / row_step) + 2)
-    cols = range(math.floor(minx / interval) - 2, math.ceil(maxx / interval) + 3)
-    return row_step, rows, cols
-
-
-def _lattice(bounds: tuple[float, ...], interval: Meters, pattern: FillPattern) -> Points:
-    row_step, row_range, col_range = _lattice_axes(bounds, interval, pattern)
-    rows, cols = np.fromiter(row_range, dtype=float), np.fromiter(col_range, dtype=float)
-    pts = []
-    for r in rows:
-        shift = interval / 2 if pattern != "grid" and r % 2 else 0.0
-        pts.append(np.stack([cols * interval + shift, np.full(len(cols), r * row_step)], axis=1))
-    return np.vstack(pts)
-
-
-def _rotate_about(pts: Points, about: Point, degrees: Degrees) -> Points:
-    rad = math.radians(degrees)
-    c, s = math.cos(rad), math.sin(rad)
-    local = pts - np.asarray(about)
-    result: Points = local @ np.array([[c, s], [-s, c]]) + np.asarray(about)
-    return result
 
 
 def _shrink(area: Area, margin: Meters) -> Area:
@@ -332,22 +313,33 @@ def _centroid_of(area: Area) -> Point:
     return (centroid.x, centroid.y)
 
 
-def _inside(lattice: Points, area: Area, limit: int | None) -> Points:
-    """Keeps the lattice points inside an area, refusing more than `limit` once it passes."""
-    inside = prep(area.buffer(FIT_EPS))
-    kept: list[Points] = []
-    for point in lattice:
-        if not inside.contains(shapely.Point(point)):
-            continue
-        kept.append(point)
-        if limit is not None and len(kept) > limit:
-            raise SpacingError(
-                f"more than {limit} spots fit in the area",
-                hint="use a larger interval or a smaller area, or make room for more spots",
-                context={"limit": limit},
-                code=ErrorCode.TOO_MANY_SPOTS,
-            )
-    return np.array(kept).reshape(-1, 2)
+def _polygons(area: object) -> list[shapely.Polygon]:
+    """Returns the non-empty polygons of an area, collections walked without recursion."""
+    found: list[shapely.Polygon] = []
+    pending = [area]
+    while pending:
+        part = pending.pop()
+        if isinstance(part, shapely.Polygon):
+            found.extend([] if part.is_empty else [part])
+        elif isinstance(part, shapely.MultiPolygon | shapely.GeometryCollection):
+            pending.extend(reversed(part.geoms))
+    return found
+
+
+def _rings(area: object) -> list[Points]:
+    """Returns every shell and hole of an area's polygons as (N, 2) coordinates."""
+    return [
+        shapely.get_coordinates(ring)
+        for polygon in _polygons(area)
+        for ring in (polygon.exterior, *polygon.interiors)
+    ]
+
+
+def _pattern_name(pattern: object) -> str:
+    """Names the lattice of a pattern as fill reads it: any pattern but grid and hex offsets."""
+    if pattern == "hex":
+        return "hex"
+    return "grid" if pattern == "grid" else "offset"
 
 
 def fill(
@@ -363,17 +355,17 @@ def fill(
 ) -> Points:
     """Fills an area with lattice spots `interval` apart, one lattice point on `anchor`.
 
-    With n, keeps the n spots closest to the anchor (ties broken by position order). With
-    limit, raises SpacingError TOO_MANY_SPOTS as soon as more than `limit` spots fit, before
-    the rest of the lattice is tested, so a caller with room for only a few spots never pays
-    for a fine lattice.
+    With n, keeps the n spots closest to the anchor (ties broken by position order); n must
+    be a whole number. With limit, raises SpacingError TOO_MANY_SPOTS as soon as more than
+    `limit` spots fit, before the rest of the lattice is tested, so a caller with room for only
+    a few spots never pays for a fine lattice.
 
     >>> from e8s.geo.regions import region
     >>> len(fill(region([(0, 0), (2, 0), (2, 2), (0, 2)]), 1.0, anchor=(0, 0)))
     9
     """
-    require_finite_as(SpacingError, interval, name="interval", low=0.0, low_open=True)
-    require_finite_as(SpacingError, angle_deg, name="angle_deg")
+    step = require_finite_as(SpacingError, interval, name="interval", low=0.0, low_open=True)
+    angle = require_finite_as(SpacingError, angle_deg, name="angle_deg")
     require_finite_as(SpacingError, margin, name="margin")
     if anchor is not None:
         require_finite_as(SpacingError, anchor[0], name="anchor.x")
@@ -381,22 +373,24 @@ def fill(
     usable = _shrink(area, margin)
     origin = anchor or _centroid_of(usable)
     local_area = shapely.affinity.rotate(usable, -angle_deg, origin=origin)
-    minx, miny, maxx, maxy = local_area.bounds
+    bounds = local_area.bounds
+    minx, miny, maxx, maxy = bounds
     shifted = (minx - origin[0], miny - origin[1], maxx - origin[0], maxy - origin[1])
-    _require_lattice_size(shifted, interval, pattern)
-    lattice = _lattice(shifted, interval, pattern) + np.asarray(origin)
-    kept = _inside(lattice, local_area, None if limit is None else _require_whole(limit, "limit"))
-    pts = _rotate_about(kept, origin, angle_deg)
+    name = _pattern_name(pattern)
+    require_lattice_size(shifted, step, name)
+    room = None if limit is None else min(_require_whole(limit, "limit"), sys.maxsize)
+    inside = _rings(local_area.buffer(FIT_EPS))
+    pts = fill_points(inside, bounds, origin, step, name, angle, room)
     if n is None:
         return pts
-    if n > len(pts):
+    count = _count(n, "n")
+    if count > len(pts):
         raise SpacingError(
             f"only {len(pts)} spots fit",
             hint="lower n or the interval",
             context={"max_fit": len(pts)},
         )
-    order = np.lexsort((pts[:, 0], pts[:, 1], np.linalg.norm(pts - np.asarray(origin), axis=1)))
-    return pts[np.sort(order[:n])]
+    return nearest_points(pts, origin, count)
 
 
 def block(
@@ -410,7 +404,7 @@ def block(
     """Builds a rows x cols block, front row first, columns left to right.
 
     "Front" is the facing direction; left and right are as the audience sees a block
-    facing 0°, and the whole frame turns with `facing`.
+    facing 0°, and the whole frame turns with `facing`. Rows and columns are whole numbers.
 
     >>> block((0, 0), 1, 2, 1.0, anchor="front-left").tolist()
     [[0.0, 0.0], [1.0, 0.0]]
@@ -421,18 +415,12 @@ def block(
             hint="fix the block",
             context={"rows": rows, "cols": cols},
         )
-    require_finite_as(SpacingError, interval, name="interval", low=0.0, low_open=True)
-    require_finite_as(SpacingError, facing, name="facing")
+    row_count, col_count = _count(rows, "rows"), _count(cols, "cols")
+    step = require_finite_as(SpacingError, interval, name="interval", low=0.0, low_open=True)
+    turn = require_finite_as(SpacingError, facing, name="facing")
     edge, side = pick("block anchor", anchor, BLOCK_ANCHORS)
-    front = np.asarray(facing_vector(facing))
-    lateral = np.array([-front[1], front[0]])
-    r, c = np.divmod(np.arange(rows * cols), cols)
-    depth_extent, width_extent = (rows - 1) * interval, (cols - 1) * interval
-    back_off = {"front": 0.0, "center": depth_extent / 2, "back": depth_extent}
-    side_off = {"left": 0.0, "center": width_extent / 2, "right": width_extent}
-    lateral_pos = c * interval - side_off[side]
-    back_pos = r * interval - back_off[edge]
-    return np.asarray(origin) + np.outer(lateral_pos, lateral) - np.outer(back_pos, front)
+    depth, width = BLOCK_DEPTH_SHARE[edge], BLOCK_WIDTH_SHARE[side]
+    return block_points(origin, row_count, col_count, step, turn, depth, width)
 
 
 def ranks_and_files(points: Points, rows: int, cols: int) -> list[list[int]]:
@@ -454,77 +442,29 @@ def concentric(
 ) -> list[Points]:
     """Spaces counts[i] spots evenly around the ring of radii[i], counter-clockwise.
 
+    Counts are whole numbers.
+
     >>> [len(r) for r in concentric((0, 0), [1.0, 2.0], [3, 6])]
     [3, 6]
     """
     rings = []
-    for radius, count in zip(radii, counts, strict=True):
+    for i, (radius, count) in enumerate(zip(radii, counts, strict=True)):
         _require_count(count)
-        theta = np.radians(start_deg + 360.0 * np.arange(count) / count)
-        rings.append(
-            np.stack([center[0] + radius * np.cos(theta), center[1] + radius * np.sin(theta)], 1)
-        )
+        spots = _count(count, f"counts[{i}]")
+        rings.append(ring_points(center, radius, spots, start_deg))
     return rings
 
 
-class _PoissonGrid:
-    """Tracks accepted Poisson-disk samples in a background grid for O(1) gap checks."""
-
-    def __init__(self, area: Area, min_gap: Meters) -> None:
-        self.inside = prep(area)
-        self.minx, self.miny, self.maxx, self.maxy = area.bounds
-        self.min_gap = min_gap
-        self.cell = min_gap / math.sqrt(2)
-        self.cells: dict[tuple[int, int], Point] = {}
-
-    def _key(self, p: Point) -> tuple[int, int]:
-        return int((p[0] - self.minx) // self.cell), int((p[1] - self.miny) // self.cell)
-
-    def fits(self, p: Point) -> bool:
-        in_box = self.minx <= p[0] <= self.maxx and self.miny <= p[1] <= self.maxy
-        if not in_box or not self.inside.contains(shapely.Point(p)):
-            return False
-        kx, ky = self._key(p)
-        near = (self.cells.get((kx + i, ky + j)) for i in range(-2, 3) for j in range(-2, 3))
-        return all(q is None or math.dist(p, q) >= self.min_gap for q in near)
-
-    def add(self, p: Point) -> None:
-        self.cells[self._key(p)] = p
+def _validated_seed(seed: int) -> int:
+    """Checks a seed as seeded_rng does, so the core draws numpy's stream for it."""
+    seeded_rng(seed)
+    return int(seed)
 
 
-def _bridson(area: Area, min_gap: Meters, seed: int) -> Points:
-    rng = seeded_rng(seed)
-    grid = _PoissonGrid(area, min_gap)
-    seed_point = area.representative_point()
-    first = (seed_point.x, seed_point.y)
-    grid.add(first)
-    accepted, active = [first], [first]
-    while active:
-        index = int(rng.integers(len(active)))
-        base = active[index]
-        for _ in range(BRIDSON_ATTEMPTS):
-            radius, theta = min_gap * (1 + rng.random()), 2 * math.pi * rng.random()
-            p = (base[0] + radius * math.cos(theta), base[1] + radius * math.sin(theta))
-            if grid.fits(p):
-                grid.add(p)
-                accepted.append(p)
-                active.append(p)
-                break
-        else:
-            active.pop(index)
-    return np.asarray(accepted, dtype=float)
-
-
-def _poisson_sample_bound(area: Area, min_gap: Meters) -> float:
-    minx, miny, maxx, maxy = area.bounds
-    cell = min_gap / math.sqrt(2)
-    return _axis_cells((maxx - minx) / cell) * _axis_cells((maxy - miny) / cell)
-
-
-def _axis_cells(extent_in_cells: float) -> float:
-    if not math.isfinite(extent_in_cells):
-        return extent_in_cells
-    return math.floor(extent_in_cells) + 1.0
+def _seed_points(area: Area) -> list[Point]:
+    """Returns where Bridson starts: the area's representative point."""
+    point = area.representative_point()
+    return [(point.x, point.y)]
 
 
 def scatter(area: Area, n: int, min_gap: Meters, seed: int = 0) -> Points:
@@ -540,17 +480,19 @@ def scatter(area: Area, n: int, min_gap: Meters, seed: int = 0) -> Points:
     5
     """
     _require_count(n)
-    require_finite_as(SpacingError, min_gap, name="min_gap", low=0.0, low_open=True)
+    gap = require_finite_as(SpacingError, min_gap, name="min_gap", low=0.0, low_open=True)
     require_size(n, MAX_POINTS, what="spots", error=SpacingError)
-    _require_points(_poisson_sample_bound(area, min_gap), "samples")
-    candidates = _bridson(area, min_gap, seed)
+    bounds = area.bounds
+    require_sample_bound(bounds, gap)
+    stream = _validated_seed(seed)
+    candidates = bridson_samples(_rings(area), bounds, _seed_points(area), gap, stream)
     if n > len(candidates):
         raise SpacingError(
             f"only {len(candidates)} spots fit at gap {min_gap} m",
             hint="lower n or min_gap",
             context={"max_fit": len(candidates)},
         )
-    return distribute_on_points(candidates, n)
+    return farthest_points(candidates, operator.index(n))
 
 
 def distribute_on_points(
@@ -559,23 +501,18 @@ def distribute_on_points(
     """Picks n well-spread candidates: greedy farthest-point, or a seeded random draw.
 
     Farthest-point starts from the candidate farthest from the centroid (first index on
-    ties), so the result is deterministic.
+    ties), so the result is deterministic. n is a whole number.
 
     >>> distribute_on_points([(0, 0), (1, 0), (9, 0)], 2).tolist()
     [[0.0, 0.0], [9.0, 0.0]]
     """
     pts = as_points(candidates)
     _require_count(n)
-    if n > len(pts):
+    count = _count(n, "n")
+    if count > len(pts):
         raise SpacingError(
             f"only {len(pts)} candidates", hint="lower n", context={"max_fit": len(pts)}
         )
     if method == "random":
-        return pts[np.sort(seeded_rng(seed).choice(len(pts), size=n, replace=False))]
-    chosen = [int(np.argmax(np.linalg.norm(pts - pts.mean(axis=0), axis=1)))]
-    nearest = np.linalg.norm(pts - pts[chosen[0]], axis=1)
-    while len(chosen) < n:
-        chosen.append(int(np.argmax(nearest)))
-        nearest = np.minimum(nearest, np.linalg.norm(pts - pts[chosen[-1]], axis=1))
-    picked: Points = pts[np.sort(chosen)]
-    return picked
+        return random_points(pts, count, _validated_seed(seed))
+    return farthest_points(pts, count)

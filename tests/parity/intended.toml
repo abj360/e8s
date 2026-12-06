@@ -1446,3 +1446,174 @@ reason = """\
   v0.4.0 accepted it after about 3 s in GEOS, which is quadratic there too (3,000 such holes: \
   0.73 s in the core, 0.79 s in v0.4.0)"""
 expect = { refused = ["GeometryError:GEOMETRY", 268435456] }
+
+[[case]]
+name = "geo.spacing_count_types"
+reason = """\
+  fill's n, block's rows and cols, concentric's counts and distribute_on_points's n are \
+  read as Python reads an index (ints, numpy ints, bools, 0-d integer arrays): any other number, \
+  a one-item array or a masked value raises SpacingError, a negative n raises SpacingError \
+  (v0.4.0's fill sliced it from the end and kept all but one spot), and a count no allocation \
+  can hold raises MemoryError; v0.4.0 let numpy decide, so block and concentric took 3.0 as 3, \
+  distribute_on_points rounded a real n up (a NaN n picked one spot), and the rest leaked \
+  TypeError or ValueError"""
+expect = { fill = [
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { spots = 121 },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { spots = 1 },
+  { spots = 3 },
+  { spots = 3 },
+], block = [
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "TypeError" },
+  { error = "TypeError" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "MemoryError" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "TypeError" },
+  { spots = 2 },
+  { spots = 6 },
+  { spots = 6 },
+], concentric = [
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "TypeError" },
+  { error = "TypeError" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "MemoryError" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "TypeError" },
+  { spots = 1 },
+  { spots = 3 },
+  { spots = 3 },
+], distribute_on_points = [
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "TypeError" },
+  { error = "TypeError" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "TypeError" },
+  { spots = 1 },
+  { spots = 3 },
+  { spots = 3 },
+] }
+
+[[case]]
+name = "geo.spacing_real_types"
+reason = """\
+  space_along's start and end, concentric's radius and start_deg, and the origin, center \
+  and anchor pairs are read as the other geo bindings read numbers: Fractions, Decimals and \
+  one-item arrays are numbers, text and None raise SchemaError, a masked value raises \
+  SchemaError (v0.4.0 read its hidden data), a NaN raises SchemaError (v0.4.0 returned NaN \
+  points or raised GeometryError), a non-finite start or end raises SpacingError (v0.4.0: \
+  GeometryError), and a pair holds exactly two numbers (v0.4.0 broadcast a one-item origin and \
+  read the first two of a three-item center)"""
+expect = { start = [
+  { spots = 3 },
+  { spots = 3 },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SpacingError", code = "SPACING" },
+  { spots = 3 },
+  { error = "SchemaError", code = "SCHEMA" },
+  { spots = 3 },
+], end = [
+  { spots = 3 },
+  { spots = 3 },
+  { error = "SchemaError", code = "SCHEMA" },
+  { spots = 3 },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SpacingError", code = "SPACING" },
+  { spots = 3 },
+  { error = "SchemaError", code = "SCHEMA" },
+  { spots = 3 },
+], ring_start = [
+  { spots = 3 },
+  { spots = 3 },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SpacingError", code = "SPACING" },
+  { spots = 3 },
+  { error = "SchemaError", code = "SCHEMA" },
+  { spots = 3 },
+], radius = [
+  { spots = 4 },
+  { spots = 4 },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { spots = 4 },
+  { spots = 4 },
+  { error = "SchemaError", code = "SCHEMA" },
+  { spots = 4 },
+], start_deg = [
+  { spots = 4 },
+  { spots = 4 },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { spots = 4 },
+  { spots = 4 },
+  { error = "SchemaError", code = "SCHEMA" },
+  { spots = 4 },
+], origin = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+], center = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+], anchor = [
+  { error = "TypeError" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "IndexError" },
+  { error = "SpacingError", code = "SPACING" },
+  { error = "SpacingError", code = "SPACING" },
+] }
+
+[[case]]
+name = "geo.spacing_nan_and_float32_inputs"
+reason = """\
+  distribute_on_points refuses a NaN candidate with SchemaError, where v0.4.0 picked \
+  it; a float32 min_gap is read as a float64 number, where numpy's promotion rules made v0.4.0 \
+  draw radii in float32, so its spots moved by up to about 2e-7 m"""
+expect = { nan_candidates = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+], "pos:float32_gap" = [[0.01921765993001534, 0.9856621773880954], [9.596464320904069, 0.2641634715096881], [9.37815688430057, 9.658896393110748]] }

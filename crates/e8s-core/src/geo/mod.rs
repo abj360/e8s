@@ -3,6 +3,7 @@
 //! Contains:
 //!     alloc: reserves the vectors whose size comes from input, refusing what does not fit
 //!     affine: builds affine matrices and maps points, facings and curve frames through them
+//!     area: locates points against an area of many rings, as a prepared GEOS geometry does
 //!     arc_length: the chord table that maps arc length to a curve's native parameter
 //!     box_grid: finds, for each box, the boxes that may hold it, through a grid of cells
 //!     breaks: the arc lengths where a curve's pieces meet
@@ -17,12 +18,16 @@
 //!     font_strokes: samples font stroke path data into points for measuring
 //!     fonts: checks the strokes of a stroke font
 //!     locate: locates many points against a polygon through an index of its edges by height
+//!     lattice: fills an area with a grid, offset or hex lattice of spots
 //!     native: the native parameterizations of the sampled curve kinds
 //!     numeric: the array rules the curve port keeps from numpy and CPython
 //!     predicates: exact orientation of three points, and the segment and angle tests on it
 //!     project: finds the arc length of the point on a curve closest to a target
 //!     rings: the rings of a polygon: their cleaned vertices, area and where a point lies
+//!     scatter: samples an area by Bridson's Poisson-disk method, every pair a minimum gap apart
+//!     select: picks spots from candidates: well spread, at random, or nearest an anchor
 //!     snapping: snaps points to a grid, lines them up and evens them out
+//!     spacing: the arc lengths of spots spaced along a curve, blocks and rings of spots
 //!     svg: parses SVG path data into line, quadratic, cubic and elliptical arc pieces
 //!     svg_arc: converts an SVG arc from endpoint to center parameterization
 //!     svg_tokens: splits SVG path data into command letters, numbers and arc flags
@@ -38,6 +43,7 @@ pub mod alloc;
 #[cfg(test)]
 mod alloc_sites;
 pub mod arc_length;
+pub mod area;
 pub mod box_grid;
 pub mod breaks;
 pub mod budget;
@@ -50,13 +56,17 @@ pub mod errors;
 pub mod flatten;
 pub mod font_strokes;
 pub mod fonts;
+pub mod lattice;
 pub mod locate;
 pub mod native;
 pub mod numeric;
 pub mod predicates;
 pub mod project;
 pub mod rings;
+pub mod scatter;
+pub mod select;
 pub mod snapping;
+pub mod spacing;
 pub mod svg;
 pub mod svg_arc;
 pub mod svg_tokens;

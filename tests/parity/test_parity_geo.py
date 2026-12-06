@@ -34,9 +34,9 @@ Contains:
     test_region_area_and_covers_match_v040: measures areas within the value gate and locates
         points on edges, vertices and in holes as Shapely does, as fast or faster
     test_scatter_matches_v040_point_for_point: keeps every Bridson sample of seeds 0 to 99 in
-        the same order and place, and picks the same spots
+        the same order and place, picks the same spots, as fast or faster
     test_fill_and_space_along_match_v040: fills, spaces, blocks and rings the same spots as
-        v0.4.0
+        v0.4.0, as fast or faster
 """
 
 from collections.abc import Callable
@@ -53,6 +53,7 @@ from e8s.geo import (
     fonts,
     regions,
     snapping,
+    spacing,
     svg,
     text,
     text_layout,
@@ -112,6 +113,20 @@ TRANSFORM_CASES = (
     "set_transforms_timed",
 )
 SNAP_CASES = ("snap_reports", "snapping_timed")
+SPACING_SERVED = (
+    "along_stations",
+    "interval_stations",
+    "gap_stations",
+    "block_points",
+    "ring_points",
+    "require_lattice_size",
+    "fill_points",
+    "nearest_points",
+    "require_sample_bound",
+    "bridson_samples",
+    "farthest_points",
+    "random_points",
+)
 CORE_MAPS = {
     transforms: ("push_radially", "respace_points", "blend_points", "linear_det"),
     snapping: ("snap_to_grid", "align_points", "distribute_points"),
@@ -261,6 +276,8 @@ def test_region_area_and_covers_match_v040(parity_area: Callable[[str], AreaRun]
 
 
 def test_scatter_matches_v040_point_for_point(parity_area: Callable[[str], AreaRun]) -> None:
+    for name in ("require_sample_bound", "bridson_samples", "farthest_points", "random_points"):
+        assert vars(spacing)[name] is getattr(geo, name)
     run = parity_area("geo")
     for case in (
         "scatter_samples_seeds_0_to_99",
@@ -272,6 +289,8 @@ def test_scatter_matches_v040_point_for_point(parity_area: Callable[[str], AreaR
 
 
 def test_fill_and_space_along_match_v040(parity_area: Callable[[str], AreaRun]) -> None:
+    for name in SPACING_SERVED:
+        assert vars(spacing)[name] is getattr(geo, name)
     run = parity_area("geo")
     for case in (
         "fill_lattices",

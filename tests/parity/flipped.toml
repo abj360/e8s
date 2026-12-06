@@ -15,6 +15,10 @@
 # UP-9.1-67 was flipped in G1 (`to_polyline(tol=1e-300)` is refused within 1 s, where v0.4.0
 # needed 20 s to 27 s) with no entry here: both sides raise the same GeometryError, so no
 # parity output differs, and a case would add those 20 s to 27 s to every oracle run.
+#
+# UP-9.1-72 was flipped in G5 (`scatter` on a 109.7 x 48.8 m field at a 0.11 m gap finishes in
+# about 1.3 s, where v0.4.0 needed minutes) with no entry here, for the same reason: both sides
+# return the same spots, and a case would add those minutes to every oracle run.
 
 [[case]]
 name = "geo.is_similarity_scaled_rotation"
