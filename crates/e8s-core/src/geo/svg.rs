@@ -5,6 +5,7 @@
 //!     parse_path(): parses path data into subpaths, supporting M L H V C S Q T A Z
 //!     parse_path_text(): parses path data held as text, its length checked before it is copied
 
+use super::alloc::push;
 use super::native::SvgPiece;
 use super::numeric::{Point, dist};
 use super::svg_arc::arc_piece;
@@ -15,6 +16,8 @@ use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 
 const PATH_CHARS: &str = "SVG path data characters";
 const LEADING_MOVE_HINT: &str = "begin path data with M or m, then x and y";
+const PIECES_WHAT: &str = "path pieces";
+const SUBPATHS_WHAT: &str = "subpaths";
 
 /// The pieces of one subpath: the run from an M command to the next M, or to a Z.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,31 +53,33 @@ struct Builder {
 }
 
 impl Builder {
-    fn flush(&mut self, closed: bool) {
+    fn flush(&mut self, closed: bool) -> CoreResult<()> {
         if !self.pieces.is_empty() {
-            let pieces = std::mem::take(&mut self.pieces);
-            self.subpaths.push(Subpath {
+            let subpath = Subpath {
                 start: self.start,
-                pieces,
+                pieces: std::mem::take(&mut self.pieces),
                 closed,
-            });
+            };
+            push(&mut self.subpaths, subpath, SUBPATHS_WHAT)?;
         }
+        Ok(())
     }
 
-    fn add(&mut self, piece: SvgPiece, control: Option<Point>) {
+    fn add(&mut self, piece: SvgPiece, control: Option<Point>) -> CoreResult<()> {
         self.current = piece.end();
-        self.pieces.push(piece);
+        push(&mut self.pieces, piece, PIECES_WHAT)?;
         self.last_control = control;
+        Ok(())
     }
 
-    fn line_to(&mut self, end: Point) {
+    fn line_to(&mut self, end: Point) -> CoreResult<()> {
         self.add(
             SvgPiece::Line {
                 start: self.current,
                 end,
             },
             None,
-        );
+        )
     }
 
     fn reflect(&self, kinds: &str) -> Point {
@@ -97,14 +102,14 @@ impl Builder {
         let at = |x: usize, y: usize| [a[x] + ox, a[y] + oy];
         match upper {
             'M' => {
-                self.flush(false);
+                self.flush(false)?;
                 self.start = at(0, 1);
                 self.current = self.start;
                 self.last_control = None;
             }
-            'L' => self.line_to(at(0, 1)),
-            'H' => self.line_to([a[0] + ox, self.current[1]]),
-            'V' => self.line_to([self.current[0], a[0] + oy]),
+            'L' => self.line_to(at(0, 1))?,
+            'H' => self.line_to([a[0] + ox, self.current[1]])?,
+            'V' => self.line_to([self.current[0], a[0] + oy])?,
             'C' => {
                 let c2 = at(2, 3);
                 let piece = SvgPiece::Cubic {
@@ -113,7 +118,7 @@ impl Builder {
                     c2,
                     end: at(4, 5),
                 };
-                self.add(piece, Some(c2));
+                self.add(piece, Some(c2))?;
             }
             'S' => {
                 let c2 = at(0, 1);
@@ -124,7 +129,7 @@ impl Builder {
                     c2,
                     end: at(2, 3),
                 };
-                self.add(piece, Some(c2));
+                self.add(piece, Some(c2))?;
             }
             'Q' => {
                 let control = at(0, 1);
@@ -133,7 +138,7 @@ impl Builder {
                     control,
                     end: at(2, 3),
                 };
-                self.add(piece, Some(control));
+                self.add(piece, Some(control))?;
             }
             'T' => {
                 let control = self.reflect("QT");
@@ -142,10 +147,10 @@ impl Builder {
                     control,
                     end: at(0, 1),
                 };
-                self.add(piece, Some(control));
+                self.add(piece, Some(control))?;
             }
             'A' => self.arc(a, at(5, 6))?,
-            _ => self.close(),
+            _ => self.close()?,
         }
         self.last_command = upper;
         Ok(())
@@ -156,8 +161,7 @@ impl Builder {
             return Ok(());
         }
         if a[0] == 0.0 || a[1] == 0.0 {
-            self.line_to(end);
-            return Ok(());
+            return self.line_to(end);
         }
         let radii = [a[0].abs(), a[1].abs()];
         let piece = arc_piece([self.current, end], radii, a[2], a[3] != 0.0, a[4] != 0.0)
@@ -174,17 +178,17 @@ impl Builder {
         {
             return Err(arc_error(end));
         }
-        self.add(piece, None);
-        Ok(())
+        self.add(piece, None)
     }
 
-    fn close(&mut self) {
+    fn close(&mut self) -> CoreResult<()> {
         // Compares coordinates, not the distance: an infinite coordinate makes the distance NaN.
         if self.current != self.start {
-            self.line_to(self.start);
+            self.line_to(self.start)?;
         }
-        self.flush(true);
+        self.flush(true)?;
         self.current = self.start;
+        Ok(())
     }
 }
 
@@ -295,7 +299,7 @@ pub fn parse_path(host: &dyn TextHost, chars: &[char]) -> CoreResult<Vec<Subpath
             _ => command,
         };
     }
-    builder.flush(false);
+    builder.flush(false)?;
     Ok(builder.subpaths)
 }
 

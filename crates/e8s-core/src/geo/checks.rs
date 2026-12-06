@@ -83,7 +83,7 @@ fn listed(reprs: impl Iterator<Item = String>) -> String {
 #[must_use]
 pub fn unknown_option(kind: &str, name: &Choice, options: &[Choice]) -> CoreError {
     let mut sorted: Vec<&Choice> = options.iter().collect();
-    sorted.sort_by(|a, b| a.code_points.cmp(&b.code_points));
+    sorted.sort_unstable_by(|a, b| a.code_points.cmp(&b.code_points));
     let pool: Vec<Vec<u32>> = options.iter().map(|c| c.code_points.clone()).collect();
     let matches = close_matches(&name.code_points, &pool);
     let known = listed(sorted.iter().map(|c| c.repr.clone()));

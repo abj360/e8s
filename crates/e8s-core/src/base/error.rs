@@ -3,6 +3,7 @@
 //! Contains:
 //!     ContextValue: holds one JSON value of an error's debugging context
 //!     CoreError: reports a core failure with its exception class, code, message, context, hint
+//!     CoreError.out_of_memory(): creates the error of a refused allocation, raised as MemoryError
 //!     CoreResult: the result of every fallible core function
 //!     require_finite(): rejects a NaN or infinite input number with a SchemaError
 
@@ -75,7 +76,15 @@ pub struct CoreError {
     message: String,
     context: Vec<(Cow<'static, str>, ContextValue)>,
     hint: Cow<'static, str>,
+    is_out_of_memory: bool,
 }
+
+/// The placeholder class of an out-of-memory error, which the binding raises as MemoryError.
+/// Kept apart from the code so the error-code generator reads no raise site here.
+const OUT_OF_MEMORY_KIND: ErrorKind = ErrorKind::E8s;
+/// The placeholder code of an out-of-memory error; no caller ever sees it from Python.
+const OUT_OF_MEMORY_CODE: ErrorCode = ErrorCode::CorePanic;
+const OUT_OF_MEMORY_HINT: &str = "free memory, or pass a smaller input";
 
 /// The result of every fallible core function.
 pub type CoreResult<T> = Result<T, CoreError>;
@@ -98,7 +107,35 @@ impl CoreError {
             message: message.into(),
             context: Vec::new(),
             hint: hint.into(),
+            is_out_of_memory: false,
         }
+    }
+
+    /// Creates the error of an allocation the allocator refused, or whose size passes
+    /// `isize::MAX` bytes.
+    ///
+    /// The binding raises Python's MemoryError with this message, never an e8s exception:
+    /// running out of memory is neither bad input nor a bug. Its kind and code (E8sError,
+    /// CORE_PANIC) are placeholders that only Rust code can see; a Rust caller tells this error
+    /// apart with `is_out_of_memory()`, never by its kind or code.
+    #[must_use]
+    pub fn out_of_memory(message: impl Into<String>) -> Self {
+        Self {
+            is_out_of_memory: true,
+            ..Self::new(
+                OUT_OF_MEMORY_KIND,
+                OUT_OF_MEMORY_CODE,
+                message,
+                OUT_OF_MEMORY_HINT,
+            )
+        }
+    }
+
+    /// Tells whether the error reports a refused allocation, which the binding raises as
+    /// MemoryError.
+    #[must_use]
+    pub const fn is_out_of_memory(&self) -> bool {
+        self.is_out_of_memory
     }
 
     /// Returns the error with one more context entry, kept in insertion order.
@@ -199,6 +236,30 @@ mod tests {
             .with_context("a", "x");
         let keys: Vec<&str> = err.context().iter().map(|(key, _)| key.as_ref()).collect();
         assert_eq!(keys, ["b", "a"]);
+    }
+
+    #[test]
+    fn only_out_of_memory_errors_are_marked_out_of_memory() {
+        let refused = CoreError::out_of_memory("cannot allocate 9 items");
+        assert!(refused.is_out_of_memory());
+        assert_eq!(refused.message(), "cannot allocate 9 items");
+        let plain = CoreError::new(refused.kind(), refused.code(), "m", "h");
+        assert!(!plain.is_out_of_memory());
+    }
+
+    #[test]
+    fn clone_keeps_the_mark_and_equality_tells_marked_from_plain() {
+        let refused = CoreError::out_of_memory("cannot allocate 9 items");
+        let copy = refused.clone();
+        assert!(copy.is_out_of_memory());
+        assert_eq!(copy, refused);
+        let same_fields = CoreError::new(
+            refused.kind(),
+            refused.code(),
+            refused.message().to_owned(),
+            refused.hint().to_owned(),
+        );
+        assert_ne!(same_fields, refused);
     }
 
     #[test]

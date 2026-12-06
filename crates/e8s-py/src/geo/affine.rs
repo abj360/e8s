@@ -19,18 +19,21 @@
 
 use std::panic::AssertUnwindSafe;
 
+use e8s_core::base::CoreError;
 use e8s_core::geo::affine::{
     self as core, FALLBACK_TOL, SIMILARITY_TOL, compose, round_frame as frame,
     similarity_parts as parts,
 };
+use e8s_core::geo::alloc::{extend, vec_for};
 use e8s_core::geo::numeric::Point;
 use numpy::PyArrayMethods;
-use pyo3::exceptions::PyMemoryError;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
 use super::arrays::{empty_like_points, matrix_array, matrix_of, pair, points_of, real};
-use crate::errors::guard;
+use crate::errors::{guard, to_py_err};
+
+const COORDS_WHAT: &str = "ring coordinates";
 
 /// Builds a translation.
 ///
@@ -190,16 +193,6 @@ fn similarity_parts(matrix: &Bound<'_, PyAny>) -> PyResult<(f64, bool)> {
     guard("similarity_parts", || parts(&m))
 }
 
-/// Returns an empty vector that holds `len` coordinates, reserved fallibly so a sequence too
-/// long to copy raises MemoryError instead of aborting.
-fn reserved(len: usize) -> PyResult<Vec<f64>> {
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(len)
-        .map_err(|err| PyMemoryError::new_err(format!("cannot copy {len} coordinates: {err}")))?;
-    Ok(values)
-}
-
 /// Maps a curve's defining points, given as pairs, to a tuple of `(x, y)` float pairs.
 ///
 /// >>> from e8s._core.geo import map_ring
@@ -212,12 +205,14 @@ fn map_ring<'py>(
     matrix: &Bound<'_, PyAny>,
 ) -> PyResult<Bound<'py, PyTuple>> {
     let m = matrix_of(matrix, 2, 3, false)?;
+    let refused = |err: CoreError| to_py_err(points.py(), &err);
     let wanted = points.len()?.saturating_mul(2);
-    let mut coords = reserved(wanted)?;
-    let mut mapped = reserved(wanted)?;
+    let mut coords = vec_for(wanted, COORDS_WHAT).map_err(refused)?;
     for point in points.try_iter()? {
-        coords.extend(pair(&point?, "points")?);
+        let xy = pair(&point?, "points")?;
+        extend(&mut coords, xy.into_iter(), COORDS_WHAT).map_err(refused)?;
     }
+    let mut mapped = vec_for(coords.len(), COORDS_WHAT).map_err(refused)?;
     mapped.resize(coords.len(), 0.0);
     guard(
         "map_ring",
