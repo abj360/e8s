@@ -1128,3 +1128,40 @@ forms. At 300 spots by 1,000 sets those passes took 37 ms of a 37 ms session sav
   min of the later saves, load 5 to 10): 300 x 1,000 54.8 ms to 8.5 ms in memory and 96.9 ms to 35.0
   ms on files; 5,000 x 60 78.2 ms to 69.2 ms. A new workspace's save at 300 x 60 (`strict_save.py`,
   min of 9): 28.1 ms to 20.7 ms.
+
+### Addendum 2026-12-05: paths are stored with their destination set's counts
+
+A decode gives each stored paths document its destination set's counts, whatever the document
+holds. A save of a show whose `TransitionSpec` counts differed from its destination set's (a set's
+counts edited, its incoming paths left alone) stored the spec's own counts, so the saved revision
+was not the encoding of its own decode. The saving workspace still marked it canonical: a later
+save there, from a reload, wrote the re-encoded paths inside its own revision. Any other workspace
+wrote a normalizing revision before its change. The P2 reviewer's stress run found 22 such
+revisions; a rerun over 6 seeds, the four base kinds and 1 or 3 threads found at least 18
+library-written revisions that were not canonical and 9 normalizing revisions on top of them (its
+check stops a worker at the first wrong mark), and none after the fix.
+
+- **Decision.** The paths document is encoded with the destination set's counts, which the
+  `TransitionSpec` contract already states it equals. Every save then stores exactly the encoding
+  of what a decode of it returns, so the canonical mark that saves and loads set is true by
+  construction. The canonical check, the normalizing rule and decoding are unchanged: a stored paths
+  document with other counts is still not canonical and is still normalized once.
+- **Cost.** The encode cache keys a paths group on its folders, the spec's identity and the
+  destination counts. Listing a whole show builds one set-to-counts map when it probes paths, beside
+  the key map it already builds. A save listed from its base also re-encodes the kept paths into
+  each set whose counts the edit changed: O(changed sets), reading the base's lookup only then, and
+  ordered as the show stores them by one identity scan of the transitions tuple, only when such a
+  path exists.
+- **Bytes.** Unchanged for every save whose paths carry their destination counts. A save with other
+  counts stores the destination counts in its paths document, the bytes the normalizing revision
+  used to write later. That normalizing revision no longer lands, so the revision count, and the IDs
+  of later revisions, change in that case only.
+- **Checks.** Both session properties now require, after every save, that the saved revision stores
+  its own decode's encoding and that a save after a save lands as one revision whose parent is that
+  save. Reverting the encoder, dropping the re-encode of recounted paths, keying paths groups without
+  the counts, or listing recounted paths out of show order each fails a test.
+- **Numbers** (`session_save.py` and `strict_save.py`, min of 7 over three alternating passes, load
+  3.8 to 38): 300 x 60 memory session 2.7 ms before and 3.3 ms after, a quieter rerun (min of 15,
+  load 5.8 to 7.4) 2.8 ms and 2.7 ms; new workspace 17.3 ms and 19.6 ms, rerun 20.0 ms and 16.7 ms.
+  300 x 1,000: memory session 4.9 ms and 4.7 ms, files session 21.6 ms and 19.9 ms, new workspace
+  74.6 ms and 70.5 ms. Every difference is within the spread between passes.
