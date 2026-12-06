@@ -17,7 +17,7 @@ import timeit
 import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
 
-from e8s.time.clock import count_to_seconds
+from e8s._core.time import count_to_seconds
 from e8s.time.models import Hold, Timeline, TimelineMode
 from e8s.time.timeline import new_timeline
 from tests.bench.runner_scale import RunnerBudget

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from e8s._core.time import count_to_measure
 from e8s.core.caps import MIN_TEMPO
 from e8s.core.errors import SchemaError
 from e8s.core.json_types import JsonValue
@@ -19,7 +20,6 @@ from e8s.show.document_paths import TIMELINE_DOC
 from e8s.show.migrate import ReportBuilder
 from e8s.show.migrations.v1_to_v2_timeline import TIMELINE_DOC as STEP_PATH
 from e8s.show.migrations.v1_to_v2_timeline import migrate_timeline
-from e8s.time.measures import count_to_measure
 from e8s.time.models import MeasureLabel, Timeline
 
 
