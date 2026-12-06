@@ -1311,3 +1311,34 @@ NEWLINE`, which returns a new array the size of the document: every dumped docum
 - **What would change our mind.** An atheris release that returns its comparison result without
   the extra reference would make the rule unnecessary for the fuzz run, but the test stays: any
   comparison hook that keeps results would hit the same array.
+
+### Addendum 2026-12-06: validation compiles with the caller's motions
+
+A stored show keeps only a custom row's motion name and parameters, so `validate_show`,
+`compile_issues` and `revalidate` reported `UNKNOWN_REF` for every registered user motion: they
+built their engine with the default motions (ADR 0027, Context fact 4). Lane P made ADR 0027's
+decision 12:
+
+- **The keyword.** `validate_show`, `validate_paths`, `compile_issues` and `revalidate` take a
+  keyword-only `motions: MotionRegistry = DEFAULT_MOTIONS`, and so do the helpers between them and
+  the engine (`whole_show_checks`, `transition_issues`, and revalidate's per-run state). Each
+  transition's engine is built once with it, as before; no registry is built, stored or hashed.
+  `validate_paths` is a top-level public name too, so the API snapshot changed for three names:
+  `validate_show`, `validate_paths` and `revalidate` (`compile_issues` is not in the snapshot).
+- **Unchanged by default.** With the default registry every report equals the test-only reference
+  of the earlier code, issue order and fields included, on the seeded shows and random edits of
+  the revalidation property, with and without custom rows. A name the registry lacks still reports
+  `UNKNOWN_REF` with the same code, place and message; its hint lists, or suggests from, the
+  registry passed. A motion that raises a non-library exception while compiling still escapes as
+  raised, since the compile loop catches only `E8sError`.
+- **Revalidation.** `revalidate(previous, before, after, motions=m)` equals
+  `validate_show(after, motions=m)`, order included, when `previous` is
+  `validate_show(before, motions=m)`; a property test checks it over random edits that add,
+  change and drop custom rows naming a registered motion, one that returns too few samples at
+  compile and an unregistered name.
+- **Proved wired.** Dropping `motions=` at any of the ten places in the chain (the engine built
+  in `compile_issues`; the calls in `validate_paths`, `transition_issues`, `whole_show_checks`
+  and `validate_show`; revalidate's per-spot recompile, its whole-transition check, its
+  full-validation fallback and both of its run builders) fails the unit tests and, separately,
+  the property test. A counting test builds one engine per transition, each holding
+  the registry passed, and no `MotionRegistry`.

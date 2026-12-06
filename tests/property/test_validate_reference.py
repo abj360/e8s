@@ -13,10 +13,12 @@ reference's, issue order and fields included.
 
 Contains:
     test_validate_show_equals_the_reference: validate_show, each consecutive transition's
-        skip and issues, validate_paths and the non-finite issues equal the reference's
+        skip and issues, validate_paths and the non-finite issues equal the reference's, with
+        and without the default motions passed
     test_revalidate_equals_the_reference: revalidate from the reference's report of the show
-        before the edit equals the reference's report after it, and the searches that skip
-        values shared with the earlier show give the reference's answers
+        before the edit equals the reference's report after it, with and without the default
+        motions passed, and the searches that skip values shared with the earlier show give the
+        reference's answers
 """
 
 import math
@@ -26,6 +28,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from e8s.choreo.models import Placement
+from e8s.choreo.motion import DEFAULT_MOTIONS
 from e8s.choreo.path_models import PathRow, PathStyle
 from e8s.core.ids import RouteId, SpotId
 from e8s.show.models import Show
@@ -152,10 +155,14 @@ def _assert_transitions_match(show: Show) -> None:
     for tid in show.transition_ids():
         skipped = reference.skips_transition(show, tid)
         assert skips_transition(show, tid) == skipped
-        assert transition_issues(show, tid) == reference.transition_issues(show, tid)
+        expected = reference.transition_issues(show, tid)
+        assert transition_issues(show, tid) == expected
+        assert transition_issues(show, tid, motions=DEFAULT_MOTIONS) == expected
         if not skipped:
             spec = show.transition(tid)
-            assert validate_paths(show, spec) == reference.validate_paths(show, spec)
+            paths = reference.validate_paths(show, spec)
+            assert validate_paths(show, spec) == paths
+            assert validate_paths(show, spec, motions=DEFAULT_MOTIONS) == paths
 
 
 # In order: a clean seeded show; an infinite coordinate; NaN in every placement, past the cap of
@@ -174,7 +181,9 @@ def test_validate_show_equals_the_reference(
 ) -> None:
     """Gives the reference's reports for the whole show and each consecutive transition."""
     show = _corrupted(applied_edits(base_show(seed), later), bad)
-    assert validate_show(show) == reference.validate_show(show)
+    expected = reference.validate_show(show)
+    assert validate_show(show) == expected
+    assert validate_show(show, motions=DEFAULT_MOTIONS) == expected
     assert non_finite_issues(show) == reference.non_finite_issues(show)
     _assert_transitions_match(show)
 
@@ -192,7 +201,9 @@ def test_revalidate_equals_the_reference(
     before = applied_edits(base_show(seed), earlier)
     after = _corrupted(applied_edits(before, later), bad)
     expected = reference.validate_show(after)
-    assert revalidate(reference.validate_show(before), before, after) == expected
+    previous = reference.validate_show(before)
+    assert revalidate(previous, before, after) == expected
+    assert revalidate(previous, before, after, motions=DEFAULT_MOTIONS) == expected
     assert non_finite_issues(after, known=before) == reference.non_finite_issues(
         after, known=before
     )
