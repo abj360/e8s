@@ -4,7 +4,8 @@
 test_commit_writes.py --- tests how a layout-2 commit places its files, with and without hard links
 
 The flush-order, failed-flush and freed-name tests pin the in-place create, so they refuse
-exclusive renames as well as hard links.
+exclusive renames as well as hard links. The two race tests cancel pytest's hang dump, which can
+fault while it reads their threads' frames; their barrier and join timeouts bound a hang.
 
 Contains:
     test_commit_lands_without_hard_links: stores and reads back a show where os.link fails with
@@ -203,12 +204,14 @@ def _require_one_winner_per_trial(tmp_path: Path) -> None:
 
 
 @pytest.mark.slow
+@pytest.mark.usefixtures("no_hang_dump")
 def test_one_winner_without_hard_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _without_hard_links(monkeypatch)
     _require_one_winner_per_trial(tmp_path)
 
 
 @pytest.mark.slow
+@pytest.mark.usefixtures("no_hang_dump")
 def test_one_winner_creating_in_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _creating_in_place(monkeypatch)
     _require_one_winner_per_trial(tmp_path)
