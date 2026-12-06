@@ -261,6 +261,8 @@ RUST_SESSION_RUNS = [
         "--profile",
         "dist",
         "--locked",
+        "--config",
+        "_wasm_remap_config(Path.cwd())",
     ],
     ["_cargo_tool(CARGO_DENY)", "--locked", "check"],
     [

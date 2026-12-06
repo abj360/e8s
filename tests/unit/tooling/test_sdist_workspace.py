@@ -20,8 +20,11 @@ Contains:
         fields, lints and the profiles its build uses
     test_regression_sdist_lock_matches_its_workspace: cargo accepts the built sdist's Cargo.lock
         under --locked
+    test_regression_rust_session_wasm_holds_no_checkout_path: the wasm module `nox -s rust`
+        builds never names the folder the repository is checked out in
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -41,6 +44,8 @@ DEPENDENCY_TABLES = ("dependencies", "build-dependencies")
 INHERITED_PACKAGE_FIELDS = ("version", "edition", "license", "rust-version", "publish")
 WASM_PROFILES = ("release", "dist")
 LOCKED_BUILD = {"MATURIN_PEP517_ARGS": "--locked"}
+WASM_MODULE = Path("wasm32-unknown-unknown") / "dist" / "e8s_wasm.wasm"
+RUST_SESSION = "uv run nox -s rust"
 
 
 def _manifest(path: Path) -> dict[str, object]:
@@ -146,3 +151,29 @@ def test_regression_sdist_lock_matches_its_workspace(tmp_path: Path) -> None:
         check=False,
     )
     assert resolved.returncode == 0, resolved.stderr
+
+
+@pytest.mark.cargo_tools
+@pytest.mark.skipif(shutil.which("cargo") is None, reason="needs cargo")
+def test_regression_rust_session_wasm_holds_no_checkout_path() -> None:
+    """Once the wasm crate left the root workspace, its panic locations named e8s-core's sources
+    by absolute path, so the wasm bytes changed with the folder the repository sat in."""
+    manifest = ROOT / WASM_CRATE / MANIFEST_NAME
+    metadata = subprocess.run(
+        [
+            "cargo",
+            "metadata",
+            "--manifest-path",
+            str(manifest),
+            "--format-version",
+            "1",
+            "--no-deps",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
+    )
+    wasm = Path(json.loads(metadata.stdout)["target_directory"]) / WASM_MODULE
+    assert wasm.is_file(), f"E: {wasm} is missing; run: {RUST_SESSION}"
+    assert str(ROOT).encode() not in wasm.read_bytes()

@@ -14,6 +14,9 @@ Contains:
     test_timeline_findings_match_v040: reports the findings of 400 seeded unchecked timelines
         with the codes, order, places, messages and hints v0.4.0 reported
     flat_timeline(): encodes a timeline in the flat form the wasm build reads
+    wasm_build(): builds the wasm crate with the dist profile, the checkout's folder stripped
+    test_regression_wasm_build_holds_no_checkout_path: the wasm bytes never name the folder the
+        repository is checked out in
     wasm_glue(): builds the wasm crate and its Node glue with the pinned wasm-bindgen
     test_wasm_clock_matches_native_on_10000_timelines: the wasm build, run under Node, gives
         every value the native core gives, bit for bit
@@ -45,6 +48,9 @@ WASM_TARGET = "wasm32-unknown-unknown"
 WASM_MANIFEST = "crates/e8s-wasm/Cargo.toml"
 WASM_PROFILE = "dist"
 WASM_FILE = "e8s_wasm.wasm"
+# e8s-core is a path dependency from outside the wasm workspace, so rustc sees its absolute
+# paths; the build strips the checkout's folder from them, as `nox -s rust` does.
+WASM_REMAP_KEY = f"target.{WASM_TARGET}.rustflags"
 GLUE_FILE = "e8s_wasm.js"
 EXECUTABLE_SUFFIX = ".exe" if sys.platform == "win32" else ""
 WASM_BINDGEN = REPO_ROOT / ".cargo-tools" / "bin" / f"wasm-bindgen{EXECUTABLE_SUFFIX}"
@@ -184,6 +190,29 @@ def _run(command: list[str]) -> str:
     return done.stdout
 
 
+def wasm_build() -> Path:
+    """Builds the wasm crate with the dist profile, the checkout's folder stripped from its paths.
+
+    Returns:
+        wasm: The path of the built WebAssembly module.
+    """
+    manifest = ["--manifest-path", WASM_MANIFEST]
+    remap = json.dumps(f"--remap-path-prefix={REPO_ROOT}=")
+    build = ["cargo", "build", *manifest, "--target", WASM_TARGET, "--profile", WASM_PROFILE]
+    _run([*build, "--locked", "--config", f"{WASM_REMAP_KEY} = [{remap}]"])
+    metadata = json.loads(
+        _run(["cargo", "metadata", *manifest, "--format-version", "1", "--no-deps"])
+    )
+    return Path(metadata["target_directory"]) / WASM_TARGET / WASM_PROFILE / WASM_FILE
+
+
+def test_regression_wasm_build_holds_no_checkout_path() -> None:
+    """Once the wasm crate left the root workspace, its panic locations named e8s-core's sources
+    by absolute path, so the wasm bytes changed with the folder the repository sat in."""
+    wasm = wasm_build().read_bytes()
+    assert str(REPO_ROOT).encode() not in wasm
+
+
 def wasm_glue(out: Path) -> Path:
     """Builds the wasm crate and its Node glue with the pinned wasm-bindgen.
 
@@ -194,13 +223,7 @@ def wasm_glue(out: Path) -> Path:
         glue: The path of the glue's CommonJS module.
     """
     assert WASM_BINDGEN.is_file(), f"E: {WASM_BINDGEN} is missing; run `nox -s parity -- time`"
-    manifest = ["--manifest-path", WASM_MANIFEST]
-    build = ["cargo", "build", *manifest, "--target", WASM_TARGET, "--profile"]
-    _run([*build, WASM_PROFILE, "--locked"])
-    metadata = json.loads(
-        _run(["cargo", "metadata", *manifest, "--format-version", "1", "--no-deps"])
-    )
-    wasm = Path(metadata["target_directory"]) / WASM_TARGET / WASM_PROFILE / WASM_FILE
+    wasm = wasm_build()
     _run([str(WASM_BINDGEN), "--target", "nodejs", "--out-dir", str(out), str(wasm)])
     return out / GLUE_FILE
 

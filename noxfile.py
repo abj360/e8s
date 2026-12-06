@@ -42,6 +42,7 @@ Contains:
 """
 
 import itertools
+import json
 import os
 import platform
 import re
@@ -109,6 +110,10 @@ LINK_CHECK_SCRIPT = "scripts/check_extension_links.py"
 WASM_TARGET = "wasm32-unknown-unknown"
 # The wasm crate is its own workspace, with its own lock, so every cargo step names its manifest.
 WASM_MANIFEST = "crates/e8s-wasm/Cargo.toml"
+# e8s-core is a path dependency from outside the wasm workspace, so cargo hands rustc its absolute
+# paths and the wasm's panic locations would embed the checkout's folder. Scoped to the wasm
+# target, the remap leaves every host build, build script and proc macro untouched.
+WASM_REMAP_KEY = f"target.{WASM_TARGET}.rustflags"
 FMA_CHECK_PROFILE = "fma-check"
 ARM64_MACHINES = ("arm64", "aarch64")
 PYO3_PYTHON_ENV = "PYO3_PYTHON"
@@ -561,6 +566,18 @@ def _check_no_fma(session: nox.Session) -> None:
     _uv_run(session, "python", FMA_CHECK_SCRIPT, str(_fma_check_library()))
 
 
+def _wasm_remap_config(root: Path) -> str:
+    """Returns the cargo `--config` value that strips the checkout's folder from wasm builds.
+
+    Args:
+        root: The checkout, as cargo sees it from the session's working folder.
+
+    Returns:
+        config: A TOML assignment of the wasm target's rustflags.
+    """
+    return f"{WASM_REMAP_KEY} = [{json.dumps(f'--remap-path-prefix={root}=')}]"
+
+
 def _cargo_tool(name: str) -> str:
     """Returns the absolute path of one cargo tool installed under CARGO_TOOLS_ROOT."""
     suffix = ".exe" if sys.platform == "win32" else ""
@@ -661,6 +678,8 @@ def rust(session: nox.Session) -> None:
         "--profile",
         "dist",
         "--locked",
+        "--config",
+        _wasm_remap_config(Path.cwd()),
         external=True,
     )
     _check_no_fma(session)
