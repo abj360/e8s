@@ -94,7 +94,7 @@ dev = [
     "ruff==0.17.6",
     "scipy-stubs==1.18.1.1",
     "types-jsonschema==4.26.0.20261006",
-    "types-shapely==2.1.0.20261030",
+    "types-shapely==2.2.0.20261122",
 ]
 
 [tool.ruff]

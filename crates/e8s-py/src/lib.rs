@@ -6,6 +6,7 @@
 //!     errors: the error boundary that turns core errors and panics into e8s exceptions
 //!     forms: the bindings of the forms area, which fill `e8s._core.forms`
 //!     geo: the bindings of the geo area, which fill `e8s._core.geo`
+//!     time: the bindings of the time area, which fill `e8s._core.time`
 //!     AREAS: names each submodule of `e8s._core` with its docstring
 //!     add_hook(): adds a private hook to a module without listing it in `__all__`
 //!     _core(): initializes `e8s._core` with its version, one submodule per area and the
@@ -18,6 +19,7 @@ pub mod cache;
 pub mod errors;
 pub mod forms;
 pub mod geo;
+pub mod time;
 
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -52,6 +54,7 @@ const AREAS: [(&str, &str); 7] = [
 /// The area whose submodule also holds the binding's private hooks.
 const CORE_AREA: &str = "core";
 const GEO_AREA: &str = "geo";
+const TIME_AREA: &str = "time";
 const FORMS_AREA: &str = "forms";
 
 /// Adds a private hook to a module by its own name, keeping it out of the module's `__all__`.
@@ -88,6 +91,9 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         }
         if area == GEO_AREA {
             geo::add_all(&submodule)?;
+        }
+        if area == TIME_AREA {
+            time::add_all(&submodule)?;
         }
         if area == FORMS_AREA {
             forms::add_all(&submodule)?;

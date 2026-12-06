@@ -58,7 +58,7 @@ from e8s.show.migrate import require_current_show_doc
 from e8s.show.models import Show
 from e8s.show.set_keys import SetFolders, set_key, to_stored_path
 from e8s.show.set_queries import index
-from e8s.show.storable import BaseRevision, ShowBase, require_placed_forms
+from e8s.show.storable import BaseRevision, ChangedSetsOnly, ShowBase, require_placed_forms
 from e8s.show.structured import (
     COMMENTS_DOC,
     SELECTION_DOC,
@@ -237,21 +237,6 @@ def read_file(path: str, show: Show | None, tree: Mapping[str, bytes]) -> str | 
     return _text_or_bytes(path, stored)
 
 
-class _ChangedOnly:
-    """Reads base sets only for the sets whose stored documents a save writes or deletes.
-
-    A set the save leaves unchanged stands as it stood at the base revision, so no form can
-    have lost its spots there since.
-    """
-
-    def __init__(self, base: BaseRevision, changes: Mapping[str, bytes | None]) -> None:
-        self._base = base
-        self._keys = {path.split("/")[2] for path in changes if path.startswith("/sets/")}
-
-    def stored_set(self, owner: Set) -> Set | None:
-        return self._base.stored_set(owner) if set_key(owner) in self._keys else None
-
-
 def show_changes(
     show: Show,
     tree: Mapping[str, bytes],
@@ -310,7 +295,7 @@ def show_changes(
     ]
     changes: dict[str, bytes | None] = dict(written)
     changes.update(dict.fromkeys(stale))
-    require_placed_forms(show, _ChangedOnly(base, changes))
+    require_placed_forms(show, ChangedSetsOnly(base, changes))
     return migration | changes
 
 

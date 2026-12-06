@@ -14,3 +14,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 e8s-core = { path = "../e8s-core" }
+wasm-bindgen = "=0.2.130"

@@ -32,7 +32,7 @@ from e8s.core.types import (
 )
 
 if TYPE_CHECKING:
-    from e8s.time.clock import CompiledClock
+    from e8s._core.time import CompiledClock
 
 
 class TimelineMode(StrEnum):
@@ -228,6 +228,6 @@ class Timeline(FrozenModel):
     @cached_property
     def clock(self) -> "CompiledClock":
         """Returns the compiled clock of this timeline, built once and reused by every lookup."""
-        from e8s.time.clock import compile_clock
+        from e8s._core.time import compile_clock
 
         return compile_clock(self)

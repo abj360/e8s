@@ -128,3 +128,32 @@ The maintainer narrowed the decision the same day.
 The Decision table above is read with these changes: Phase 5 keeps venue templates (two new),
 tempo-map import, geometry additions, SVG path data, the selection grammar, `frames` overlay data,
 named periods and the anchor model.
+
+## Addendum 2026-12-05: algorithm upgrades move to Phase 5
+
+Phase 4 ports the engine to Rust with the same algorithms as v0.4.0, so its output stays
+comparable with v0.4.0 case by case. The algorithm upgrades that the upgrade plan listed for
+Phase 4 therefore did not happen there. A map of the open defect ledger (69 IDs on `main` at
+`f70eb5f2`) found 18 IDs that only such an upgrade closes. The maintainer moved those upgrades
+to Phase 5, after the port, where each one is measured against the ported baseline.
+
+- **In Phase 5:** robust curve projection (candidates from the adaptive polyline, then Newton;
+  UP-9.1-11, UP-9.1-12, UP-E-01), one-to-one symmetry pairing by assignment with an unmatched
+  penalty (UP-9.1-35, 36), easing per knot interval (UP-9.2-16, 17), blue-noise scatter by
+  weighted sample elimination or Lloyd relaxation (UP-9.1-33, 34), robust form fitting with
+  RANSAC and a block primitive (UP-9.6-28, 30), feature-aware arc flattening (UP-9.1-10),
+  analytic path velocity (UP-9.2-34), facing that turns ahead of a set boundary (UP-9.2-33),
+  exact facing-rotated footprints (UP-E-02), exact form transforms (UP-9.6-15), and a
+  chord-and-bulge arc for near-flat arcs (UP-E-06).
+- **`bottleneck` redefined (maintainer, 2026-12-05):** UP-E-05. Among the assignments that tie
+  on the longest single move, `bottleneck` picks the one with the least total movement, so its
+  result no longer depends on the order the slots are listed in. This changes the assignment of
+  existing shows matched with `bottleneck`; it ships as a breaking change named in the release
+  notes, with no second mode kept for the old behaviour.
+- **Not in Phase 5 yet:** UP-9.1-39 to 42 need an SVG document reader, which no phase names.
+  They are decided when Phase 5 is planned, either added or retired.
+- **Stays in Phase 4:** 39 IDs with small fixes that fit existing port tasks (G4, G5, G7, E1 to
+  E3, F2, F3), closed through the port's ledger flip procedure.
+
+Phase 5's scope above grows by these upgrades. Each ships with its ledger test flipped, a
+research note before the code, and a benchmark row against the Phase 4 baseline.
