@@ -27,9 +27,13 @@ Contains:
         mask
     test_batches_read_lists_of_numpy_scalars: converts lists of numpy float and int scalars as
         the float64 conversion of their values
+    test_regression_scalar_functions_refuse_masked_values_without_warning: refuses
+        numpy.ma.masked and masked 0-d arrays and elements as counts or seconds with SchemaError,
+        before numpy can warn, and reads an unmasked 0-d masked array as its value
 """
 
 import math
+import warnings
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
@@ -282,3 +286,25 @@ def test_batches_read_lists_of_numpy_scalars() -> None:
         scalars: list[Any] = list(values)
         found = core_time.count_to_seconds_batch(MEASURED, scalars)
         assert np.array_equal(found.view(np.int64), expected.view(np.int64))
+
+
+MASKED_SCALARS = (
+    np.ma.masked,
+    np.ma.array(8.0, mask=True),
+    np.ma.array([8.0, 2.0], mask=[True, False])[0],
+)
+SCALAR_CALLS = sorted(
+    name for name in CALLS if not name.endswith("_batch") and name != "measure_to_count_measure"
+)
+
+
+@pytest.mark.parametrize("name", SCALAR_CALLS)
+def test_regression_scalar_functions_refuse_masked_values_without_warning(name: str) -> None:
+    for value in MASKED_SCALARS:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with pytest.raises(SchemaError) as raised:
+                CALLS[name](value)
+        assert raised.value.hint == MASKED_HINT, value
+        assert caught == []
+    assert CALLS[name](np.ma.array(2.0)) == CALLS[name](2.0)

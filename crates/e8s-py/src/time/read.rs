@@ -7,7 +7,7 @@
 //! Contains:
 //!     wrong_kind(): builds the SchemaError for a value that is not of the kind expected
 //!     timeline(): reads a `tl` argument, refusing anything but a Timeline model
-//!     number(): reads an int or a float as a float
+//!     number(): reads an int or a float as a float, refusing a masked value
 //!     optional_number(): reads None, or an int or a float
 //!     field_number(): reads a model field that holds an int or a float
 //!     sequence(): iterates the items of a sequence
@@ -31,7 +31,7 @@ use pyo3::types::{
 };
 
 use crate::base::host::read_text;
-use crate::errors::to_py_err;
+use crate::errors::{loaded, to_py_err};
 
 const A_NUMBER: &str = "an int or a float";
 const A_SEQUENCE: &str = "a sequence of numbers";
@@ -147,13 +147,45 @@ pub fn timeline<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     Err(wrong_kind(value, "tl", "a Timeline"))
 }
 
+/// Tells whether `value` is a masked value: `numpy.ma.masked`, or a masked array with at least
+/// one masked entry. Every masked value is a numpy array, so other values cost one type check.
+fn is_masked_value(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let py = value.py();
+    if value.cast::<PyUntypedArray>().is_err() {
+        return Ok(false);
+    }
+    let masked = MASKED.import(py, MASKED_MODULE, MASKED_CLASS)?;
+    if !value.get_type().is_subclass(masked)? {
+        return Ok(false);
+    }
+    loaded(py, MASKED_MODULE)?
+        .getattr(intern!(py, "is_masked"))?
+        .call1((value,))?
+        .is_truthy()
+}
+
 /// Reads an int or a float as a float; an int too large for a float reads as an infinity of its
-/// sign.
+/// sign. A masked value is refused before its `__float__` runs, so numpy never warns; an
+/// unmasked 0-d masked array reads as its value.
 ///
 /// # Errors
 ///
-/// Returns a SchemaError naming `what` for any other type.
+/// Returns a SchemaError naming `what` for a masked value or any type but an int or a float.
 pub fn number(value: &Bound<'_, PyAny>, what: &str) -> PyResult<f64> {
+    if let Ok(float) = value.cast_exact::<PyFloat>() {
+        return Ok(float.value());
+    }
+    if value.is_exact_instance_of::<PyInt>()
+        && let Ok(int) = value.extract::<i64>()
+    {
+        return Ok(int as f64);
+    }
+    if let Ok(float) = value.cast::<PyFloat>() {
+        return Ok(float.value());
+    }
+    if is_masked_value(value)? {
+        return Err(masked_error(value, what, "holds a masked value"));
+    }
     if let Ok(number) = value.extract::<f64>() {
         return Ok(number);
     }
