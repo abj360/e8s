@@ -474,8 +474,6 @@ def test_regression_space_along_rejects_end_past_length() -> None:
         space_along(LINE, 3, end=20.0)
 
 
-@pytest.mark.defect("UP-9.1-32")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-32")
 def test_regression_scatter_reaches_every_polygon_component() -> None:
     """Seeds each component of a MultiPolygon so the second square gets spots (audit 9.1)."""
     two_squares = union(_square(), _square(SECOND_SQUARE_SHIFT_M))

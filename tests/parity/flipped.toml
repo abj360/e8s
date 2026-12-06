@@ -83,3 +83,13 @@ expect = { "pos:gaps" = [
   1.093233352957415,
   1.093233352957415,
 ] }
+
+[[case]]
+name = "geo.scatter_two_squares"
+ledger = "UP-9.1-32"
+expect = { spots = [5, 5] }
+
+[[case]]
+name = "geo.scatter_two_discs"
+ledger = "UP-E-04"
+expect = { spots = [28, 32] }

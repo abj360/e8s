@@ -11,6 +11,8 @@ Contains:
     space_along_end_past_length(): records a window that ends past an open curve's length
     space_by_interval_closed_seam(): records the spots a circle holds a tenth of its loop apart
     space_with_gaps_closed(): records the step from the last spot back to the first on a circle
+    scatter_two_squares(): records how many spots reach the second of two squares 100 m apart
+    scatter_two_discs(): records how many spots reach each of two discs 30 m apart
     FIX_CASES: the cases above
 """
 
@@ -144,10 +146,55 @@ def space_with_gaps_closed(e8s: ModuleType) -> Mapping[str, Output]:
     return {"pos:gaps": _loop_gaps(np.asarray(spots, dtype=np.float64))}
 
 
+def _square(e8s: ModuleType, origin_x: float) -> object:
+    side = SQUARE_SIDE_M
+    return e8s.region(
+        [(origin_x, 0), (origin_x + side, 0), (origin_x + side, side), (origin_x, side)]
+    )
+
+
+def scatter_two_squares(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records how many of 10 spots 1 m apart reach each of two squares 100 m apart.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The spot count in the first square and in the second.
+    """
+    two = e8s.union(_square(e8s, 0.0), _square(e8s, SECOND_SQUARE_SHIFT_M))
+    spots = np.asarray(e8s.scatter(two, SQUARE_SPOTS, 1.0))
+    second = int((spots[:, 0] > SQUARE_SIDE_M).sum())
+    return {"spots": [len(spots) - second, second]}
+
+
+def scatter_two_discs(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records whether 60 spots 1 m apart fit two discs 30 m apart, and how many reach each.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The spot count left of the midline and right of it, or the error raised.
+    """
+    discs = e8s.union(
+        e8s.region(e8s.circle((0.0, 0.0), DISC_RADIUS_M)),
+        e8s.region(e8s.circle((DISC_CENTRE_DISTANCE_M, 0.0), DISC_RADIUS_M)),
+    )
+    try:
+        spots = np.asarray(e8s.scatter(discs, DISC_SPOTS, 1.0, DISC_SEED))
+    except e8s.SpacingError as error:
+        return {"spots": [{"error": type(error).__name__, "code": str(error.code.value)}]}
+    left = int((spots[:, 0] < DISC_CENTRE_DISTANCE_M / 2).sum())
+    return {"spots": [left, len(spots) - left]}
+
+
 FIX_CASES = (
     Case(area="geo", name="space_along_closed_later_start", run=space_along_closed_later_start),
     Case(area="geo", name="space_along_end_before_start", run=space_along_end_before_start),
     Case(area="geo", name="space_along_end_past_length", run=space_along_end_past_length),
     Case(area="geo", name="space_by_interval_closed_seam", run=space_by_interval_closed_seam),
     Case(area="geo", name="space_with_gaps_closed", run=space_with_gaps_closed),
+    Case(area="geo", name="scatter_two_squares", run=scatter_two_squares),
+    Case(area="geo", name="scatter_two_discs", run=scatter_two_discs),
 )

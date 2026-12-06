@@ -8,7 +8,6 @@ Contains:
 """
 
 import numpy as np
-import pytest
 
 from e8s.geo import shapes
 from e8s.geo.regions import region, union
@@ -21,8 +20,6 @@ MIN_GAP_M = 1.0
 SEED = 2
 
 
-@pytest.mark.defect("UP-E-04")
-@pytest.mark.xfail(strict=True, reason="UP-E-04")
 def test_scatter_samples_every_component_of_a_split_region() -> None:
     """Places all 60 spots, with some in each of two discs 30 m apart."""
     two_discs = union(

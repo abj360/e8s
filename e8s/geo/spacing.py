@@ -475,15 +475,17 @@ def _validated_seed(seed: int) -> int:
 
 
 def _seed_points(area: Area) -> list[Point]:
-    """Returns where Bridson starts: the area's representative point."""
-    point = area.representative_point()
-    return [(point.x, point.y)]
+    """Returns where Bridson starts: a point inside each polygon, or the representative point."""
+    parts = _polygons(area)
+    starts = parts if len(parts) > 1 else [area]
+    return [(point.x, point.y) for point in (part.representative_point() for part in starts)]
 
 
 def scatter(area: Area, n: int, min_gap: Meters, seed: int = 0) -> Points:
     """Scatters n spots organically, every pair at least `min_gap` apart.
 
     Bridson's Poisson-disk sampling fills the area, then farthest-point selection keeps n.
+    Each polygon of the area seeds the sampling, so every part of a split area gets spots.
     Each cell of the `min_gap / sqrt(2)` background grid holds at most one sample, so the cells
     covering the bounding box, floor(w / cell) + 1 per axis, bound the sample count; a bound
     over MAX_POINTS is rejected.
