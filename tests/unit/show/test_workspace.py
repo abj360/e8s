@@ -20,6 +20,11 @@ Contains:
     test_canonical_revisions_are_bounded: remembers at most the cap of canonical revisions
     test_regression_unlisted_layout1_set_document_does_not_keep_needs_rewrite_true: leaves
         no rewrite pending after one write, and keeps the unlisted set.json as it was
+    test_regression_new_workspace_save_after_mismatched_counts_adds_no_normalizing_revision:
+        saves a show whose paths carry other counts than their destination set, then a one-spot
+        edit through a new workspace, which lands as one revision
+    test_regression_save_after_reload_of_mismatched_counts_lists_only_its_edit: saves such a
+        show, reloads it in the same workspace and checks the next save lists only its edit
 """
 
 import json
@@ -28,8 +33,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from e8s.choreo.path_models import PathRow
+from e8s.core.ids import SpotId
 from e8s.core.util import content_hash
-from e8s.examples import two_set_show
+from e8s.examples import two_set_show, with_rows
 from e8s.show import document_reading
 from e8s.show import workspace as workspace_module
 from e8s.show.document_paths import set_doc
@@ -39,6 +46,7 @@ from e8s.show.integrity import blob_digest
 from e8s.show.manage import add_set
 from e8s.show.memory_backend import InMemoryRepository
 from e8s.show.migrate import without_header
+from e8s.show.models import Show
 from e8s.show.show_io import load_show, save_show
 from e8s.show.workspace import open_workspace
 from tests.fixtures.layout1 import layout1_documents
@@ -51,6 +59,8 @@ LEGACY_SET = "con"
 MIGRATED_SET = "con_"
 LEGACY_SCRIPT = b"# legacy\n"
 SMALL_BLOB_CAP = 1_000
+MISMATCHED_COUNTS = 12.0
+MOVED_BY_M = 1.5
 BLOB_SIZE = 600
 
 
@@ -194,3 +204,40 @@ def test_canonical_revisions_are_bounded(monkeypatch: pytest.MonkeyPatch) -> Non
     for n in range(cap + 3):
         ws.write("/sets/1/set.py", f"# {n}\n", at=AT + STEP * (n + 1))
     assert len(ws._canonical_revisions) <= cap
+
+
+def _mismatched_counts_show() -> Show:
+    """Returns a show whose stored paths into set 2 carry other counts than set 2 has."""
+    show = with_rows({"T1": PathRow(entity=SpotId("T1"), start=2.0)})
+    second = show.set("2").replace(counts=MISMATCHED_COUNTS)
+    return show.replace(sets=(show.sets[0], second))
+
+
+def _one_spot_moved(show: Show) -> Show:
+    first = show.sets[0]
+    moved = first.placements[0].replace(x=first.placements[0].x + MOVED_BY_M)
+    return show.replace(
+        sets=(first.replace(placements=(moved, *first.placements[1:])), *show.sets[1:])
+    )
+
+
+def test_regression_new_workspace_save_after_mismatched_counts_adds_no_normalizing_revision() -> (
+    None
+):
+    repo = InMemoryRepository()
+    saved = save_show(open_workspace(repo, SHOW_ID), _mismatched_counts_show(), AT)
+    assert [r.id for r in repo.revisions(SHOW_ID)] == [saved.id]
+    other = open_workspace(repo, SHOW_ID)
+    edited = save_show(other, _one_spot_moved(load_show(other)), AT + STEP)
+    assert edited.parent == saved.id
+    assert len(repo.revisions(SHOW_ID)) == 2
+
+
+def test_regression_save_after_reload_of_mismatched_counts_lists_only_its_edit() -> None:
+    repo = InMemoryRepository()
+    ws = open_workspace(repo, SHOW_ID)
+    saved = save_show(ws, _mismatched_counts_show(), AT)
+    edited = save_show(ws, _one_spot_moved(load_show(ws)), AT + STEP)
+    assert edited.parent == saved.id
+    assert edited.changed
+    assert [path for path in edited.changed if not path.startswith("/sets/1/")] == []

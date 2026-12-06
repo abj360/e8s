@@ -2,11 +2,12 @@
 encode_cache.py --- encodes a show document by document, re-encoding only documents that changed
 
 Each stored document is encoded from a few source objects only: a set, the forms of one set, a
-transition's paths, the cast, the sheet, the timeline, or show.json's own fields and the set
-order. Models are frozen, so while a source object lives its identity names its content. The
-cache remembers, per group of sources, the blob digest of each document they encode to, and
-compares those digests with the stored tree's: a one-spot edit builds one new set and shares
-every other object, so only that set's documents are encoded, whatever the size of the show.
+transition's paths, the cast, the sheet, the timeline, or show.json's own fields and the set order.
+A paths document also takes its destination set's counts, which are part of its group's key. Models
+are frozen, so while a source object lives its identity names its content. The cache remembers, per
+group of sources, the blob digest of each document they encode to, and compares those digests with
+the stored tree's: a one-spot edit builds one new set and shares every other object, so only that
+set's documents are encoded, whatever the size of the show.
 
 Memory: an entry holds digests and weak references, never the encoded bytes and never a source
 object, so the cache keeps no show alive and an entry leaves as soon as one of its sources is

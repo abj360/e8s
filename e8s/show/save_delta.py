@@ -3,13 +3,14 @@ save_delta.py --- lists a save's stored changes from the sets, forms and paths i
 
 A workspace that loaded a revision whose stored show documents are exactly the encoding of the
 loaded show, and whose sets list no form they do not place, knows the save of an unchanged show
-stores nothing. A show edited from it shares every object the edit left alone, so comparing the
-two by identity names the sets, forms and paths the edit replaced, and only their documents are
-encoded and their sets checked. The result is the change a whole-show save lists. Any edit this
-reading does not cover answers None, and so does every refusal, so the caller lists the changes
-over the whole show and every refusal is the whole-show save's own: a show-level field, the
-sheet, timeline or cast replaced, sets added, removed, moved or renamed, a form or path that
-cannot be stored, or a set listing a form it does not place.
+stores nothing. A show edited from it shares every object the edit left alone, so comparing the two
+by identity names the sets, forms and paths the edit replaced, and only their documents are encoded
+and their sets checked; paths carry their destination set's counts, so the paths into a set whose
+counts the edit changed are encoded too. The result is the change a whole-show save lists. Any edit
+this reading does not cover answers None, and so does every refusal, so the caller lists the changes
+over the whole show and every refusal is the whole-show save's own: a show-level field, the sheet,
+timeline or cast replaced, sets added, removed, moved or renamed, a form or path that cannot be
+stored, or a set listing a form it does not place.
 
 Contains:
     changes_from_base(): lists the stored writes and deletes of a show edited from a base whose
@@ -31,6 +32,7 @@ from e8s.show.document_grouping import (
     paths_probe,
     set_probe,
 )
+from e8s.show.document_parts import is_same_float
 from e8s.show.document_paths import forms_doc, paths_doc
 from e8s.show.encode_cache import EncodeCache
 from e8s.show.models import Show
@@ -137,6 +139,29 @@ def _transition_changes(base: Show, show: Show) -> tuple[list[TransitionSpec], l
     return written, [tid for tid in stored if tid not in edited]
 
 
+def _recounted(
+    delta: _Delta, written: Iterable[TransitionSpec], emptied: Iterable[TransitionId]
+) -> list[TransitionSpec]:
+    """Lists the kept paths into each set whose counts the edit changed, which store them."""
+    base, show = delta.base, delta.show
+    replaced = {spec.id for spec in written} | set(emptied)
+    kept: list[TransitionSpec] = []
+    for position in delta.sets:
+        if position == 0 or is_same_float(base.sets[position].counts, show.sets[position].counts):
+            continue
+        tid = TransitionId(base.sets[position - 1].id, base.sets[position].id)
+        spec = base.lookup.stored.get(tid)
+        if spec is not None and tid not in replaced:
+            kept.append(spec)
+    return kept
+
+
+def _in_show_order(show: Show, specs: Iterable[TransitionSpec]) -> list[TransitionSpec]:
+    """Orders some of a show's stored paths as the show stores them, as a whole-show save lists."""
+    wanted = {id(spec) for spec in specs}
+    return [spec for spec in show.transitions if id(spec) in wanted]
+
+
 def _probes(delta: _Delta, written: Iterable[TransitionSpec]) -> tuple[list[GroupProbe], Changes]:
     """Probes the changed groups and lists the forms documents a set no longer needs."""
     show = delta.show
@@ -152,8 +177,16 @@ def _probes(delta: _Delta, written: Iterable[TransitionSpec]) -> tuple[list[Grou
             probes.append(forms_probe(found, folder))
         else:
             stale[forms_doc(folder)] = None
-    probes.extend(paths_probe(spec, _folders(delta.base, spec.id)) for spec in written)
+    probes.extend(
+        paths_probe(spec, _folders(delta.base, spec.id), _arrival_counts(delta, spec.id))
+        for spec in written
+    )
     return probes, stale
+
+
+def _arrival_counts(delta: _Delta, tid: TransitionId) -> float:
+    """Returns the edited show's counts of a pair's destination set, which the edit kept."""
+    return delta.show.sets[delta.base.lookup.positions[tid[1]]].counts
 
 
 def _folders(base: Show, tid: TransitionId) -> tuple[str, str]:
@@ -203,6 +236,9 @@ def changes_from_base(
         if not _is_shape_kept(base_show, show, delta):
             return None
         written, emptied = _transition_changes(base_show, show)
+        recounted = _recounted(delta, written, emptied)
+        if recounted:
+            written = _in_show_order(show, [*written, *recounted])
         probes, stale = _probes(delta, written)
         changes: Changes = dict(cache.encode_probes(probes, digests).changed)
     except (E8sError, _NeedsWholeSaveError):
