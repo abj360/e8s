@@ -19,6 +19,8 @@ Contains:
         accepted
     test_regression_millimetre_point_exactly_on_an_edge_is_covered: puts a point exactly on an
         edge on the boundary, which GEOS covers called outside
+    test_regression_refused_overflowing_outline_raises_no_runtime_warning: refuses an outline
+        past 1e154 m with GeometryError alone, where v0.4.0's GEOS also warned
     test_polygon_defect_names_each_rule_as_geos: names every defect class as GEOS does
     test_regression_holes_of_one_or_two_points_keep_shapely_message: refuses a hole of one or
         two points with the message Shapely's ring constructor gave
@@ -34,6 +36,7 @@ Contains:
 """
 
 import math
+import warnings
 from collections.abc import Sequence
 from fractions import Fraction
 
@@ -123,6 +126,14 @@ def test_regression_millimetre_point_exactly_on_an_edge_is_covered() -> None:
     assert _exact_turn(QUADRILATERAL[3], QUADRILATERAL[0], ON_EDGE) == 0
     assert not shapely.Polygon(QUADRILATERAL).covers(shapely.Point(ON_EDGE))
     assert geo.locate_points(QUADRILATERAL, [], [ON_EDGE]).tolist() == [0]
+
+
+def test_regression_refused_overflowing_outline_raises_no_runtime_warning() -> None:
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(GeometryError, match="Self-intersection"):
+            region(np.asarray(OVERFLOWING_CROSSING))
+    assert [str(warning.message) for warning in caught] == []
 
 
 def test_polygon_defect_names_each_rule_as_geos() -> None:

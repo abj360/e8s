@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
 
 """
-geo_region_exact.py --- parity case for inputs that are exactly degenerate at ordinary
-magnitudes: a zero-area triangle and a point exactly on an edge, at millimetre coordinates
+geo_region_exact.py --- parity cases for inputs that rounded orientations misjudge: a zero-area
+triangle and a point exactly on an edge at millimetre coordinates, and the warnings outlines
+past 1e154 m raised
 
-Their exact determinants are 0, but the coordinate differences need more than 53 bits, so
-rounded orientations decide them either way.
+The degenerate inputs' exact determinants are 0, but their coordinate differences need more
+than 53 bits, so rounded orientations decide them either way.
 
 Contains:
     ZERO_AREA_TRIANGLE: a triangle whose determinant is exactly 0
     QUADRILATERAL, ON_EDGE: a quadrilateral and a point exactly on its closing edge
     region_exact_degenerate_inputs(): records region(), Region() and point location on them
-    EXACT_CASES: the case above
+    OVERFLOWING_OUTLINES: outlines whose orientation products overflow doubles
+    region_overflow_warnings(): records what region() returns and warns on those outlines
+    EXACT_CASES: the cases above
 """
 
 import importlib
+import warnings
 from collections.abc import Callable, Mapping
+from functools import partial
 from types import ModuleType
 
 import numpy as np
@@ -65,6 +70,34 @@ def region_exact_degenerate_inputs(e8s: ModuleType) -> Mapping[str, Output]:
     }
 
 
+OVERFLOWING_OUTLINES = (
+    ((0.0, 0.0), (1e308, 0.0), (1e308, 1e308)),
+    ((-1e308, -1e308), (1e308, -1e308), (1e308, 1e308), (-1e308, 1e308)),
+    ((4e300, 3e300), (2e300, 1e300), (0.0, 0.0)),
+    ((1e300, 2e300), (1.0, 1e300), (4e300, 1e300), (3e300, 1.0)),
+)
+
+
+def region_overflow_warnings(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records region()'s outcome and the warnings it raises on each overflowing outline.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: Per outline, "ok" or the error's class, and the warning messages.
+    """
+    outcomes: list[JsonValue] = []
+    raised: list[JsonValue] = []
+    for outline in OVERFLOWING_OUTLINES:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            outcomes.append(_kind(partial(e8s.region, np.asarray(outline))))
+        raised.append([str(warning.message) for warning in caught])
+    return {"outcomes": outcomes, "warnings": raised}
+
+
 EXACT_CASES = (
     Case(area="geo", name="region_exact_degenerate_inputs", run=region_exact_degenerate_inputs),
+    Case(area="geo", name="region_overflow_warnings", run=region_overflow_warnings),
 )

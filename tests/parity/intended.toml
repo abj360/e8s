@@ -1172,3 +1172,16 @@ reason = """\
 region = "GeometryError:GEOMETRY"
 model = "SchemaError:SCHEMA"
 location = [0]
+
+[[case]]
+name = "geo.region_overflow_warnings"
+reason = """\
+  region() raises no RuntimeWarning on outlines whose orientation products overflow doubles: \
+  the core decides them exactly, and GEOS's explain_validity, which still words a refusal, runs \
+  with floating-point warnings off. v0.4.0 warned 'overflow encountered in is_valid_reason' and \
+  'invalid value encountered in is_valid_reason' when refusing the third outline, which the \
+  core accepts; the fourth, which the core refuses, raises GeometryError without a warning"""
+
+[case.expect]
+outcomes = ["ok", "ok", "ok", "GeometryError:GEOMETRY"]
+warnings = [[], [], [], []]
