@@ -1311,3 +1311,48 @@ NEWLINE`, which returns a new array the size of the document: every dumped docum
 - **What would change our mind.** An atheris release that returns its comparison result without
   the extra reference would make the rule unnecessary for the fuzz run, but the test stays: any
   comparison hook that keeps results would hit the same array.
+
+### Addendum 2026-12-06: the race tests cancel pytest's hang dump
+
+- **What happened.** CI run 46597968876 (windows-2022, `slow`, Python 3.14.10) lost worker gw3
+  in `test_one_winner_creating_in_place` with `Windows fatal exception: access violation`. The
+  line is printed inside the per-test hang dump that `faulthandler_timeout = 60` arms, which had
+  started on that test's eight racing threads. An earlier dump in the same session shows
+  `test_one_winner_without_hard_links` also ran past 60 s. It happened once; the rerun passed. It
+  is not reproduced locally: no Windows runner is at hand, and the slow race tests on macOS never
+  crashed.
+- **Reading.** The dump walks every thread's frames from a watchdog thread without holding the
+  GIL. The race tests run 200 trials of 8 threads that create, rename and delete files, so frames
+  are made and freed while the dump reads them. The log points at the dump, not the commit path:
+  the dump broke off mid-line in racer Thread-2793's `_check_manifest` frame, and the fatal
+  handler's own dump, which follows, shows that thread already past it, in `make_folder`; no
+  thread there is marked as the current thread, which fits a fault in the watchdog, a thread
+  that runs no Python code. A reread of `durable_io` and `durable_reads` found each descriptor
+  closed once on every path; that only supports the log, it does not rule out a fault elsewhere.
+- **Decision.** Both race tests request the `no_hang_dump` fixture, which cancels that test's
+  dump and changes nothing else. Without the dump, the tests' own bounds (a 60 s barrier, then a
+  300 s join for each of 8 racers) could run past CI's 30-minute `slow` job, which would then be
+  cancelled with no test named. So both tests also carry pytest-timeout's
+  `timeout(600, method="thread")`: its timer thread holds the GIL, then ends the process. Under
+  pytest-xdist, as CI runs these tests, only the test's name is printed, as
+  `worker 'gw0' crashed while running ...`; the stacks are printed only in a run without workers
+  (`-n 0`).
+- **The 600 s fits the job.** `nox -s slow` runs, for each of two seeds, a parallel run and then
+  a `slow and timing` run with `-n 0`. On the green windows-2022 run 47620347310 (job
+  145989824846, 1,140 s in all): setup 85 s, seed 1 parallel 395 s, seed 1 timing 139 s, seed 2
+  parallel 378 s from +624 s, seed 2 timing 131 s. Seed 2's race tests start at +718 s and +799 s,
+  so a hang is named by +1,318 s or +1,399 s, under the 1,800 s job. In the crash run the second
+  race test starts near +825 s and would be named near +1,425 s, a margin of at least 375 s. A
+  Windows race takes about 100 s. No trial count, timeout or assertion changed. Every other test
+  keeps the 60 s dump.
+- **Tested.** Throwaway pytest processes run with a 1 s dump. A test that sleeps 2.5 s writes
+  `Timeout (0:00:01)` to stderr without the fixture and nothing with it; a no-op fixture fails the
+  second check. A test whose two threads wait forever, with the fixture and a 2 s thread timeout,
+  exits non-zero within 20 s, names the test and writes no dump; without the timeout mark it hangs
+  until the 60 s subprocess bound fails it. Two more tests fail if either race test drops the
+  fixture or the timeout mark. Locally, both race tests run under a 1 s dump with no dump written
+  (8.0 s and 4.7 s). Under pytest-xdist, a hung test with the mark is reported as
+  `worker 'gw0' crashed while running 'test_hang.py::test_racers_hang'`.
+- **What would change our mind.** A crash in a race test with the fixture in place, or an access
+  violation outside any dump, points back at the commit path or the interpreter, and is
+  investigated there.
