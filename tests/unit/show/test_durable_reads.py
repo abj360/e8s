@@ -43,8 +43,9 @@ from typing import IO
 
 import pytest
 
-from e8s.show import durable_reads
-from e8s.show.durable_reads import file_identity, has_same_bytes, listed_entries
+from e8s.show import durable_reads, file_compare
+from e8s.show.durable_reads import listed_entries
+from e8s.show.file_compare import file_identity, has_same_bytes
 from tests.fixtures.fsck_repos import list_like_windows, with_stat, with_zero_inode
 
 PIECE = 4
@@ -89,7 +90,7 @@ def test_same_file_under_two_names_has_the_same_bytes(
 
 
 def test_same_bytes_compares_every_piece(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(durable_reads, "COMPARE_PIECE_BYTES", PIECE)
+    monkeypatch.setattr(file_compare, "COMPARE_PIECE_BYTES", PIECE)
     base = b"abcd" * 5
     first, same, other = tmp_path / "a", tmp_path / "b", tmp_path / "c"
     first.write_bytes(base)
@@ -102,7 +103,7 @@ def test_same_bytes_compares_every_piece(tmp_path: Path, monkeypatch: pytest.Mon
 def test_same_bytes_reads_each_file_a_piece_at_a_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(durable_reads, "COMPARE_PIECE_BYTES", PIECE)
+    monkeypatch.setattr(file_compare, "COMPARE_PIECE_BYTES", PIECE)
     first, second = tmp_path / "a", tmp_path / "b"
     first.write_bytes(b"abcd" * 5)
     second.write_bytes(b"abcd" * 5)

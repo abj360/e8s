@@ -20,7 +20,6 @@ from e8s.show.document_dump import dump_json
 from e8s.show.durable_io import mapped_io
 from e8s.show.durable_reads import (
     existing_ancestor,
-    file_pieces,
     is_own_file,
     lies_within,
     listed_entries,
@@ -37,6 +36,7 @@ from e8s.show.file_backend import (
     SHOWS_DIR,
     SLOT_DIGITS,
 )
+from e8s.show.file_compare import file_pieces
 from e8s.show.history_models import Revision
 from e8s.show.layout import (
     ASSET_DIR,

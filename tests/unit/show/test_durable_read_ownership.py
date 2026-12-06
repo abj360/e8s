@@ -31,7 +31,7 @@ from typing import BinaryIO
 
 import pytest
 
-from e8s.show import durable_reads
+from e8s.show import durable_reads, file_compare
 from tests.fixtures import durable_reads_reference
 
 BYTES = b"four"
@@ -211,9 +211,7 @@ _CAPPED_CASES = [
 ]
 
 _REGULAR_CASES = [
-    pytest.param(
-        _Case("link", CAP, 0, 0, durable_reads._RefusedError), id="link", marks=POSIX_ONLY
-    ),
+    pytest.param(_Case("link", CAP, 0, 0, file_compare._RefusedError), id="link", marks=POSIX_ONLY),
     pytest.param(_Case("missing", CAP, 0, 0, FileNotFoundError), id="missing"),
     pytest.param(_Case("folder", CAP, 1, 1, None), id="folder", marks=POSIX_ONLY),
     pytest.param(_Case("fifo", CAP, 1, 1, None), id="fifo", marks=POSIX_ONLY),
@@ -264,14 +262,14 @@ def test_regression_open_regular_closes_each_descriptor_once(
     """A comparison's open closes a descriptor `os.fdopen` raised on before building a file."""
     path = _prepare(tmp_path / "read", case.kind, monkeypatch)
     ledger = _record(monkeypatch)
-    _check_closed_once(case, durable_reads._open_regular, path, ledger)
+    _check_closed_once(case, file_compare._open_regular, path, ledger)
 
 
 def _outcome(open_file: Opener, path: Path) -> Outcome:
     """Describes what an open did: the bytes it opened, None, or the exception it raised."""
     try:
         handle = open_file(path)
-    except (OSError, _RefusalError, durable_reads._RefusedError) as error:
+    except (OSError, _RefusalError, file_compare._RefusedError) as error:
         cause = None if error.__cause__ is None else type(error.__cause__)
         if isinstance(error, OSError):
             name = None if error.filename is None else Path(error.filename).name
@@ -317,7 +315,7 @@ def test_open_regular_answers_as_before(
 ) -> None:
     outcomes = []
     for name, open_regular in (
-        ("library", durable_reads._open_regular),
+        ("library", file_compare._open_regular),
         ("reference", durable_reads_reference.open_regular),
     ):
         with monkeypatch.context() as patch:
@@ -333,7 +331,7 @@ def test_open_regular_answers_as_before(
             _capped(durable_reads.opened_capped, CAP),
             _capped(durable_reads_reference.opened_capped, CAP),
         ),
-        (durable_reads._open_regular, durable_reads_reference.open_regular),
+        (file_compare._open_regular, durable_reads_reference.open_regular),
     ],
     ids=["opened_capped", "open_regular"],
 )

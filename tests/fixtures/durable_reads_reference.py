@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO
 
-from e8s.show import durable_reads
+from e8s.show import durable_reads, file_compare
 
 
 def opened_capped(
@@ -45,7 +45,7 @@ def opened_capped(
 
 def open_regular(path: Path) -> BinaryIO | None:
     """Opens a file only if its descriptor is a regular file, wrapping it after the check."""
-    descriptor = durable_reads._open_no_follow(path, durable_reads._refused)
+    descriptor = durable_reads._open_no_follow(path, file_compare._refused)
     is_regular = False
     try:
         is_regular = stat.S_ISREG(os.fstat(descriptor).st_mode)
