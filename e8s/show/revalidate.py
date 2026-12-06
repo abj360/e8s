@@ -423,16 +423,17 @@ def revalidate(
 ) -> ValidationReport:
     """Returns validate_show's report for an edited show, rechecking only what the edit reached.
 
-    The result equals `validate_show(after)`, order included. Issues of items the edit did not
-    reach are taken from `previous`; edits that cannot be bounded by item rerun the whole check.
+    The result equals `validate_show(after, motions=motions)`, order included. Issues of items
+    the edit did not reach are taken from `previous`; edits that cannot be bounded by item rerun
+    the whole check.
 
     That holds only when `previous` is `validate_show(before)` run with no sheet store, no
     comments and the same `motions`; the result has no sheet dependency or comment anchor
-    issues either. A `previous`
-    from another show or another run is not detected. The one check: a transition rechecked
-    spot by spot falls back to a full validation when its kept issues do not start with its
-    path checks in `before`. Every other stale issue is returned as it is. Issues that name no
-    item, such as dependency and comment anchor issues, are never carried over from `previous`.
+    issues either. A `previous` from another show or another run is not detected. The one
+    check: a transition rechecked spot by spot falls back to a full validation when its kept
+    issues do not start with its path checks in `before`. Every other stale issue is returned
+    as it is. Issues that name no item, such as dependency and comment anchor issues, are never
+    carried over from `previous`.
 
     >>> from e8s.choreo.models import PlacementPatch
     >>> from e8s.examples import two_set_show
@@ -460,7 +461,7 @@ def revalidate(
         motions: The custom motions that paths compile with; the same that `previous` used.
 
     Returns:
-        report: The same report `validate_show(after)` returns.
+        report: The same report `validate_show(after, motions=motions)` returns.
     """
     try:
         return run_checks(after, _checks(previous, before, after, motions))
