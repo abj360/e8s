@@ -18,6 +18,7 @@ Contains:
     space_along_huge_start(): records 4 spots spaced round a circle from starts of 1e17 m and
         1e308 m
     space_along_negative_start(): records spots spaced on a line and a circle from -10 m
+    space_by_interval_negative_start(): records spots 3 m apart on a line from -4 m
     scatter_nested_parts(): records a scatter seeded inside both of an invalid area's nested
         parts
     INPUT_CASES: the cases above
@@ -237,6 +238,23 @@ def space_along_negative_start(e8s: ModuleType) -> Mapping[str, Output]:
     }
 
 
+INTERVAL_START_M = -4.0
+INTERVAL_M = 3.0
+
+
+def space_by_interval_negative_start(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records spots 3 m apart spaced from -4 m on a 10 m line.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The call's record.
+    """
+    line = e8s.line((0.0, 0.0), (10.0, 0.0))
+    return {"windows": [outcome(e8s.space_by_interval, line, INTERVAL_M, start=INTERVAL_START_M)]}
+
+
 NESTED_GAP_M = 0.6
 
 
@@ -262,4 +280,9 @@ INPUT_CASES = (
     Case(area="geo", name="space_along_huge_start", run=space_along_huge_start),
     Case(area="geo", name="space_along_negative_start", run=space_along_negative_start),
     Case(area="geo", name="scatter_nested_parts", run=scatter_nested_parts),
+    Case(
+        area="geo",
+        name="space_by_interval_negative_start",
+        run=space_by_interval_negative_start,
+    ),
 )

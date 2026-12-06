@@ -119,7 +119,8 @@ def space_by_interval(
 ) -> Points:
     """Spaces spots `interval` meters apart; without n, places as many as fit.
 
-    On a closed curve a run that would close the loop leaves out the spot on the first one.
+    On a closed curve a run that would close the loop leaves out the spot on the first one. A
+    negative start on an open curve raises SpacingError.
 
     >>> from e8s.geo.shapes import line
     >>> len(space_by_interval(line((0, 0), (9, 0)), 3.0))
@@ -127,6 +128,12 @@ def space_by_interval(
     """
     step = require_finite_as(SpacingError, interval, name="interval", low=0.0, low_open=True)
     first = require_finite_as(SpacingError, start, name="start")
+    if first < 0 and not curve.closed:
+        raise SpacingError(
+            f"start {start} m is before the curve's first point",
+            hint="pass start >= 0 on an open curve; only a closed curve wraps a start round it",
+            context={"start": first},
+        )
     length = curve.length()
     available = length - first
     if not math.isfinite(available / step):

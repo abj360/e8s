@@ -1668,3 +1668,11 @@ reason = """\
   semantics and later ones by parity, so it accepted a first candidate there and grew 166 \
   samples for seed 0 (valid areas locate alike)"""
 expect = { nested = [{ error = "SpacingError", code = "SPACING" }] }
+
+[[case]]
+name = "geo.space_by_interval_negative_start"
+reason = """\
+  space_by_interval refuses a negative start on an open curve with SpacingError, as \
+  space_along does; v0.4.0 clamped the spots before the curve's first point onto it, stacking \
+  them there (a closed curve still wraps a negative start)"""
+expect = { windows = [{ error = "SpacingError", code = "SPACING" }] }

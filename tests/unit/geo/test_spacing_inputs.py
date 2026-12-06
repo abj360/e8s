@@ -20,6 +20,8 @@ Contains:
         round a circle from a start of 1e17 m or 1e308 m instead of stacking them on one point
     test_regression_space_along_refuses_a_negative_start_on_an_open_curve: raises SpacingError
         instead of stacking spots on the curve's first point
+    test_regression_space_by_interval_refuses_a_negative_start_on_an_open_curve: raises
+        SpacingError instead of stacking spots on the curve's first point
     test_regression_scatter_locates_nested_parts_by_crossing_parity: keeps only its seed when
         an invalid area's nested parts both hold it, where v0.4.0's GEOS kept 166 samples
 """
@@ -37,7 +39,15 @@ from e8s.core.errors import SchemaError, SpacingError
 from e8s.core.util import approx_equal
 from e8s.geo.regions import region
 from e8s.geo.shapes import circle, line
-from e8s.geo.spacing import block, concentric, distribute_on_points, fill, scatter, space_along
+from e8s.geo.spacing import (
+    block,
+    concentric,
+    distribute_on_points,
+    fill,
+    scatter,
+    space_along,
+    space_by_interval,
+)
 
 LINE = line((0.0, 0.0), (10.0, 0.0))
 SQUARE = region([(0, 0), (10, 0), (10, 10), (0, 10)])
@@ -145,3 +155,13 @@ def test_regression_scatter_locates_nested_parts_by_crossing_parity() -> None:
     with pytest.raises(SpacingError) as refused:
         scatter(nested, 2, NESTED_GAP_M, 0)
     assert refused.value.context["max_fit"] == 1
+
+
+@pytest.mark.parametrize("start", [-4.0, -1e-9])
+def test_regression_space_by_interval_refuses_a_negative_start_on_an_open_curve(
+    start: float,
+) -> None:
+    """Refuses a start before an open curve's first point, as space_along does."""
+    with pytest.raises(SpacingError, match="start"):
+        space_by_interval(LINE, 3.0, start=start)
+    assert len(space_by_interval(circle((0.0, 0.0), 1.0), 1.0, start=start)) >= 1
