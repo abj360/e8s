@@ -49,3 +49,8 @@ expect = { "pos:width" = [20.0] }
 name = "geo.svg_outline_data_d"
 ledger = "UP-9.1-38"
 expect = { curves = [1] }
+
+[[case]]
+name = "geo.space_along_closed_later_start"
+ledger = "UP-9.1-29"
+expect = { "pos:gaps" = [1.4142135623730951, 1.4142135623730951, 1.4142135623730951, 1.4142135623730951] }

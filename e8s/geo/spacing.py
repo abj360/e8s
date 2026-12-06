@@ -88,9 +88,10 @@ def space_along(
 ) -> Points:
     """Spaces n spots evenly by arc length between `start` and `end`.
 
-    With `endpoints=False`, spots sit at the centers of n equal cells. A closed curve spaced
-    over its full length never repeats the start. More than MAX_POINTS spots raise
-    SpacingError before any is computed.
+    `end` defaults to the curve's length, and on a closed curve to one full loop past `start`,
+    whose spots wrap around the loop. With `endpoints=False`, spots sit at the centers of n
+    equal cells. A closed curve spaced over its full length never repeats the start. More than
+    MAX_POINTS spots raise SpacingError before any is computed.
 
     >>> from e8s.geo.shapes import line
     >>> space_along(line((0, 0), (4, 0)), 3).tolist()

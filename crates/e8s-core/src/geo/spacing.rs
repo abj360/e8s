@@ -24,7 +24,7 @@ use crate::base::{ContextValue, CoreError, CoreResult, ErrorCode, ErrorKind};
 use super::alloc::{push, vec_for};
 use super::errors::reject_nan;
 use super::font_strokes::pairwise_sum;
-use super::numeric::{DEG_TO_RAD, Point};
+use super::numeric::{DEG_TO_RAD, Point, remainder};
 
 /// The share of an interval by which a count of spots still fits, so rounding never drops one.
 pub const FIT_EPS: f64 = 1e-9;
@@ -106,16 +106,22 @@ fn is_full_loop(a: f64, b: f64) -> bool {
     diff <= (LOOP_REL_TOL * b).abs() || diff <= (LOOP_REL_TOL * a).abs()
 }
 
-/// Returns the end of a spacing: `end` when given, else the curve's length.
-fn stop_of(length: f64, end: Option<f64>) -> CoreResult<f64> {
-    end.map_or(Ok(length), |end| finite_length("end", end))
+/// Returns the end of a spacing: `end` when given, else the curve's length, or one full loop
+/// past `start` on a closed curve.
+fn stop_of(length: f64, closed: bool, start: f64, end: Option<f64>) -> CoreResult<f64> {
+    match end {
+        Some(end) => finite_length("end", end),
+        None if closed => Ok(start + length),
+        None => Ok(length),
+    }
 }
 
-/// Returns the arc lengths of `n` spots spaced evenly from `start` to `end`, which defaults to
-/// the curve's length.
+/// Returns the arc lengths of `n` spots spaced evenly from `start` to `end`.
 ///
-/// With `endpoints` false, spots sit at the centers of n equal cells. A closed curve spaced over
-/// its full length never repeats the start. One spot sits halfway.
+/// `end` defaults to the curve's length, and on a closed curve to one full loop past `start`,
+/// so a loop spaced from a later start still closes evenly; a closed curve wraps every arc
+/// length onto its loop. With `endpoints` false, spots sit at the centers of n equal cells; a
+/// closed curve spaced over its full length never repeats the start. One spot sits halfway.
 ///
 /// # Errors
 ///
@@ -132,16 +138,23 @@ pub fn along_stations(
     require_spots(n)?;
     let length = finite_length("length", length)?;
     let start = finite_length("start", start)?;
-    let stop = stop_of(length, end)?;
+    let stop = stop_of(length, closed, start, end)?;
+    let wrap = |s: f64| {
+        if closed && length > 0.0 {
+            remainder(s, length)
+        } else {
+            s
+        }
+    };
     let mut stations = vec_for(n, STATIONS)?;
     if n == 1 {
-        stations.push((start + stop) / 2.0);
+        stations.push(wrap((start + stop) / 2.0));
         return Ok(stations);
     }
     let span = stop - start;
     if !endpoints {
         let step = span / n as f64;
-        stations.extend((0..n).map(|k| start + step * (k as f64 + 0.5)));
+        stations.extend((0..n).map(|k| wrap(start + step * (k as f64 + 0.5))));
         return Ok(stations);
     }
     let divisions = if closed && is_full_loop(span, length) {
@@ -149,7 +162,7 @@ pub fn along_stations(
     } else {
         n - 1
     } as f64;
-    stations.extend((0..n).map(|k| start + span * k as f64 / divisions));
+    stations.extend((0..n).map(|k| wrap(start + span * k as f64 / divisions)));
     Ok(stations)
 }
 
@@ -317,6 +330,16 @@ mod tests {
         assert_eq!(nan.map_err(|e| e.kind()), Err(ErrorKind::Schema));
         let infinite = along_stations(TEN, false, 3, 0.0, Some(f64::INFINITY), true);
         assert_eq!(infinite.map_err(|e| e.kind()), Err(ErrorKind::Spacing));
+        Ok(())
+    }
+
+    #[test]
+    fn closed_curve_wraps_a_full_loop_from_a_later_start() -> CoreResult<()> {
+        assert_eq!(
+            along_stations(4.0, true, 4, 1.0, None, true)?,
+            vec![1.0, 2.0, 3.0, 0.0]
+        );
+        assert_eq!(along_stations(4.0, true, 1, 1.0, None, true)?, vec![3.0]);
         Ok(())
     }
 

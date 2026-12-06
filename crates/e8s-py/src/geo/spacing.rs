@@ -106,11 +106,12 @@ fn generator(seed: &Bound<'_, PyInt>) -> PyResult<Pcg64> {
 }
 
 /// Returns the arc lengths of `n` spots spaced evenly from `start` to `end` on a curve of
-/// `length`; `end` defaults to the length.
+/// `length`; `end` defaults to the length, or one loop past `start` on a closed curve, whose
+/// arc lengths wrap onto its loop.
 ///
 /// >>> from e8s._core.geo import along_stations
-/// >>> along_stations(4.0, True, 4, 0.0, None, True).tolist()
-/// [0.0, 1.0, 2.0, 3.0]
+/// >>> along_stations(4.0, True, 4, 1.0, None, True).tolist()
+/// [1.0, 2.0, 3.0, 0.0]
 #[pyfunction]
 #[pyo3(signature = (length, closed, n, start, end, endpoints))]
 fn along_stations<'py>(

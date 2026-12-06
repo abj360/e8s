@@ -459,8 +459,6 @@ def test_regression_space_with_gaps_closed_curve_does_not_repeat_start() -> None
     assert float(np.linalg.norm(pts[0] - pts[-1])) > CLEAR_SEPARATION_M
 
 
-@pytest.mark.defect("UP-9.1-29")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-29")
 def test_regression_space_along_closed_curve_wraps_from_a_later_start() -> None:
     """Spaces spots evenly around a circle even when start > 0 (audit 9.1)."""
     pts = space_along(circle((0.0, 0.0), 1.0), RING_SPOTS, start=RING_START_M)
