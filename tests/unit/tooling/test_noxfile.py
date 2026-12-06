@@ -328,6 +328,11 @@ RUNS_RUST_JOB = "needs.changes.result != 'success' || needs.changes.outputs.rust
 RUST_STEP_ENV = f"${{{{ {RUNS_RUST_JOB} }}}}"
 RUST_STEP_GATE = re.compile(r"^env\.RUN_RUST_JOB [!=]= 'true'( && .+)?$")
 RUST_JOB_OSES = "[ubuntu-24.04, macos-15]"
+# The jobs whose sessions build the wasm crate, which is its own workspace with its own target.
+WASM_BUILDING_JOBS = (RUST_JOB, PARITY_JOBS[0])
+CACHED_WORKSPACES = (
+    "          workspaces: |\n            . -> target\n            crates/e8s-wasm -> target\n"
+)
 RUST_SESSION_STEP = "run: uv run --locked nox -s rust"
 RUST_OUTPUT = "rust: ${{ steps.classify.outputs.rust }}"
 CACHE_RESTORE_STEP = re.compile(r"uses: actions/cache/restore@[0-9a-f]{40}\b")
@@ -912,6 +917,16 @@ def test_rust_cache_saves_only_from_main() -> None:
     workflow = CI_WORKFLOW.read_text(encoding="utf-8")
     assert workflow.count("Swatinem/rust-cache@") >= len(GATED_JOBS)
     assert rust_caches_saved_off_main(workflow) == []
+
+
+def test_wasm_building_jobs_cache_both_cargo_workspaces() -> None:
+    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
+    for name in WASM_BUILDING_JOBS:
+        caches = [
+            step for step in job_steps(ci_job(workflow, name)) if RUST_CACHE_STEP.search(step)
+        ]
+        assert len(caches) == 1, name
+        assert CACHED_WORKSPACES in caches[0], name
 
 
 def test_rust_caches_saved_off_main_sees_a_missing_or_wrong_condition() -> None:
