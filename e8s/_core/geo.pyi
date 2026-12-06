@@ -291,7 +291,9 @@ def along_stations(
 def interval_stations(
     length: float, interval: float, start: float, count: int, share: float
 ) -> npt.NDArray[np.float64]: ...
-def gap_stations(length: float, extra: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]: ...
+def gap_stations(
+    length: float, closed: bool, extra: npt.NDArray[np.float64]
+) -> npt.NDArray[np.float64]: ...
 def block_points(
     origin: Point,
     rows: int,

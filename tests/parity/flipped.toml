@@ -72,3 +72,14 @@ expect = { windows = [{ error = "SpacingError", code = "SPACING" }, { spots = 3 
 name = "geo.space_by_interval_closed_seam"
 ledger = "UP-9.1-26"
 expect = { spots = [10], "pos:seam_gap" = [0.6180339887498948] }
+
+[[case]]
+name = "geo.space_with_gaps_closed"
+ledger = "UP-9.1-27"
+expect = { "pos:gaps" = [
+  1.473591091188275,
+  1.093233352957415,
+  1.093233352957415,
+  1.093233352957415,
+  1.093233352957415,
+] }

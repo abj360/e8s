@@ -449,8 +449,6 @@ def test_regression_space_by_interval_closed_curve_has_no_seam_duplicate() -> No
     assert float(np.linalg.norm(pts[0] - pts[-1])) > CLEAR_SEPARATION_M
 
 
-@pytest.mark.defect("UP-9.1-27")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-27")
 def test_regression_space_with_gaps_closed_curve_does_not_repeat_start() -> None:
     """Keeps the last spot off the first spot on a closed curve (audit 9.1)."""
     pts = space_with_gaps(circle((0.0, 0.0), 1.0), 5, [(0, GAP_EXTRA_M)])

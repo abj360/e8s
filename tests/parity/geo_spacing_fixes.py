@@ -10,6 +10,7 @@ Contains:
     space_along_end_before_start(): records a window whose end comes before its start
     space_along_end_past_length(): records a window that ends past an open curve's length
     space_by_interval_closed_seam(): records the spots a circle holds a tenth of its loop apart
+    space_with_gaps_closed(): records the step from the last spot back to the first on a circle
     FIX_CASES: the cases above
 """
 
@@ -129,9 +130,24 @@ def space_by_interval_closed_seam(e8s: ModuleType) -> Mapping[str, Output]:
     }
 
 
+def space_with_gaps_closed(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records 5 spots around a unit circle with 0.5 m extra after the first.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The 5 gaps, the last one closing the loop.
+    """
+    ring = e8s.circle((0.0, 0.0), 1.0)
+    spots = e8s.space_with_gaps(ring, GAP_SPOTS, [(0, GAP_EXTRA_M)])
+    return {"pos:gaps": _loop_gaps(np.asarray(spots, dtype=np.float64))}
+
+
 FIX_CASES = (
     Case(area="geo", name="space_along_closed_later_start", run=space_along_closed_later_start),
     Case(area="geo", name="space_along_end_before_start", run=space_along_end_before_start),
     Case(area="geo", name="space_along_end_past_length", run=space_along_end_past_length),
     Case(area="geo", name="space_by_interval_closed_seam", run=space_by_interval_closed_seam),
+    Case(area="geo", name="space_with_gaps_closed", run=space_with_gaps_closed),
 )

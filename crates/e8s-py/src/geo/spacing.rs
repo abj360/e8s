@@ -153,20 +153,23 @@ fn interval_stations(
 }
 
 /// Returns the arc lengths of spots spaced evenly on a curve of `length` with `extra[i]` meters
-/// after spot i.
+/// after spot i; a closed curve takes one more step, back to its first spot.
 ///
 /// >>> import numpy as np
 /// >>> from e8s._core.geo import gap_stations
-/// >>> gap_stations(10.0, np.array([2.0, 0.0])).tolist()
+/// >>> gap_stations(10.0, False, np.array([2.0, 0.0])).tolist()
 /// [0.0, 6.0, 10.0]
 #[pyfunction]
 fn gap_stations<'py>(
     py: Python<'py>,
     length: f64,
+    closed: bool,
     extra: PyReadonlyArray1<'py, f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let extra = extra.as_slice()?;
-    let stations = guard("gap_stations", || spacing::gap_stations(length, extra))?;
+    let stations = guard("gap_stations", || {
+        spacing::gap_stations(length, closed, extra)
+    })?;
     Ok(PyArray1::from_vec(py, stations))
 }
 

@@ -283,6 +283,9 @@ def space_proportional(curves: Sequence[Curve], n: int) -> list[Points]:
 def space_with_gaps(curve: Curve, n: int, gaps: Sequence[tuple[int, Meters]]) -> Points:
     """Spaces n spots evenly, adding `extra_m` after the spot at each listed index.
 
+    A closed curve takes one more even step, from the last spot back to the first, so the last
+    spot never lands on the first.
+
     >>> from e8s.geo.shapes import line
     >>> space_with_gaps(line((0, 0), (10, 0)), 3, [(0, 2.0)])[:, 0].tolist()
     [0.0, 6.0, 10.0]
@@ -293,7 +296,7 @@ def space_with_gaps(curve: Curve, n: int, gaps: Sequence[tuple[int, Meters]]) ->
         if not 0 <= index < n - 1:
             raise SpacingError(f"gap index {index} out of range", hint=f"use 0..{n - 2}")
         extra[index] += meters
-    stations = gap_stations(curve.length(), extra)
+    stations = gap_stations(curve.length(), bool(curve.closed), extra)
     return curve.point_at(stations)
 
 

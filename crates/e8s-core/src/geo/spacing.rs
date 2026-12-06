@@ -222,18 +222,24 @@ pub fn interval_stations(
     Ok(stations)
 }
 
-/// Returns the arc lengths of `extra.len() + 1` spots spaced evenly in that many minus one
-/// steps, with `extra[i]` meters added after spot i.
+/// Returns the arc lengths of spots spaced evenly with `extra[i]` meters added after spot i.
+///
+/// An open curve holds `extra.len() + 1` spots in that many minus one steps; a closed curve
+/// takes one more step back to its first spot, so its last spot never lands on the first.
 ///
 /// # Errors
 ///
 /// Returns a SchemaError for a NaN input and a SpacingError when the gaps exceed the length.
-pub fn gap_stations(length: f64, extra: &[f64]) -> CoreResult<Vec<f64>> {
+pub fn gap_stations(length: f64, closed: bool, extra: &[f64]) -> CoreResult<Vec<f64>> {
     reject_nan("length", length)?;
     for &value in extra {
         reject_nan("gap", value)?;
     }
-    let steps = extra.len().max(1);
+    let steps = if closed {
+        extra.len() + 1
+    } else {
+        extra.len().max(1)
+    };
     let step = (length - pairwise_sum(extra)) / steps as f64;
     if step < 0.0 {
         return Err(spacing_error(
@@ -387,8 +393,18 @@ mod tests {
 
     #[test]
     fn gaps_add_room_after_their_spot() -> CoreResult<()> {
-        assert_eq!(gap_stations(TEN, &[2.0, 0.0])?, vec![0.0, 6.0, 10.0]);
-        assert!(gap_stations(1.0, &[2.0]).is_err());
+        assert_eq!(gap_stations(TEN, false, &[2.0, 0.0])?, vec![0.0, 6.0, 10.0]);
+        assert!(gap_stations(1.0, false, &[2.0]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn closed_gaps_take_one_step_back_to_the_start() -> CoreResult<()> {
+        assert_eq!(
+            gap_stations(8.0, true, &[0.0, 0.0, 0.0])?,
+            vec![0.0, 2.0, 4.0, 6.0]
+        );
+        assert_eq!(gap_stations(8.0, true, &[])?, vec![0.0]);
         Ok(())
     }
 
