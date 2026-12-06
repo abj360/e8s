@@ -26,6 +26,7 @@ Contains:
 
 import math
 from collections.abc import Callable, Mapping
+from functools import cache
 from types import ModuleType
 
 import numpy as np
@@ -44,6 +45,7 @@ COMB_SIZES = (2_000, 20_000)
 SPIRAL_SIZES = (4_000, 20_000)
 FAN_SIZES = (1_000, 4_000)
 STAIR_SIZES = (50, 200, 500, 2_000, 20_000)
+STAIR_REPEATS = 20
 SNAP_RADIUS_M = 50.0
 SNAPPED = ((2_000, 0.1), (20_000, 0.01))
 HOLE_LAYOUTS = (
@@ -204,8 +206,16 @@ def region_fans_timed(e8s: ModuleType) -> Mapping[str, Output]:
     return {"counts": _built(e8s, fan, FAN_SIZES)}
 
 
+@cache
+def _staircases() -> tuple[Outline, ...]:
+    return tuple(staircase(n) for n in STAIR_SIZES)
+
+
 def region_staircases_timed(e8s: ModuleType) -> Mapping[str, Output]:
-    """Builds regions from staircases of 50 to 20,000 points.
+    """Builds regions from staircases of 52 to 20,002 points, STAIR_REPEATS times over.
+
+    The staircases are built once, outside the timing, since building them in Python costs
+    far more than checking them.
 
     Args:
         e8s: The e8s module under test.
@@ -213,7 +223,11 @@ def region_staircases_timed(e8s: ModuleType) -> Mapping[str, Output]:
     Returns:
         outputs: The vertex count of each region built.
     """
-    return {"counts": _built(e8s, staircase, STAIR_SIZES)}
+    stairs = _staircases()
+    counts: list[JsonValue] = []
+    for _ in range(STAIR_REPEATS):
+        counts = [len(e8s.region(outline).exterior.coords) for outline in stairs]
+    return {"counts": counts}
 
 
 def region_snapped_circles_timed(e8s: ModuleType) -> Mapping[str, Output]:
