@@ -297,11 +297,14 @@ jobs:
             cd ..
           done
 
+  # maturin writes the sdist's own Cargo.toml but ships Cargo.lock as it is, so the job also
+  # builds a wheel from the sdist, as an install from it does, refusing a lock the sdist's
+  # workspace would rewrite.
   sdist:
     name: sdist
     needs: version
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -320,3 +323,15 @@ jobs:
           name: sdist
           path: dist/*.tar.gz
           if-no-files-found: error
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: Build a wheel from the sdist with the locked Cargo.lock
+        env:
+          MATURIN_PEP517_ARGS: --locked --profile dist
+        run: uv build --wheel --out-dir sdist-wheel dist/*.tar.gz
+      - name: Check the build used the pinned toolchain
+        run: eval "$CHECK_PINNED_RUSTC"

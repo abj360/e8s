@@ -383,6 +383,8 @@ PINNED_IMAGE = re.compile(r"@(?:sha256:[0-9a-f]{64}|<matrix\.digest_\d+>)$")
 IMAGE_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 IMAGE_LOOP = 'for image in "$IMAGE_313" "$IMAGE_314"; do'
 LOCK_UNCHANGED = "run: git diff --exit-code -- Cargo.lock"
+SDIST_WHEEL_RUN = "uv build --wheel --out-dir sdist-wheel dist/*.tar.gz"
+SDIST_WHEEL_ARGS = "--locked --profile dist"
 ON_A_TAG = "github.ref_type == 'tag'"
 RELEASE_VERSION_RUN = 'python3 scripts/check_release_version.py "$TAG"'
 TESTS_FROM_SUITE = "run: mkdir suite && cp -R tests pyproject.toml suite/"
@@ -1428,6 +1430,18 @@ def test_wheels_workflow_builds_eight_wheels_and_the_sdist() -> None:
     assert step_value(sdist, "command", WITH_INDENT) == "sdist"
     assert LOCK_UNCHANGED in ci_job(workflow, SDIST_JOB)
     assert workflow.count("if-no-files-found: error") == len(WHEEL_JOBS) + 1
+
+
+def test_regression_sdist_job_builds_a_wheel_from_the_sdist_locked() -> None:
+    """The sdist job built only the sdist, so CI passed a Cargo.lock that the sdist's own
+    workspace would rewrite, while `nox -s wheels` refused it under --locked."""
+    steps = job_steps(ci_job(WHEELS_WORKFLOW.read_text(encoding="utf-8"), SDIST_JOB))
+    runs = [step_value(step, "run") for step in steps]
+    (build,) = [step for step in steps if step_value(step, "run") == SDIST_WHEEL_RUN]
+    assert step_value(build, "MATURIN_PEP517_ARGS", WITH_INDENT) == SDIST_WHEEL_ARGS
+    assert runs.index(TOOLCHAIN_STEP) < runs.index(SDIST_WHEEL_RUN)
+    uploaded = next(index for index, step in enumerate(steps) if UPLOAD_STEP in step)
+    assert uploaded < runs.index(SDIST_WHEEL_RUN)
 
 
 def test_wheels_jobs_wait_for_the_release_version_check() -> None:
