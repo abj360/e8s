@@ -1260,3 +1260,72 @@ expect = { calls = [
   { error = "SchemaError", code = "SCHEMA" },
   { error = "SchemaError", code = "SCHEMA" },
 ] }
+
+[[case]]
+name = "forms.solver_refusals"
+reason = """\
+  the min-sum solver refuses the matrices SciPy refused, with E8sError subclasses instead of \
+  ValueError: SchemaError (SCHEMA) for a NaN or negative infinite cost, MatchError (MATCH) \
+  when no full assignment has a finite cost"""
+expect = { solve_sum = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "MatchError", code = "MATCH" },
+  { error = "MatchError", code = "MATCH" },
+  { error = "MatchError", code = "MATCH" },
+  { ok = [1, 0] },
+  { ok = [0, 1] },
+  { ok = [0] },
+  { ok = [] },
+  { ok = [] },
+] }
+
+[[case]]
+name = "forms.nan_inputs_raise_schema_errors"
+reason = """\
+  every solver refuses a NaN cost or point with SchemaError, where v0.4.0 read a NaN cost as a \
+  forbidden pair (and bottleneck_value returned a threshold) and a NaN point as crossing \
+  nothing"""
+expect = { solve_ordered = [
+  { error = "SchemaError", code = "SCHEMA" },
+], min_max_threshold = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+], bottleneck_value = [
+  { error = "SchemaError", code = "SCHEMA" },
+], crossing_mask = [
+  { error = "SchemaError", code = "SCHEMA" },
+], count_crossings = [
+  { error = "SchemaError", code = "SCHEMA" },
+], improve_by_swaps = [
+  { error = "SchemaError", code = "SCHEMA" },
+] }
+
+[[case]]
+name = "forms.ordered_without_columns"
+reason = """\
+  an ordered solve of rows with no columns finds no assignment and returns no columns, as for \
+  any other matrix with no ordered assignment, where v0.4.0 raised numpy's ValueError"""
+expect = { solve_ordered = [{ ok = [] }, { ok = [] }, { ok = [] }, { ok = [] }] }
+
+[[case]]
+name = "forms.ordered_combine_names"
+reason = """\
+  an ordered solve refuses a combine name other than "sum" or "max" with SchemaError, where \
+  v0.4.0 solved any name but "sum" as "max""""
+expect = { solve_ordered = [
+  { ok = [0, 1, 2] },
+  { ok = [1, 2, 3] },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+] }
+
+[[case]]
+name = "forms.bottleneck_mixed_zeros"
+reason = """\
+  when the zero costs have both signs, a zero threshold (min_max_threshold, bottleneck_value) \
+  is positive zero; v0.4.0 kept whichever zero np.unique's sort put first, so its sign depended \
+  on the number, order and platform of the costs (either sign occurs for mixed zeros)"""
+expect = { thresholds = ["0.0", "0.0", "0.0", "0.0", "0.0", "0.0"] }

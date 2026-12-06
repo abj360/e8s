@@ -69,7 +69,7 @@ cache-keys = [
 [dependency-groups]
 wheel-test = [
     "e8s[all]",
-    "hypothesis==6.170.17",
+    "hypothesis==6.170.23",
     "jsonschema==4.26.0",
     "pytest==9.2.0",
     "rfc8785==0.1.4",
