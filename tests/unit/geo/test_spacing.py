@@ -442,8 +442,6 @@ def test_regression_space_along_caps_the_point_count() -> None:
     assert len(space_along(LINE, 3)) == 3
 
 
-@pytest.mark.defect("UP-9.1-26")
-@pytest.mark.xfail(strict=True, reason="UP-9.1-26")
 def test_regression_space_by_interval_closed_curve_has_no_seam_duplicate() -> None:
     """Places L/10 spots on a circle without a coincident first and last spot (audit 9.1)."""
     ring = circle((0.0, 0.0), 1.0)

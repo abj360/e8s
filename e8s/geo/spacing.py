@@ -105,6 +105,11 @@ def space_along(
     return curve.point_at(stations)
 
 
+def _seam_spot(curve: Curve, length: Meters, interval: Meters, max_fit: int) -> int:
+    """Returns 1 when the last of `max_fit` spots would land on the first of a closed curve."""
+    return int(bool(curve.closed) and max_fit - 1 >= length / interval - FIT_EPS)
+
+
 def space_by_interval(
     curve: Curve,
     interval: Meters,
@@ -113,6 +118,8 @@ def space_by_interval(
     align: Literal["start", "end", "center"] = "start",
 ) -> Points:
     """Spaces spots `interval` meters apart; without n, places as many as fit.
+
+    On a closed curve a run that would close the loop leaves out the spot on the first one.
 
     >>> from e8s.geo.shapes import line
     >>> len(space_by_interval(line((0, 0), (9, 0)), 3.0))
@@ -129,6 +136,7 @@ def space_by_interval(
             context={"interval": interval},
         )
     max_fit = math.floor(available / step + FIT_EPS) + 1
+    max_fit -= _seam_spot(curve, length, step, max_fit)
     count = max_fit if n is None else n
     if count > max_fit:
         raise SpacingError(
