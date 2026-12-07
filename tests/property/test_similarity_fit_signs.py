@@ -42,9 +42,9 @@ MAX_STEP = 20
 MATCH_TOL = 1e-9
 SPREAD_TOL = 1e-12
 RANK_ONE_RATIO = 1e-9
-# Within this factor of RANK_ONE_RATIO the reflection guard compares singular values that
-# LAPACK computes only to a few ulp of the larger one, so the side a set falls on is LAPACK's.
-GUARD_BAND = 10.0
+# Within this factor of RANK_ONE_RATIO, v0.4.0 (LAPACK's singular values) and the closed form
+# both decide the reflection guard on rounding noise, measured at most 1.6e-7 relative.
+GUARD_BAND = 1.0 + 1e-6
 # A second singular value this small next to the first is rounding noise of a true zero.
 NULL_RATIO = 1e-12
 DEGENERATE = "DEGENERATE"
