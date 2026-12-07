@@ -16,6 +16,8 @@ Contains:
 
 from collections.abc import Callable
 
+from e8s._core import cast as core_cast
+from e8s.cast import select
 from tests.parity.run import AreaRun
 
 PREFIX = "cast."
@@ -28,6 +30,7 @@ def _passed(run: AreaRun, case: str) -> None:
 
 
 def test_selection_results_and_errors_match_v040(parity_area: Callable[[str], AreaRun]) -> None:
+    assert select.normalize_v1_selector("T1+T2&T2") == core_cast.normalize_v1_selector("T1+T2&T2")
     run = parity_area("cast")
     for case in ("selection_results_and_errors", "selection_parsing"):
         _passed(run, case)
