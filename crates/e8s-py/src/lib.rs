@@ -3,6 +3,7 @@
 //! Contains:
 //!     base: the bindings of the base area, which fill `e8s._core.core`
 //!     cache: one converted core value per frozen part, keyed by the part's identity
+//!     cast: the bindings of the cast area, which fill `e8s._core.cast`
 //!     errors: the error boundary that turns core errors and panics into e8s exceptions
 //!     forms: the bindings of the forms area, which fill `e8s._core.forms`
 //!     geo: the bindings of the geo area, which fill `e8s._core.geo`
@@ -17,6 +18,7 @@
 
 pub mod base;
 pub mod cache;
+pub mod cast;
 pub mod errors;
 pub mod forms;
 pub mod geo;
@@ -59,6 +61,7 @@ const GEO_AREA: &str = "geo";
 const TIME_AREA: &str = "time";
 const SHEET_AREA: &str = "sheet";
 const FORMS_AREA: &str = "forms";
+const CAST_AREA: &str = "cast";
 
 /// Adds a private hook to a module by its own name, keeping it out of the module's `__all__`.
 ///
@@ -103,6 +106,9 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         }
         if area == FORMS_AREA {
             forms::add_all(&submodule)?;
+        }
+        if area == CAST_AREA {
+            cast::add_all(&submodule)?;
         }
         m.add(area, &submodule)?;
         modules.set_item(name, &submodule)?;

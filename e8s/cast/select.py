@@ -1,6 +1,9 @@
 """
 select.py --- the selection language plus spatial picks, ordering, splitting and mirror pairing
 
+The compiled core parses and resolves selectors and makes the spatial picks; this module builds
+the universe a selector resolves against and wraps the core's results in Selections.
+
 Contains:
     Selection: re-exports the ordered, duplicate-free ID set from e8s.core.selection
     Selector: re-exports the alias for anything that picks spots
@@ -22,8 +25,8 @@ Contains:
 
 import math
 import re
-from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
+from itertools import compress
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 import numpy as np
@@ -33,23 +36,18 @@ from scipy.sparse import coo_array, csr_array
 from scipy.sparse.csgraph import connected_components, min_weight_full_bipartite_matching
 from scipy.spatial import cKDTree
 
+from e8s._core import cast as core_cast
+from e8s._core.geo import locate_points
 from e8s.cast.models import Cast
 from e8s.choreo.models import Placement, Set
-from e8s.core.caps import MAX_DEPTH, MAX_RANGE, MAX_TEXT_CHARS, require_size
-from e8s.core.error_codes import ErrorCode
-from e8s.core.errors import GeometryError, SchemaError, UnknownRefError
+from e8s.core.caps import MAX_RANGE, require_size
+from e8s.core.errors import GeometryError, SchemaError
 from e8s.core.ids import FormId, SpotId
 from e8s.core.selection import Selection as Selection
 from e8s.core.selection import Selector as Selector
 from e8s.core.selection import operand_ids
 from e8s.core.types import Meters, Point, Points, Region
-from e8s.core.util import (
-    RANGE_PATTERN,
-    close_matches,
-    natural_sort,
-    parse_range,
-    split_id,
-)
+from e8s.core.util import natural_sort, split_id
 from e8s.geo.curve_base import Curve
 from e8s.geo.regions import Area, region
 
@@ -57,23 +55,15 @@ if TYPE_CHECKING:
     from e8s.show.models import Show
 
 TOKEN_PATTERN = re.compile(r"[+\-&()]|[^\s+&()\-][^\s+&()]*")
-VALID_FORMS = (
-    "use T4, T1-T8, T*, all, group:<key>, form:<id>, tag:<tag>, shape:circle|rectangle or "
-    "sel:<name>, joined by + (union), - (difference), & (intersection) and parentheses; "
-    "put spaces or parentheses around operators (T1 + T2 - T3); T2-T3 without spaces is a range"
-)
 OPERATORS = ("+", "-", "&")
-ALL_WORD = "all"
-PREFIX_MARK = "*"
 KIND_SEPARATOR = ":"
-SHAPE_KINDS = ("circle", "rectangle")
-SPOT_KINDS = ("group", "tag", "shape", "sel")
 AXIS_EPS = 1e-9
 MIRROR_TIE_M = 1e-9
 MIRROR_SEARCH_SLACK = 1e-9
 
 type FloatArray = npt.NDArray[np.float64]
 type IntArray = npt.NDArray[np.intp]
+type BoolArray = npt.NDArray[np.bool_]
 type OrderBy = Literal["form", "x", "y"] | Curve
 type RegionLike = Area | Region | Points | Sequence[Point]
 
@@ -105,35 +95,6 @@ class _Universe(NamedTuple):
     source: str
     cast: Cast | None
     forms: dict[str, tuple[SpotId, ...]] | None
-    positions: dict[str, int]
-
-
-def _bad_token(message: str, position: int, expr: str) -> SchemaError:
-    return SchemaError(
-        message, hint=VALID_FORMS, context={"position": position, "expression": expr}
-    )
-
-
-def _glued(expr: str, position: int) -> bool:
-    neighbours = (expr[position - 1 : position], expr[position + 1 : position + 2])
-    return any(c and not c.isspace() and c not in "()" for c in neighbours)
-
-
-def _tokens(expr: str) -> list[SelectorToken]:
-    require_size(len(expr), MAX_TEXT_CHARS, what="expression characters")
-    return [SelectorToken(match[0], match.start()) for match in TOKEN_PATTERN.finditer(expr)]
-
-
-def _tokenize(expr: str) -> list[SelectorToken]:
-    tokens = _tokens(expr)
-    for token in tokens:
-        if token.text in OPERATORS and _glued(expr, token.position):
-            raise _bad_token(
-                f"operator {token.text!r} must be separated by spaces or parentheses",
-                token.position,
-                expr,
-            )
-    return tokens
 
 
 def _set_forms(set_: Set) -> dict[str, tuple[SpotId, ...]]:
@@ -152,32 +113,15 @@ def _order_key(placement: Placement) -> float:
 
 
 def _universe(source: "Show | Set | Cast") -> _Universe:
+    """Builds the parts a selector resolves against; the core converts them once per source."""
     if isinstance(source, Cast):
-        return _universe_of(source.ids(), "cast", source, None)
+        return _Universe(source.ids(), "cast", source, None)
     if isinstance(source, Set):
-        return _universe_of(source.entity_ids(), "set", None, _set_forms(source))
+        return _Universe(source.entity_ids(), "set", None, _set_forms(source))
     forms: dict[str, tuple[SpotId, ...]] = {
         form_id: form.spots for form_id, form in source.forms.items()
     }
-    return _universe_of(source.cast.ids(), "show", source.cast, forms)
-
-
-def _universe_of(
-    ids: tuple[SpotId, ...],
-    source: str,
-    cast: Cast | None,
-    forms: dict[str, tuple[SpotId, ...]] | None,
-) -> _Universe:
-    return _Universe(ids, source, cast, forms, {spot_id: i for i, spot_id in enumerate(ids)})
-
-
-def _unknown(kind: str, name: str, known: Sequence[str], token: SelectorToken) -> UnknownRefError:
-    close = close_matches(name, known)
-    return UnknownRefError(
-        f"unknown {kind} {name!r}",
-        hint=f"did you mean {', '.join(close)}?" if close else f"check the {kind} name",
-        context={"position": token.position, kind: name},
-    )
+    return _Universe(source.cast.ids(), "show", source.cast, forms)
 
 
 def label_prefix(spot_id: str) -> str | None:
@@ -188,108 +132,6 @@ def label_prefix(spot_id: str) -> str | None:
     """
     prefix, number = split_id(spot_id)
     return None if number is None else prefix
-
-
-def _resolve_prefix(universe: _Universe, token: SelectorToken) -> tuple[SpotId, ...]:
-    prefix = token.text[: -len(PREFIX_MARK)]
-    found = tuple(i for i in universe.ids if label_prefix(i) == prefix)
-    if not found:
-        known = sorted({p for p in map(label_prefix, universe.ids) if p is not None})
-        raise _unknown("prefix", prefix, known, token)
-    return found
-
-
-def _resolve_range(universe: _Universe, token: SelectorToken) -> tuple[SpotId, ...]:
-    expanded = parse_range(token.text)
-    at = universe.positions
-    for endpoint in (expanded[0], expanded[-1]):
-        if endpoint not in at:
-            raise _unknown("spot", endpoint, universe.ids, token)
-    return tuple(universe.ids[at[i]] for i in expanded if i in at)
-
-
-def _resolve_form(universe: _Universe, name: str, token: SelectorToken) -> tuple[SpotId, ...]:
-    if universe.forms is None:
-        raise SchemaError(
-            "form: needs a Show or Set",
-            hint="pass the Show (form member order) or a Set (placement order)",
-            context={"position": token.position},
-        )
-    if name not in universe.forms:
-        raise _unknown("form", name, list(universe.forms), token)
-    return universe.forms[name]
-
-
-def _require_cast(universe: _Universe, kind: str, token: SelectorToken) -> Cast:
-    if universe.cast is None:
-        raise SchemaError(
-            f"{kind}: needs the cast, which a Set does not hold",
-            hint="pass the Show or its Cast to select by group, tag, shape or sel",
-            context={"position": token.position},
-        )
-    return universe.cast
-
-
-def _resolve_spot_kind(
-    cast: Cast, kind: str, name: str, token: SelectorToken
-) -> tuple[SpotId, ...]:
-    if kind == "group":
-        if name not in cast.groups:
-            raise _unknown("group", name, list(cast.groups), token)
-        return tuple(s.id for s in cast.spots if s.group == name)
-    if kind == "tag":
-        found = tuple(s.id for s in cast.spots if name in s.tags)
-        if not found:
-            raise _unknown("tag", name, sorted({t for s in cast.spots for t in s.tags}), token)
-        return found
-    if kind == "shape":
-        if name not in SHAPE_KINDS:
-            raise SchemaError(
-                f"unknown shape {name!r}",
-                hint="use shape:circle or shape:rectangle",
-                context={"position": token.position},
-            )
-        return tuple(s.id for s in cast.spots if s.shape.kind == name)
-    if name not in cast.selections:
-        raise _unknown("selection", name, list(cast.selections), token)
-    members = set(cast.selections[name])
-    return tuple(i for i in cast.ids() if i in members)
-
-
-def _resolve_kind(universe: _Universe, token: SelectorToken, expr: str) -> tuple[SpotId, ...]:
-    kind, _, name = token.text.partition(KIND_SEPARATOR)
-    if kind == "form":
-        return _resolve_form(universe, name, token)
-    if kind not in SPOT_KINDS:
-        raise _bad_token(f"unknown selector kind {kind!r}", token.position, expr)
-    return _resolve_spot_kind(_require_cast(universe, kind, token), kind, name, token)
-
-
-def _resolve_word(universe: _Universe, token: SelectorToken, expr: str) -> tuple[SpotId, ...]:
-    text = token.text
-    if text == ALL_WORD:
-        found = universe.ids
-    elif KIND_SEPARATOR in text:
-        found = _resolve_kind(universe, token, expr)
-    elif text.endswith(PREFIX_MARK):
-        found = _resolve_prefix(universe, token)
-    elif text in universe.positions:
-        found = (universe.ids[universe.positions[text]],)
-    elif RANGE_PATTERN.match(text):
-        found = _resolve_range(universe, token)
-    else:
-        raise _unknown("spot", text, universe.ids, token)
-    return found
-
-
-class _Level(NamedTuple):
-    """Tracks one parenthesis level by token index: where it opened and its terms began."""
-
-    opened: int
-    first: int | None = None
-    last: int = 0
-    kind: str | None = None
-    pending: SelectorToken | None = None
 
 
 class SelectorAst(NamedTuple):
@@ -305,107 +147,6 @@ class SelectorAst(NamedTuple):
     program: tuple[SelectorToken, ...]
 
 
-class _Parser:
-    """Turns tokens into a postfix program one token at a time, with an explicit level stack.
-
-    `+` and `-` combine left to right, `&` chains with itself, and a level that mixes `&` with
-    `+` or `-` is refused, or, when `wraps_mixes` is set, parenthesized left to right.
-
-    Attributes:
-        tokens: Tokens of the expression.
-        expr: The original text, for error context.
-        program: Postfix program built so far.
-        levels: Open parenthesis levels, outermost first.
-        opens: Token indices that get an added `(` before them, one entry per parenthesis.
-        closes: Token indices that get an added `)` before them, one entry per parenthesis.
-    """
-
-    def __init__(
-        self, tokens: list[SelectorToken], expr: str, *, wraps_mixes: bool = False
-    ) -> None:
-        self.tokens = tokens
-        self.expr = expr
-        self.wraps_mixes = wraps_mixes
-        self.program: list[SelectorToken] = []
-        self.levels = [_Level(opened=-1)]
-        self.opens: list[int] = []
-        self.closes: list[int] = []
-
-    def parse(self) -> SelectorAst:
-        """Returns the postfix program of the whole expression, or raises at the first error."""
-        wants_term = True
-        for index, token in enumerate(self.tokens):
-            if wants_term:
-                wants_term = self._term_token(index, token)
-            else:
-                wants_term = self._after_term(index, token)
-        end = len(self.expr)
-        if wants_term:
-            raise _bad_token("expression ended, expected a spot, group or (", end, self.expr)
-        if len(self.levels) > 1:
-            raise _bad_token("expression ended, expected )", end, self.expr)
-        return SelectorAst(self.expr, tuple(self.program))
-
-    def _term_token(self, index: int, token: SelectorToken) -> bool:
-        if token.is_word:
-            self.program.append(token)
-            self._close_term(index)
-            return False
-        if token.text != "(":
-            raise _bad_token(f"unexpected {token.text!r}", token.position, self.expr)
-        require_size(len(self.levels), MAX_DEPTH, what="nesting depth")
-        self.levels.append(_Level(opened=index))
-        return True
-
-    def _close_term(self, start: int) -> None:
-        level = self.levels[-1]
-        if level.pending is not None:
-            self.program.append(level.pending)
-        first = start if level.first is None else level.first
-        self.levels[-1] = level._replace(first=first, last=start, pending=None)
-
-    def _after_term(self, index: int, token: SelectorToken) -> bool:
-        if token.text == ")" and len(self.levels) > 1:
-            self._close_term(self.levels.pop().opened)
-            return False
-        if token.text not in OPERATORS:
-            raise _bad_token(f"expected an operator, got {token.text!r}", token.position, self.expr)
-        level = self.levels[-1]
-        kind = token.text if token.text == "&" else "+-"
-        if level.kind not in (None, kind):
-            if not self.wraps_mixes:
-                raise self._mixed(index, level)
-            self.opens.append(level.first or 0)
-            self.closes.append(index)
-        self.levels[-1] = level._replace(kind=kind, pending=token)
-        return True
-
-    def _right_operand(self, index: int) -> str:
-        following = self.tokens[index + 1 :]
-        if not following or not (following[0].is_word or following[0].text == "("):
-            return "..."
-        depth = 0
-        for token in following:
-            depth += (token.text == "(") - (token.text == ")")
-            if depth == 0:
-                return self.expr[following[0].position : token.position + len(token.text)]
-        return self.expr[following[0].position :].rstrip()
-
-    def _mixed(self, index: int, level: _Level) -> SchemaError:
-        operator = self.tokens[index]
-        start, last = (self.tokens[i].position for i in (level.first or 0, level.last))
-        left, tail = (self.expr[i : operator.position].rstrip() for i in (start, last))
-        right = self._right_operand(index)
-        other = "&" if level.kind == "&" else "+ or -"
-        return SchemaError(
-            f"operator {operator.text!r} mixes with {other} at one parenthesis level",
-            hint=f"write ({left}) {operator.text} {right} or"
-            f" {self.expr[start:last]}({tail} {operator.text} {right})",
-            context={"position": operator.position, "expression": self.expr},
-            code=ErrorCode.MIXED_OPERATORS,
-        )
-
-
 def parse_selector(text: str) -> SelectorAst:
     """Parses selector text into a postfix program, checking its syntax but not its words.
 
@@ -416,7 +157,8 @@ def parse_selector(text: str) -> SelectorAst:
     >>> [token.text for token in parse_selector("(T1 + T2) & T3").program]
     ['T1', 'T2', '+', 'T3', '&']
     """
-    return _Parser(_tokenize(text), text).parse()
+    program = core_cast.selector_program(text)
+    return SelectorAst(text, tuple(SelectorToken(word, at) for word, at in program))
 
 
 def normalize_v1_selector(text: str) -> str:
@@ -430,72 +172,7 @@ def normalize_v1_selector(text: str) -> str:
     >>> normalize_v1_selector("T1+T2&T2"), normalize_v1_selector("T1 + T2-T4")
     ('(T1 + T2) & T2', 'T1 + T2-T4')
     """
-    tokens = _tokens(text)
-    parser = _Parser(tokens, text, wraps_mixes=True)
-    parser.parse()
-    is_glued = any(t.text in OPERATORS and _glued(text, t.position) for t in tokens)
-    if not (is_glued or parser.opens):
-        return text
-    opens, closes = Counter(parser.opens), Counter(parser.closes)
-    pieces = [
-        ")" * closes[index]
-        + "(" * opens[index]
-        + (f" {token.text} " if token.text in OPERATORS else token.text)
-        for index, token in enumerate(tokens)
-    ]
-    return parse_selector("".join(pieces)).text
-
-
-def _evaluate(ast: SelectorAst, universe: _Universe) -> tuple[SpotId, ...]:
-    """Runs a postfix program on ordered sets of universe indices with one explicit stack.
-
-    A result keeps its left operand's order, then adds new IDs from the right in their order.
-    Every stack entry is a set built for this run alone, so `+` and `-` edit the left operand in
-    place and cost only the size of the right one.
-    """
-    names = list(universe.ids)
-    extra: dict[SpotId, int] = {}
-    stack: list[dict[int, None]] = []
-    for token in ast.program:
-        if token.is_word:
-            found = _resolve_word(universe, token, ast.text)
-            stack.append(dict.fromkeys(_position(universe, extra, names, i) for i in found))
-            continue
-        right = stack.pop()
-        left = stack[-1]
-        if token.text == "+":
-            left.update(right)
-        elif token.text == "-":
-            for i in right:
-                left.pop(i, None)
-        else:
-            stack[-1] = {i: None for i in left if i in right}
-    return tuple(names[i] for i in stack[0])
-
-
-def _position(
-    universe: _Universe, extra: dict[SpotId, int], names: list[SpotId], spot_id: SpotId
-) -> int:
-    """Returns a spot's universe index, numbering IDs outside the universe after it."""
-    if spot_id in universe.positions:
-        return universe.positions[spot_id]
-    if spot_id not in extra:
-        extra[spot_id] = len(names)
-        names.append(spot_id)
-    return extra[spot_id]
-
-
-def _validated(universe: _Universe, ids: Sequence[str]) -> Selection:
-    known: dict[str, SpotId] = {spot_id: spot_id for spot_id in universe.ids}
-    for spot_id in ids:
-        if spot_id not in known:
-            close = close_matches(spot_id, universe.ids)
-            raise UnknownRefError(
-                f"unknown spot {spot_id!r} in the {universe.source}",
-                hint=f"did you mean {', '.join(close)}?" if close else "check the spot ids",
-                context={"spot": spot_id},
-            )
-    return Selection(ids=tuple(known[spot_id] for spot_id in ids))
+    return core_cast.normalize_v1_selector(text)
 
 
 def _id_sequence(expr: object) -> tuple[str, ...]:
@@ -538,12 +215,12 @@ def select(source: "Show | Set | Cast", expr: Selector) -> Selection:
     >>> select(two_set_show(), "T1-T4 - (T2 + T3)").ids
     ('T1', 'T4')
     """
-    universe = _universe(source)
+    universe = core_cast.universe_of(source, _universe)
     if isinstance(expr, Selection):
-        return _validated(universe, expr.ids).replace(description=expr.description)
+        return Selection(ids=universe.validated(expr.ids)).replace(description=expr.description)
     if not isinstance(expr, str):
-        return _validated(universe, _id_sequence(expr))
-    return Selection(ids=_evaluate(parse_selector(expr), universe), description=expr)
+        return Selection(ids=universe.validated(_id_sequence(expr)))
+    return Selection(ids=universe.resolve(expr), description=expr)
 
 
 def is_label_dependent(expr: str) -> bool:
@@ -555,8 +232,7 @@ def is_label_dependent(expr: str) -> bool:
     >>> is_label_dependent("group:trumpets - T3")
     True
     """
-    words = (t.text for t in _tokenize(expr) if t.is_word)
-    return any(word != ALL_WORD and KIND_SEPARATOR not in word for word in words)
+    return core_cast.is_label_dependent(expr)
 
 
 def _as_area(shape: RegionLike) -> Area:
@@ -567,8 +243,16 @@ def _as_area(shape: RegionLike) -> Area:
     return region(shape)
 
 
-def _on_field(set_: Set) -> list[Placement]:
-    return [p for p in set_.placements if p.on_field]
+def _covers(area: Area, points: Points) -> BoolArray:
+    """Tells which points each polygon of an area covers, its boundary counting as covered."""
+    inside = np.zeros(len(points), dtype=bool)
+    parts = area.geoms if isinstance(area, shapely.MultiPolygon) else (area,)
+    for part in parts:
+        if part.is_empty:
+            continue
+        holes = [shapely.get_coordinates(ring) for ring in part.interiors]
+        inside |= locate_points(shapely.get_coordinates(part.exterior), holes, points) >= 0
+    return inside
 
 
 def in_region(set_: Set, shape: RegionLike) -> Selection:
@@ -579,14 +263,11 @@ def in_region(set_: Set, shape: RegionLike) -> Selection:
     ('A',)
     """
     area = _as_area(shape)
-    placed = _on_field(set_)
-    if not placed:
+    ids, points = core_cast.placed_points(set_)
+    if not ids:
         return Selection(ids=(), description="region")
-    inside = np.asarray(shapely.covers(area, shapely.points([p.point for p in placed])), dtype=bool)
-    return Selection(
-        ids=tuple(p.entity for p, hit in zip(placed, inside, strict=True) if hit),
-        description="region",
-    )
+    inside = _covers(area, points).tolist()
+    return Selection(ids=tuple(compress(ids, inside)), description="region")
 
 
 def near(set_: Set, point: Point, radius: Meters) -> Selection:
@@ -600,7 +281,7 @@ def near(set_: Set, point: Point, radius: Meters) -> Selection:
         raise GeometryError(
             "radius must not be negative", hint="pass radius >= 0", context={"radius": radius}
         )
-    found = tuple(p.entity for p in _on_field(set_) if math.dist(p.point, point) <= radius)
+    found = core_cast.near(set_, point, radius)
     return Selection(ids=found, description=f"near {point} r={radius}")
 
 

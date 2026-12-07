@@ -1789,6 +1789,34 @@ reason = """\
 expect = { caps = [52000000000, 268435456, 64, 8], mirror_gaps = { error = "GeometryError", code = "GEOMETRY" }, form_metrics = { error = "GeometryError", code = "GEOMETRY" } }
 
 [[case]]
+name = "cast.selection_with_lone_surrogates"
+reason = """\
+  a lone surrogate in selector text shows as U+FFFD in the error's message, hint and \
+  context, as in the core's other text errors; v0.4.0 showed the surrogate itself. The \
+  class, code, position, results and accepted text are unchanged"""
+expect = { selected = [
+  { "error" = { "type" = "'UnknownRefError'", "code" = "'UNKNOWN_REF'", "message" = "\"unknown spot 'T\\ufffd'\"", "hint" = "'did you mean T4, T3, T2?'", "context" = { "position" = 0, "spot" = "'T\\ufffd'" } } },
+  { "error" = { "type" = "'UnknownRefError'", "code" = "'UNKNOWN_REF'", "message" = "\"unknown spot '\\ufffd'\"", "hint" = "'check the spot name'", "context" = { "position" = 5, "spot" = "'\\ufffd'" } } },
+  { "error" = { "type" = "'SchemaError'", "code" = "'SCHEMA'", "message" = "\"operator '+' must be separated by spaces or parentheses\"", "hint" = "'use T4, T1-T8, T*, all, group:<key>, form:<id>, tag:<tag>, shape:circle|rectangle or sel:<name>, joined by + (union), - (difference), & (intersection) and parentheses; put spaces or parentheses around operators (T1 + T2 - T3); T2-T3 without spaces is a range'", "context" = { "position" = 2, "expression" = "'T1+\\ufffd'" } } },
+  { "error" = { "type" = "'SchemaError'", "code" = "'MIXED_OPERATORS'", "message" = "\"operator '&' mixes with + or - at one parenthesis level\"", "hint" = "'write (T1 + T2) & \\ufffd or T1 + (T2 & \\ufffd)'", "context" = { "position" = 9, "expression" = "'(T1 + T2 & \\ufffd'" } } },
+], program = [
+  { "ok" = [["'T\\ud800'", 0]] },
+  { "ok" = [["'T1'", 0], ["'\\udfff'", 5], ["'+'", 3]] },
+  { "error" = { "type" = "'SchemaError'", "code" = "'SCHEMA'", "message" = "\"operator '+' must be separated by spaces or parentheses\"", "hint" = "'use T4, T1-T8, T*, all, group:<key>, form:<id>, tag:<tag>, shape:circle|rectangle or sel:<name>, joined by + (union), - (difference), & (intersection) and parentheses; put spaces or parentheses around operators (T1 + T2 - T3); T2-T3 without spaces is a range'", "context" = { "position" = 2, "expression" = "'T1+\\ufffd'" } } },
+  { "error" = { "type" = "'SchemaError'", "code" = "'MIXED_OPERATORS'", "message" = "\"operator '&' mixes with + or - at one parenthesis level\"", "hint" = "'write (T1 + T2) & \\ufffd or T1 + (T2 & \\ufffd)'", "context" = { "position" = 9, "expression" = "'(T1 + T2 & \\ufffd'" } } },
+], normalized = [
+  { "ok" = "'T\\ud800'" },
+  { "ok" = "'T1 + \\udfff'" },
+  { "ok" = "'T1 + \\ud800'" },
+  { "error" = { "type" = "'SchemaError'", "code" = "'SCHEMA'", "message" = "'expression ended, expected )'", "hint" = "'use T4, T1-T8, T*, all, group:<key>, form:<id>, tag:<tag>, shape:circle|rectangle or sel:<name>, joined by + (union), - (difference), & (intersection) and parentheses; put spaces or parentheses around operators (T1 + T2 - T3); T2-T3 without spaces is a range'", "context" = { "position" = 12, "expression" = "'(T1 + T2 & \\ufffd'" } } },
+], label = [
+  { "ok" = true },
+  { "ok" = true },
+  { "error" = { "type" = "'SchemaError'", "code" = "'SCHEMA'", "message" = "\"operator '+' must be separated by spaces or parentheses\"", "hint" = "'use T4, T1-T8, T*, all, group:<key>, form:<id>, tag:<tag>, shape:circle|rectangle or sel:<name>, joined by + (union), - (difference), & (intersection) and parentheses; put spaces or parentheses around operators (T1 + T2 - T3); T2-T3 without spaces is a range'", "context" = { "position" = 2, "expression" = "'T1+\\ufffd'" } } },
+  { "ok" = true },
+] }
+
+[[case]]
 name = "sheet.bounds_point_inputs_v040_mishandled"
 reason = "on_surface and walkable refuse a NaN coordinate and any point that is not a pair of real numbers with SchemaError; v0.4.0 answered False for NaN, read three numbers as a 3-D point, unwrapped a nested pair, parsed numeric text, and leaked TypeError, ValueError and OverflowError for the rest"
 expect = { records = [
