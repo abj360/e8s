@@ -15,6 +15,8 @@
 //!     curve: the eleven curve kinds and their arc-length evaluation
 //!     errors: the GeometryError and ZeroLengthError values the curve core raises
 //!     flatten: approximates a curve by a polyline within a chord tolerance
+//!     fminbound: minimizes a function on an interval by Brent's method, as scipy's bounded
+//!         `minimize_scalar` does
 //!     font_strokes: samples font stroke path data into points for measuring
 //!     fonts: checks the strokes of a stroke font
 //!     locate: locates many points against a polygon through an index of its edges by height
@@ -54,6 +56,9 @@ pub mod checks;
 pub mod curve;
 pub mod errors;
 pub mod flatten;
+pub mod fminbound;
+#[cfg(test)]
+mod fminbound_cases;
 pub mod font_strokes;
 pub mod fonts;
 pub mod lattice;
