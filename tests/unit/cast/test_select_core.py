@@ -55,6 +55,10 @@ def _picked_by_math_dist(set_: Set, point: object, radius: object) -> tuple[str,
     )
 
 
+def _distance(a: tuple[float, float], b: object) -> float:
+    return math.dist(a, b)  # type: ignore[arg-type]
+
+
 def _seeded_set() -> Set:
     rng = seeded_rng(SEED)
     coordinates = rng.integers(-8, 9, size=(SPOTS, 2)) / 2.0
@@ -111,11 +115,12 @@ def test_spatial_picks_read_each_set_once() -> None:
 )
 def test_near_picks_as_math_dist_and_le_pick(point: object) -> None:
     set_ = _seeded_set()
-    distances = sorted({math.dist(p.point, point) for p in set_.placements})  # type: ignore[arg-type]
+    distances = sorted({_distance(p.point, point) for p in set_.placements})
     radii: list[object] = [*distances[:12], 0.0, 2, 3, Fraction(5, 2), np.float64(1.5)]
     radii += [math.nan, math.inf, 2**60, True]
     for radius in radii:
-        assert near(set_, point, radius).ids == _picked_by_math_dist(set_, point, radius)  # type: ignore[arg-type]
+        picked = near(set_, point, radius)  # type: ignore[arg-type]
+        assert picked.ids == _picked_by_math_dist(set_, point, radius)
 
 
 @pytest.mark.parametrize(
