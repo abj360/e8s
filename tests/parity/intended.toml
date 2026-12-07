@@ -1693,6 +1693,102 @@ expect = { windows = [
 ] }
 
 [[case]]
+name = "geo.measure_input_types"
+reason = "mirror_gaps reads axis_x as the other geo bindings read numbers: Decimals and one-item arrays, masked or not, are numbers; text, None, complex numbers, longer arrays, masked values and a NaN or infinite axis raise SchemaError, and an axis whose mirror images overflow (1e308) raises GeometryError. v0.4.0 raised TypeError, ValueError or UFuncTypeError, dropped a complex axis's imaginary part and raised scipy's ValueError for images that are not finite. A NaN point raises SchemaError in every measure, where v0.4.0 returned NaN lengths, centroids and distances or raised scipy's ValueError; an infinite point raises SchemaError in interval(ordered=False) and mirror_gaps, where v0.4.0 raised scipy's ValueError; every other measure of infinite and huge points answers as v0.4.0 did"
+expect = { axis_types = [
+  { values = ["0.0", "0.0", "1.4142135623730951"] },
+  { values = ["0.0", "0.0", "1.4142135623730951"] },
+  { values = ["1.0", "1.0", "2.23606797749979"] },
+  { values = ["1.0", "1.0", "2.23606797749979"] },
+  { values = ["1.0", "1.0", "2.23606797749979"] },
+  { values = ["0.0", "0.0", "1.4142135623730951"] },
+  { values = ["1.0", "1.0", "2.23606797749979"] },
+  { values = ["1.0", "1.0", "2.23606797749979"] },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "GeometryError", code = "GEOMETRY" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+], empty_axis_types = [
+  { values = [] },
+  { values = [] },
+  { values = [] },
+  { values = [] },
+  { values = [] },
+  { values = [] },
+  { values = [] },
+  { values = [] },
+  { values = [] },
+  { values = [] },
+  { values = [] },
+  { values = [] },
+  { values = [] },
+  { values = [] },
+  { values = [] },
+  { values = [] },
+], length = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "inf" },
+  { value = "inf" },
+  { value = "inf" },
+], centroid = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { value = "(1.0, inf)" },
+  { value = "(0.0, 0.3333333333333333)" },
+  { value = "(0.0, 0.3333333333333333)" },
+], interval = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+], interval_unordered = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+], distance_matrix = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { values = ["inf", "inf", "inf", "1.4142135623730951", "1.4142135623730951", "2.0", "2.0", "0.0", "1.4142135623730951"] },
+  { values = ["inf", "inf", "inf", "inf", "inf", "inf", "1.0", "2.23606797749979", "3.0"] },
+  { values = ["inf", "inf", "inf", "inf", "inf", "inf", "1.0", "2.23606797749979", "3.0"] },
+], mirror_gaps = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { values = ["0.0", "0.0", "1.0"] },
+  { values = ["0.0", "0.0", "1.0"] },
+], form_metrics = [
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+  { error = "SchemaError", code = "SCHEMA" },
+] }
+
+[[case]]
+name = "geo.measure_work_caps"
+reason = """\
+  the nearest-neighbour queries of interval(ordered=False), mirror_gaps and form_metrics are \
+  refused with GeometryError once they spend more than MAX_NEIGHBOUR_STEPS = 52,000,000,000 \
+  weighted steps in all (a popped box 16, a compared point 1; about 0.3 ns a step on macOS \
+  arm64 (M4), about 13 s of step-heavy work at the cap, the scatter cap's ceiling), or more \
+  than a running allowance of NEIGHBOUR_BASE_STEPS = 2**28 plus, per query made, \
+  64 * (isqrt(n) + 16) + n / 8 steps over n points. The count, not the time, is the cap and \
+  is the same on every platform. At MAX_POINTS on the M4, form_metrics of a grid (11% of the \
+  cap, 3.1 s), a uniform scatter (13%, 6.4 s), 50 clusters (39%, 8.0 s) and a 20-turn spiral \
+  (55%, 9.3 s; 27% of the allowance) finish; a 1,000,000-point circle needs 247% and is \
+  refused after about 18 s. For points half on a ring and half stacked on its center's \
+  mirror, form_metrics finishes at 64,000 points (7.7 s; v0.4.0 took 25 s at 32,000) and is \
+  refused from 128,000 (after 1.8 s); mirror_gaps across that mirror is refused from about \
+  17,000 to 18,000 points that crowd one mirror image, while 16,000 finish in 0.10 s and \
+  10,000 use 60% of the allowance, where v0.4.0 answered 32,000 in 1.1 s. A query of the axis \
+  search that cannot raise the largest mirror gap found so far stops at its first point within \
+  it, which leaves every result unchanged. v0.4.0 had no cap (its form_metrics of those \
+  128,000 points runs for minutes), so the oracle side does not make these calls"""
+expect = { caps = [52000000000, 268435456, 64, 8], mirror_gaps = { error = "GeometryError", code = "GEOMETRY" }, form_metrics = { error = "GeometryError", code = "GEOMETRY" } }
+
+[[case]]
 name = "cast.selection_with_lone_surrogates"
 reason = """\
   a lone surrogate in selector text shows as U+FFFD in the error's message, hint and \

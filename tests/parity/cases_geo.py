@@ -5,8 +5,9 @@ cases_geo.py --- parity cases for the geo area: curve evaluation, arc length and
 through geo_text.py SVG path data, stroke fonts and text layout, and through geo_transforms.py
 affine maps, transforms and snapping, through geo_regions.py, geo_region_shapes.py and
 geo_region_exact.py region validity, area and covers, through geo_shapes.py the shape
-constructors a ledger defect changed, and through geo_spacing.py, geo_spacing_inputs.py and
-geo_spacing_fixes.py spacing, fills and scatter
+constructors a ledger defect changed, through geo_spacing.py, geo_spacing_inputs.py and
+geo_spacing_fixes.py spacing, fills and scatter, and through geo_measures.py lengths, gaps,
+nearest neighbours, distance matrices and the mirror-axis search
 
 Every curve kind is built on the side under test from the same fields, and seeded curves come
 from `e8s.seeded_rng(SEED)`, so the oracle and the working tree evaluate the same curves.
@@ -48,7 +49,8 @@ Contains:
         TRANSFORM_CASES, geo_allocations.py's ALLOCATION_CASES, geo_regions.py's
         REGION_CASES, geo_region_shapes.py's REGION_SHAPE_CASES, geo_region_exact.py's
         EXACT_CASES, geo_shapes.py's SHAPE_CASES, geo_spacing.py's SPACING_CASES,
-        geo_spacing_inputs.py's INPUT_CASES and geo_spacing_fixes.py's FIX_CASES
+        geo_spacing_inputs.py's INPUT_CASES, geo_spacing_fixes.py's FIX_CASES and
+        geo_measures.py's MEASURE_CASES
 """
 
 import math
@@ -61,6 +63,7 @@ from pydantic import JsonValue
 
 from tests.parity.cases import Case, Output
 from tests.parity.geo_allocations import ALLOCATION_CASES
+from tests.parity.geo_measures import MEASURE_CASES
 from tests.parity.geo_region_exact import EXACT_CASES
 from tests.parity.geo_region_shapes import REGION_SHAPE_CASES
 from tests.parity.geo_regions import REGION_CASES
@@ -668,4 +671,5 @@ CASES = (
     *SPACING_CASES,
     *INPUT_CASES,
     *FIX_CASES,
+    *MEASURE_CASES,
 )

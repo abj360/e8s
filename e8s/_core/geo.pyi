@@ -69,6 +69,19 @@ Contains:
         attempts of spacing and scatter
     MAX_SCATTER_STEPS, MAX_THINNING_STEPS: the work caps of scatter and farthest-point picks
     MAX_VALIDITY_STEPS: bounds the box tests and segment pairs one validity check may spend
+    polyline_length(): returns the length of points read as an open polyline
+    mean_point(): returns the mean of the points
+    weighted_centroid(): returns the centroid of a polyline's pieces, weighted by length
+    point_bounds(): returns the smallest and largest x and y of the points
+    interval_gaps(): returns consecutive or nearest-neighbour gaps and their statistics
+    distance_matrix(): returns every distance from the points of `a` to those of `b`
+    mirror_gaps(): returns how far each mirrored point lands from the nearest point
+    curvature_range(): returns the smallest and largest discrete curvature of a polyline
+    symmetry_search(): returns the symmetry error and the axes the bounded search evaluated
+    STRAIGHT_TOL, SEARCH_XATOL, MAX_SEARCH_EVALUATIONS: the straight-piece tolerance and the
+        mirror-axis search's tolerance and evaluation cap
+    MAX_NEIGHBOUR_STEPS, NEIGHBOUR_BASE_STEPS, NEIGHBOUR_QUERY_FACTOR, NEIGHBOUR_SHARE_DIVISOR:
+        bound the nearest-neighbour work of one measure: a cap in all and a running allowance
 """
 
 from collections.abc import Collection, Mapping, Sequence
@@ -107,20 +120,27 @@ __all__ = [
     "MAX_LAYOUT_CURVE_PIECES",
     "MAX_LAYOUT_EXTENT_M",
     "MAX_LAYOUT_PIECES",
+    "MAX_NEIGHBOUR_STEPS",
     "MAX_SCATTER_STEPS",
+    "MAX_SEARCH_EVALUATIONS",
     "MAX_STROKE_PIECES",
     "MAX_SUBDIVISION_DEPTH",
     "MAX_THINNING_STEPS",
     "MAX_VALIDITY_STEPS",
     "MOVE_TOL",
+    "NEIGHBOUR_BASE_STEPS",
+    "NEIGHBOUR_QUERY_FACTOR",
+    "NEIGHBOUR_SHARE_DIVISOR",
     "PROJECT_REFINE_STEPS",
     "PROJECT_SAMPLES",
     "SAMPLES_PER_PIECE",
+    "SEARCH_XATOL",
     "SIMILARITY_TOL",
     "SIMPLEX",
     "SNAP_EPS",
     "SPIRAL_SAMPLES_PER_TURN",
     "SPLINE_SAMPLES_PER_SEGMENT",
+    "STRAIGHT_TOL",
     "SVG_SAMPLES_PER_PIECE",
     "TABLE_SAMPLES",
     "align_points",
@@ -130,6 +150,7 @@ __all__ = [
     "bridson_samples",
     "check_font_strokes",
     "compose_rows",
+    "curvature_range",
     "curve_breaks",
     "curve_chord_error",
     "curve_length",
@@ -138,22 +159,28 @@ __all__ = [
     "curve_project",
     "curve_tangent_at",
     "curve_to_polyline",
+    "distance_matrix",
     "distribute_points",
     "farthest_points",
     "fill_points",
     "gap_stations",
     "glyph_strokes",
+    "interval_gaps",
     "interval_stations",
     "is_similarity",
     "lay_out_strokes",
     "linear_det",
     "locate_points",
     "map_ring",
+    "mean_point",
+    "mirror_gaps",
     "mirror_matrix",
     "nearest_points",
     "pick",
+    "point_bounds",
     "polygon_area",
     "polygon_defect",
+    "polyline_length",
     "push_radially",
     "random_points",
     "require_lattice_size",
@@ -172,9 +199,11 @@ __all__ = [
     "stroke_length",
     "svg_piece_points",
     "svg_subpaths",
+    "symmetry_search",
     "transform_facing",
     "transform_points",
     "translation_matrix",
+    "weighted_centroid",
 ]
 
 TABLE_SAMPLES: int
@@ -210,6 +239,13 @@ HEX_ROW_FACTOR: float
 BRIDSON_ATTEMPTS: int
 MAX_SCATTER_STEPS: int
 MAX_THINNING_STEPS: int
+STRAIGHT_TOL: float
+SEARCH_XATOL: float
+MAX_SEARCH_EVALUATIONS: int
+MAX_NEIGHBOUR_STEPS: int
+NEIGHBOUR_BASE_STEPS: int
+NEIGHBOUR_QUERY_FACTOR: int
+NEIGHBOUR_SHARE_DIVISOR: int
 GLYPH_WIDTH: float
 GLYPH_HEIGHT: float
 ADVANCE: float
@@ -332,3 +368,14 @@ def bridson_samples(
 ) -> Points: ...
 def farthest_points(candidates: Points, n: int) -> Points: ...
 def random_points(candidates: Points, n: int, seed: int) -> Points: ...
+def polyline_length(points: Points) -> float: ...
+def mean_point(points: Points) -> tuple[float, float]: ...
+def weighted_centroid(points: Points) -> tuple[float, float]: ...
+def point_bounds(points: Points) -> tuple[float, float, float, float]: ...
+def interval_gaps(
+    points: Points, ordered: bool
+) -> tuple[npt.NDArray[np.float64], float, float, float, float]: ...
+def distance_matrix(a: Points, b: Points) -> npt.NDArray[np.float64]: ...
+def mirror_gaps(points: Points, axis_x: float) -> npt.NDArray[np.float64]: ...
+def curvature_range(points: Points) -> tuple[float, float]: ...
+def symmetry_search(points: Points) -> tuple[float, npt.NDArray[np.float64]]: ...
