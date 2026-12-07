@@ -183,6 +183,7 @@ fn covers(name: &'static str, area: &Arc<SheetArea>, p: &Bound<'_, PyAny>) -> Py
 
 /// Reports whether `p` lies on the sheet outline or inside it.
 ///
+/// >>> from e8s._core.sheet import on_surface
 /// >>> from e8s.sheet.templates import blank_sheet
 /// >>> on_surface(blank_sheet(10, 6), (5.0, 6.0)), on_surface(blank_sheet(10, 6), (0.0, -1.0))
 /// (True, False)
@@ -194,6 +195,7 @@ fn on_surface(sheet: &Bound<'_, PyAny>, p: &Bound<'_, PyAny>) -> PyResult<bool> 
 
 /// Reports whether `p` lies in the walkable area, holes excluded.
 ///
+/// >>> from e8s._core.sheet import walkable
 /// >>> from e8s.sheet.templates import blank_sheet
 /// >>> walkable(blank_sheet(10, 6), (1.0, 1.0))
 /// True
@@ -281,6 +283,7 @@ fn contiguous<'py>(array: Bound<'py, PyArrayDyn<f64>>) -> PyResult<Bound<'py, Py
 ///     matrix: 3x3 affine map.
 ///
 /// >>> import numpy as np
+/// >>> from e8s._core.sheet import similarity_fit
 /// >>> fit = similarity_fit(np.array([[0.0, 0], [1, 0]]), np.array([[0.0, 1], [2, 1]]))
 /// >>> fit.round(6).tolist()
 /// [[2.0, 0.0, 0.0], [0.0, 2.0, 1.0], [0.0, 0.0, 1.0]]
