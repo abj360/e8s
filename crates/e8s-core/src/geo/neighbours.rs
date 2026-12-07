@@ -6,18 +6,27 @@
 //! smallest squared distance, not a point, so its answer does not depend on which of several
 //! equally near points the search meets first. A box is skipped when `ox * ox + oy * oy`, its
 //! offsets from the query along each axis, is at least the best distance found; rounding is
-//! monotone, so a skipped box never holds a nearer point.
+//! monotone, so a skipped box never holds a nearer point. A query's work, the boxes it pops
+//! and the points it compares, is charged to its `Searcher`, which refuses the queries of a call
+//! once they spend more than a running allowance per query or more than a cap in all.
 //!
 //! Contains:
 //!     LEAF_SIZE: the most points a leaf of the tree holds
 //!     NO_SKIP: the index a query passes to skip no point
+//!     MAX_NEIGHBOUR_STEPS: bounds the weighted work of the nearest-neighbour queries of one call
+//!     NEIGHBOUR_BASE_STEPS, NEIGHBOUR_QUERY_FACTOR: set the running allowance of those queries
+//!     BOX_WEIGHT, POINT_WEIGHT: weigh a popped box and a compared point
 //!     squared_distance(): returns dx * dx + dy * dy between two points
 //!     NearestIndex: a k-d tree over points that answers nearest-distance queries
 //!     NearestIndex::build(): builds the tree, holding its arrays fallibly
 //!     NearestIndex::nearest(): returns the smallest squared distance from a query to a point
-//!     NearestIndex::searcher(): returns a reusable query stack sized for the tree
+//!     NearestIndex::nearest_beyond(): returns that distance when above a bound, stopping early
+//!         otherwise
+//!     NearestIndex::searcher(): returns a reusable query state sized for the tree
+//!     Searcher: a query stack and the work its queries spent against a cap
+//!     Searcher::steps(): returns the weighted work spent so far
 
-use crate::base::CoreResult;
+use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 
 use super::alloc::{push, vec_for};
 use super::numeric::Point;
@@ -29,6 +38,38 @@ pub const NO_SKIP: usize = usize::MAX;
 const ENTRIES: &str = "neighbour index points";
 const NODES: &str = "neighbour index nodes";
 const FRAMES: &str = "neighbour search frames";
+/// Bounds the weighted work the nearest-neighbour queries of one call may spend, in steps: a
+/// popped box weighs `BOX_WEIGHT` and a compared point `POINT_WEIGHT`, so a step takes about
+/// 0.3 ns on macOS arm64 (Apple M4; 0.27 to 0.36 ns on the step-heavy runs below, up to 1.4 ns
+/// where cache misses dominate a run of few steps). The queries of a call are refused with a
+/// GeometryError once they spend more than this cap in all, or more than their running
+/// allowance: `NEIGHBOUR_BASE_STEPS`, plus per query made so far `NEIGHBOUR_QUERY_FACTOR *
+/// (isqrt(n) + LEAF_SIZE) + n / NEIGHBOUR_SHARE_DIVISOR` over a tree of n points. A query
+/// meets about `sqrt(n)` boxes near a two-dimensional layout and a share of the points along
+/// a curve; one that meets most points every time (many points mirrored onto the center of a
+/// ring) passes the allowance and is refused early. The count, not the time, is the cap: it
+/// is the same on every platform. The cap is 1,000,000,000,000 steps, about 5 minutes on the
+/// M4. Measured there at MAX_POINTS (1,000,000 points), the mirror-axis search of form_metrics
+/// spends, as share of the cap, peak share of the running allowance and time:
+///
+/// - grid 0.6%, 0.2%, 3.8 s; uniform scatter 0.7%, 0.2%, 9.3 s; 50 clusters 2.0%, 0.7%,
+///   8.3 s; 20-turn spiral 2.9%, 27%, 8.9 s; circle 25%, 29%, 91 s; all finish
+/// - nearest gaps of each layout: at most 1.8% of the allowance, under 0.5 s
+/// - half on a ring, half stacked on its center's mirror: form_metrics finishes at 64,000
+///   points (7.7 s; v0.4.0 took 25 s at 32,000) and is refused at 128,000 (after 1.8 s) and
+///   1,000,000 (after 66 s); mirror_gaps across that mirror finishes at 8,000 points and is
+///   refused from 32,000 within 0.2 s (v0.4.0 took 1.1 s at 32,000)
+pub const MAX_NEIGHBOUR_STEPS: u64 = 1_000_000_000_000;
+/// The steps the queries of a call may always spend, about 80 ms on the M4.
+pub const NEIGHBOUR_BASE_STEPS: u64 = 1 << 28;
+/// The allowance per query in units of `isqrt(n) + LEAF_SIZE` steps over a tree of n points.
+pub const NEIGHBOUR_QUERY_FACTOR: u64 = 64;
+/// The share of a tree's n points, n / 8, a query may also meet on average.
+pub const NEIGHBOUR_SHARE_DIVISOR: u64 = 8;
+/// The weight of popping one box of the tree, about 5 ns.
+pub const BOX_WEIGHT: u64 = 16;
+/// The weight of comparing one point of a leaf, about 0.3 ns.
+pub const POINT_WEIGHT: u64 = 1;
 
 /// Returns `dx * dx + dy * dy` from `q` to `p`, each operation rounded.
 #[must_use]
@@ -63,6 +104,64 @@ enum Node {
 pub struct Frame {
     node: usize,
     offsets: Point,
+}
+
+/// A query stack and the work its queries spent against a cap.
+pub struct Searcher {
+    frames: Vec<Frame>,
+    boxes: u64,
+    points: u64,
+    queries: u64,
+    per_query: u64,
+    tree_points: usize,
+    cap: u64,
+}
+
+impl Searcher {
+    /// Returns the weighted work spent so far, saturating rather than wrapping.
+    #[must_use]
+    pub const fn steps(&self) -> u64 {
+        self.boxes
+            .saturating_mul(BOX_WEIGHT)
+            .saturating_add(self.points.saturating_mul(POINT_WEIGHT))
+    }
+
+    /// Returns the steps the queries made so far may spend: the running allowance, at most
+    /// the cap.
+    #[must_use]
+    pub const fn allowed(&self) -> u64 {
+        let running =
+            NEIGHBOUR_BASE_STEPS.saturating_add(self.queries.saturating_mul(self.per_query));
+        if running < self.cap {
+            running
+        } else {
+            self.cap
+        }
+    }
+
+    fn check(&self) -> CoreResult<()> {
+        let allowed = self.allowed();
+        if self.steps() <= allowed {
+            return Ok(());
+        }
+        Err(CoreError::new(
+            ErrorKind::Geometry,
+            ErrorCode::Geometry,
+            format!(
+                "finding nearest neighbours among {} points needs more than {allowed} steps \
+                 after {} queries",
+                self.tree_points, self.queries
+            ),
+            "measure fewer points, or points not crowded at one distance from many others \
+             (such as many points mirrored onto the center of a ring)",
+        )
+        .with_context("allowed", i64::try_from(allowed).unwrap_or(i64::MAX))
+        .with_context("cap", i64::try_from(self.cap).unwrap_or(i64::MAX))
+        .with_context(
+            "points",
+            i64::try_from(self.tree_points).unwrap_or(i64::MAX),
+        ))
+    }
 }
 
 /// A k-d tree over points that answers nearest-distance queries.
@@ -158,38 +257,81 @@ impl NearestIndex {
         })
     }
 
-    /// Returns an empty query stack with room for every box one query can leave pending.
+    /// Returns a query state whose stack has room for every box one query can leave pending
+    /// and whose queries may spend the running allowance, at most `cap` weighted steps in all.
     ///
     /// # Errors
     ///
     /// Returns the out-of-memory error when the stack cannot be held.
-    pub fn searcher(&self) -> CoreResult<Vec<Frame>> {
-        vec_for(self.depth + 1, FRAMES)
+    pub fn searcher(&self, cap: u64) -> CoreResult<Searcher> {
+        let count = self.entries.len() as u64;
+        let per_query = NEIGHBOUR_QUERY_FACTOR
+            .saturating_mul(count.isqrt() + LEAF_SIZE as u64)
+            .saturating_add(count / NEIGHBOUR_SHARE_DIVISOR);
+        Ok(Searcher {
+            frames: vec_for(self.depth + 1, FRAMES)?,
+            boxes: 0,
+            points: 0,
+            queries: 0,
+            per_query,
+            tree_points: self.entries.len(),
+            cap,
+        })
     }
 
     /// Returns the smallest squared distance from `q` to a point of the tree other than the one
     /// at input index `skip` (`NO_SKIP` skips none), or infinity when there is none or every
-    /// distance overflows. `stack` comes from `searcher()` and is reused between queries.
-    #[must_use]
-    pub fn nearest(&self, q: Point, skip: usize, stack: &mut Vec<Frame>) -> f64 {
+    /// distance overflows. `searcher` comes from `searcher()` and is reused between queries.
+    ///
+    /// # Errors
+    ///
+    /// Returns a GeometryError once the queries made through `searcher` spend more than its
+    /// allowance; the check follows each query, which pops each box at most once.
+    pub fn nearest(&self, q: Point, skip: usize, searcher: &mut Searcher) -> CoreResult<f64> {
+        self.nearest_beyond(q, skip, f64::NEG_INFINITY, searcher)
+    }
+
+    /// Returns what `nearest` returns when that is above `bound`, and otherwise some squared
+    /// distance at most `bound`: the search stops at the first leaf that holds a point within
+    /// `bound`. A caller after the largest nearest distance passes the largest found so far,
+    /// so a query that cannot raise it ends early and the largest comes out the same.
+    ///
+    /// # Errors
+    ///
+    /// Returns a GeometryError once the queries made through `searcher` spend more than its
+    /// allowance.
+    pub fn nearest_beyond(
+        &self,
+        q: Point,
+        skip: usize,
+        bound: f64,
+        searcher: &mut Searcher,
+    ) -> CoreResult<f64> {
         let mut best = f64::INFINITY;
+        let stack = &mut searcher.frames;
         stack.clear();
         stack.push(Frame {
             node: 0,
             offsets: [0.0, 0.0],
         });
         while let Some(Frame { node, offsets }) = stack.pop() {
+            searcher.boxes += 1;
             let [ox, oy] = offsets;
             if ox * ox + oy * oy >= best {
                 continue;
             }
             match self.nodes.get(node) {
                 Some(&Node::Leaf { first, end }) => {
-                    for entry in self.entries.get(first..end).unwrap_or_default() {
+                    let leaf = self.entries.get(first..end).unwrap_or_default();
+                    searcher.points += leaf.len() as u64;
+                    for entry in leaf {
                         let d2 = squared_distance(q, entry.point);
                         if d2 < best && entry.index != skip {
                             best = d2;
                         }
+                    }
+                    if best <= bound {
+                        break;
                     }
                 }
                 Some(&Node::Split {
@@ -218,7 +360,9 @@ impl NearestIndex {
                 None => {}
             }
         }
-        best
+        searcher.queries += 1;
+        searcher.check()?;
+        Ok(best)
     }
 }
 
@@ -252,12 +396,15 @@ mod tests {
                 points.push([x, lcg(&mut state) * 10.0]);
             }
             let tree = NearestIndex::build(&points)?;
-            let mut stack = tree.searcher()?;
+            let mut stack = tree.searcher(u64::MAX)?;
             for (index, &p) in points.iter().enumerate() {
-                assert_eq!(tree.nearest(p, index, &mut stack), brute(&points, p, index));
+                assert_eq!(
+                    tree.nearest(p, index, &mut stack)?,
+                    brute(&points, p, index)
+                );
                 let q = [p[0] + 0.3, -p[1]];
                 assert_eq!(
-                    tree.nearest(q, NO_SKIP, &mut stack),
+                    tree.nearest(q, NO_SKIP, &mut stack)?,
                     brute(&points, q, NO_SKIP)
                 );
             }
@@ -275,10 +422,10 @@ mod tests {
         }
         grid.push([3.0, 4.0]);
         let tree = NearestIndex::build(&grid)?;
-        let mut stack = tree.searcher()?;
-        assert_eq!(tree.nearest([3.0, 4.0], 400, &mut stack), 0.0);
-        assert_eq!(tree.nearest([0.0, 0.0], 0, &mut stack), 1.0);
-        assert_eq!(tree.nearest([0.5, 0.5], NO_SKIP, &mut stack), 0.5);
+        let mut stack = tree.searcher(u64::MAX)?;
+        assert_eq!(tree.nearest([3.0, 4.0], 400, &mut stack)?, 0.0);
+        assert_eq!(tree.nearest([0.0, 0.0], 0, &mut stack)?, 1.0);
+        assert_eq!(tree.nearest([0.5, 0.5], NO_SKIP, &mut stack)?, 0.5);
         Ok(())
     }
 
@@ -286,13 +433,13 @@ mod tests {
     fn overflowing_and_missing_neighbours_are_infinite() -> CoreResult<()> {
         let points = [[-1e308, 0.0], [1e308, 0.0]];
         let tree = NearestIndex::build(&points)?;
-        let mut stack = tree.searcher()?;
-        assert_eq!(tree.nearest(points[0], 0, &mut stack), f64::INFINITY);
+        let mut stack = tree.searcher(u64::MAX)?;
+        assert_eq!(tree.nearest(points[0], 0, &mut stack)?, f64::INFINITY);
         let lone = NearestIndex::build(&[[1.0, 1.0]])?;
-        assert_eq!(lone.nearest([1.0, 1.0], 0, &mut stack), f64::INFINITY);
+        assert_eq!(lone.nearest([1.0, 1.0], 0, &mut stack)?, f64::INFINITY);
         let empty = NearestIndex::build(&[])?;
         assert_eq!(
-            empty.nearest([0.0, 0.0], NO_SKIP, &mut stack),
+            empty.nearest([0.0, 0.0], NO_SKIP, &mut stack)?,
             f64::INFINITY
         );
         Ok(())
@@ -304,12 +451,87 @@ mod tests {
             .map(|i| [f64::from(i % 71), f64::from(i)])
             .collect();
         let tree = NearestIndex::build(&points)?;
-        let mut stack = tree.searcher()?;
-        let room = stack.capacity();
+        let mut stack = tree.searcher(u64::MAX)?;
+        let room = stack.frames.capacity();
         for &p in &points {
-            let _ = tree.nearest(p, NO_SKIP, &mut stack);
+            tree.nearest(p, NO_SKIP, &mut stack)?;
         }
-        assert_eq!(stack.capacity(), room);
+        assert_eq!(stack.frames.capacity(), room);
+        Ok(())
+    }
+
+    #[test]
+    fn nearest_beyond_answers_exactly_above_its_bound() -> CoreResult<()> {
+        let mut state = 11;
+        let points: Vec<Point> = (0..2_000)
+            .map(|_| [lcg(&mut state) * 30.0, lcg(&mut state) * 10.0])
+            .collect();
+        let tree = NearestIndex::build(&points)?;
+        let mut searcher = tree.searcher(u64::MAX)?;
+        let mut largest = f64::NEG_INFINITY;
+        let mut exact_largest = f64::NEG_INFINITY;
+        for &p in &points {
+            let q = [40.0 - p[0], p[1]];
+            let exact = tree.nearest(q, NO_SKIP, &mut searcher)?;
+            let found = tree.nearest_beyond(q, NO_SKIP, largest, &mut searcher)?;
+            if exact > largest {
+                assert_eq!(found, exact);
+            } else {
+                assert!(found <= largest);
+            }
+            largest = largest.max(found);
+            exact_largest = exact_largest.max(exact);
+        }
+        assert_eq!(largest, exact_largest);
+        Ok(())
+    }
+
+    fn ring(n: usize) -> Vec<Point> {
+        (0..n)
+            .map(|i| {
+                let angle = i as f64 / n as f64 * std::f64::consts::TAU;
+                [5.0 * angle.cos(), 5.0 * angle.sin()]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_allowance_grows_by_a_fixed_share_per_query() -> CoreResult<()> {
+        let points = ring(4_000);
+        let tree = NearestIndex::build(&points)?;
+        let mut searcher = tree.searcher(u64::MAX)?;
+        assert_eq!(searcher.allowed(), NEIGHBOUR_BASE_STEPS);
+        tree.nearest(points[0], 0, &mut searcher)?;
+        let per_query = NEIGHBOUR_QUERY_FACTOR * (63 + LEAF_SIZE as u64) + 4_000 / 8;
+        assert_eq!(searcher.allowed(), NEIGHBOUR_BASE_STEPS + per_query);
+        assert!(searcher.steps() > 0 && searcher.steps() < per_query);
+        let capped = tree.searcher(10)?;
+        assert_eq!(capped.allowed(), 10);
+        Ok(())
+    }
+
+    #[test]
+    fn queries_that_meet_every_point_are_refused_past_the_cap() -> CoreResult<()> {
+        let points = ring(4_000);
+        let tree = NearestIndex::build(&points)?;
+        let mut searcher = tree.searcher(200_000)?;
+        let mut answered = 0;
+        let refused = loop {
+            match tree.nearest([0.0, 0.0], NO_SKIP, &mut searcher) {
+                Ok(_) => answered += 1,
+                Err(err) => break err,
+            }
+            assert!(answered < 100, "the cap never refused a query");
+        };
+        assert!(answered > 0);
+        assert_eq!(refused.kind(), ErrorKind::Geometry);
+        assert!(
+            refused
+                .message()
+                .contains("nearest neighbours among 4000 points")
+        );
+        assert!(refused.hint().contains("fewer points"));
+        assert!(searcher.steps() > 200_000);
         Ok(())
     }
 

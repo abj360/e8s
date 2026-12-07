@@ -24,6 +24,8 @@ Contains:
     symmetry_minimizer_sequences(): records every axis the search evaluated and its error
     measure_input_types(): records what mirror_gaps does with each type of axis and what the
         measures do with non-finite and huge points
+    ring_mirror_points(): returns points half on a ring and half on the ring center's mirror
+    measure_work_caps(): records the neighbour work caps and the measures refused past them
     neighbours_timed(): finds unordered gaps and mirror gaps of small and large sets
     distance_matrix_timed(): builds small and large distance matrices
     symmetry_timed(): measures form metrics of small and large sets
@@ -368,6 +370,63 @@ def _uniform(rng: np.random.Generator, n: int) -> np.ndarray:
     return rng.uniform(-50.0, 50.0, (n, 2))
 
 
+RING_CENTER = (10.0, 0.0)
+RING_RADIUS_M = 5.0
+CAPPED_RING_POINTS = 128_000
+
+
+def ring_mirror_points(n: int) -> np.ndarray:
+    """Returns n points: half on a ring, half stacked on the mirror of its center across x = 0.
+
+    Every mirror image of a stacked point lands on the ring's center, the same distance from
+    every ring point, so each of those queries meets every point of the ring.
+
+    Args:
+        n: The number of points.
+
+    Returns:
+        points: The ring's points, then the stacked points.
+    """
+    ring = n // 2
+    angles = np.arange(ring) / ring * 2 * math.pi
+    x0, y0 = RING_CENTER
+    circle = np.stack([x0 + RING_RADIUS_M * np.cos(angles), y0 + RING_RADIUS_M * np.sin(angles)])
+    stacked = np.tile([[-x0, y0]], (n - ring, 1))
+    return np.concatenate([circle.T, stacked])
+
+
+def measure_work_caps(e8s: ModuleType) -> dict[str, Output]:
+    """Records the neighbour work caps, and mirror_gaps and form_metrics refused on
+    CAPPED_RING_POINTS ring-mirror points.
+
+    v0.4.0 has no cap: the same form_metrics runs there for minutes, so the oracle side records
+    that it did not make the calls instead of making them.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: The caps and the refused calls' records, or "not run" on the oracle side.
+    """
+    try:
+        core = importlib.import_module(f"{e8s.__name__}._core.geo")
+    except ModuleNotFoundError:
+        return {"caps": "not run", "mirror_gaps": "not run", "form_metrics": "not run"}
+    measure = measure_module(e8s)
+    pts = ring_mirror_points(CAPPED_RING_POINTS)
+    caps = [
+        core.MAX_NEIGHBOUR_STEPS,
+        core.NEIGHBOUR_BASE_STEPS,
+        core.NEIGHBOUR_QUERY_FACTOR,
+        core.NEIGHBOUR_SHARE_DIVISOR,
+    ]
+    return {
+        "caps": [int(cap) for cap in caps],
+        "mirror_gaps": _mirror_outcome(measure, pts, 0.0),
+        "form_metrics": _points_outcome(measure.form_metrics, pts),
+    }
+
+
 def neighbours_timed(e8s: ModuleType) -> dict[str, Output]:
     """Finds unordered gaps and mirror gaps of TIMED_SMALL_SETS small and two large sets.
 
@@ -450,6 +509,7 @@ MEASURE_CASES = (
     Case(area="geo", name="neighbour_gaps_with_ties", run=neighbour_gaps_with_ties),
     Case(area="geo", name="symmetry_minimizer_sequences", run=symmetry_minimizer_sequences),
     Case(area="geo", name="measure_input_types", run=measure_input_types),
+    Case(area="geo", name="measure_work_caps", run=measure_work_caps),
     Case(area="geo", name="neighbours_timed", run=neighbours_timed, timed=True),
     Case(area="geo", name="distance_matrix_timed", run=distance_matrix_timed, timed=True),
     Case(area="geo", name="symmetry_timed", run=symmetry_timed, timed=True),

@@ -15,14 +15,17 @@
 //!         nearest point
 //!     curvature_range(): returns the smallest and largest discrete curvature of a polyline
 //!     symmetry_search(): returns the symmetry error and the axes the bounded search evaluated
-//!     add_all(): adds the functions above, the straight tolerance and the search's tolerance
-//!         and evaluation cap to a module
+//!     add_all(): adds the functions above, the straight tolerance, the search's tolerance and
+//!         evaluation cap, and the neighbour work caps to a module
 
 use std::panic::AssertUnwindSafe;
 
 use e8s_core::base::{CoreError, ErrorCode, ErrorKind};
 use e8s_core::geo::fminbound::{MAX_EVALUATIONS, XATOL};
 use e8s_core::geo::measure::{self, STRAIGHT_TOL};
+use e8s_core::geo::neighbours::{
+    MAX_NEIGHBOUR_STEPS, NEIGHBOUR_BASE_STEPS, NEIGHBOUR_QUERY_FACTOR, NEIGHBOUR_SHARE_DIVISOR,
+};
 use numpy::{PyArray1, PyArray2, PyArrayDyn, PyArrayMethods};
 use pyo3::prelude::*;
 
@@ -215,7 +218,8 @@ fn symmetry_search<'py>(points: &Bound<'py, PyAny>) -> PyResult<(f64, Bound<'py,
     Ok((found.error, evaluated))
 }
 
-/// Adds the measure functions, STRAIGHT_TOL, SEARCH_XATOL and MAX_SEARCH_EVALUATIONS.
+/// Adds the measure functions, STRAIGHT_TOL, SEARCH_XATOL, MAX_SEARCH_EVALUATIONS and the
+/// neighbour work caps.
 ///
 /// # Errors
 ///
@@ -233,5 +237,9 @@ pub fn add_all(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("STRAIGHT_TOL", STRAIGHT_TOL)?;
     module.add("SEARCH_XATOL", XATOL)?;
     module.add("MAX_SEARCH_EVALUATIONS", MAX_EVALUATIONS)?;
+    module.add("MAX_NEIGHBOUR_STEPS", MAX_NEIGHBOUR_STEPS)?;
+    module.add("NEIGHBOUR_BASE_STEPS", NEIGHBOUR_BASE_STEPS)?;
+    module.add("NEIGHBOUR_QUERY_FACTOR", NEIGHBOUR_QUERY_FACTOR)?;
+    module.add("NEIGHBOUR_SHARE_DIVISOR", NEIGHBOUR_SHARE_DIVISOR)?;
     Ok(())
 }

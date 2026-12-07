@@ -80,6 +80,8 @@ Contains:
     symmetry_search(): returns the symmetry error and the axes the bounded search evaluated
     STRAIGHT_TOL, SEARCH_XATOL, MAX_SEARCH_EVALUATIONS: the straight-piece tolerance and the
         mirror-axis search's tolerance and evaluation cap
+    MAX_NEIGHBOUR_STEPS, NEIGHBOUR_BASE_STEPS, NEIGHBOUR_QUERY_FACTOR, NEIGHBOUR_SHARE_DIVISOR:
+        bound the nearest-neighbour work of one measure: a cap in all and a running allowance
 """
 
 from collections.abc import Collection, Mapping, Sequence
@@ -118,6 +120,7 @@ __all__ = [
     "MAX_LAYOUT_CURVE_PIECES",
     "MAX_LAYOUT_EXTENT_M",
     "MAX_LAYOUT_PIECES",
+    "MAX_NEIGHBOUR_STEPS",
     "MAX_SCATTER_STEPS",
     "MAX_SEARCH_EVALUATIONS",
     "MAX_STROKE_PIECES",
@@ -125,6 +128,9 @@ __all__ = [
     "MAX_THINNING_STEPS",
     "MAX_VALIDITY_STEPS",
     "MOVE_TOL",
+    "NEIGHBOUR_BASE_STEPS",
+    "NEIGHBOUR_QUERY_FACTOR",
+    "NEIGHBOUR_SHARE_DIVISOR",
     "PROJECT_REFINE_STEPS",
     "PROJECT_SAMPLES",
     "SAMPLES_PER_PIECE",
@@ -236,6 +242,10 @@ MAX_THINNING_STEPS: int
 STRAIGHT_TOL: float
 SEARCH_XATOL: float
 MAX_SEARCH_EVALUATIONS: int
+MAX_NEIGHBOUR_STEPS: int
+NEIGHBOUR_BASE_STEPS: int
+NEIGHBOUR_QUERY_FACTOR: int
+NEIGHBOUR_SHARE_DIVISOR: int
 GLYPH_WIDTH: float
 GLYPH_HEIGHT: float
 ADVANCE: float

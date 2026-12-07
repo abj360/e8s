@@ -336,6 +336,7 @@ def test_neighbours_match_v040_including_ties(parity_area: Callable[[str], AreaR
     ):
         _passed(run, case)
     _matched(run, "measure_input_types")
+    _matched(run, "measure_work_caps")
 
 
 def test_symmetry_minimizer_matches_v040(parity_area: Callable[[str], AreaRun]) -> None:

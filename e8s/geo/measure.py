@@ -3,7 +3,9 @@ measure.py --- static measures of points, curves and sets: extents, spacing, nei
 
 Nothing here reads motion over time; positions over time come from the PathEngine. Measures
 of a `Set` live in `e8s.choreo.set_measure`. The arithmetic runs in the compiled core; this
-module reads points, checks their count and builds the models.
+module reads points, checks their count and builds the models. The nearest-neighbour queries
+of `interval(ordered=False)`, `mirror_gaps` and `form_metrics` raise GeometryError past the
+core's work caps (`e8s._core.geo.MAX_NEIGHBOUR_STEPS` and its running allowance).
 
 Contains:
     SetSelector: names the selections a set measure or transform accepts

@@ -1765,3 +1765,24 @@ expect = { axis_types = [
   { error = "SchemaError", code = "SCHEMA" },
   { error = "SchemaError", code = "SCHEMA" },
 ] }
+
+[[case]]
+name = "geo.measure_work_caps"
+reason = """\
+  the nearest-neighbour queries of interval(ordered=False), mirror_gaps and form_metrics are \
+  refused with GeometryError once they spend more than MAX_NEIGHBOUR_STEPS = \
+  1,000,000,000,000 weighted steps in all (a popped box 16, a compared point 1; about 0.3 ns a \
+  step on macOS arm64 (M4), about 5 minutes at the cap), or more than a running allowance of \
+  NEIGHBOUR_BASE_STEPS = 2**28 plus, per query made, 64 * (isqrt(n) + 16) + n / 8 steps over \
+  n points. The count, not the time, is the cap and is the same on every platform. At \
+  MAX_POINTS on the M4, form_metrics of a grid, a uniform scatter, 50 clusters and a 20-turn \
+  spiral spends at most 2.9% of the cap and 27% of the allowance (under 10 s), and a circle \
+  25% and 29% (91 s); all finish. For points half on a ring and half stacked on its center's \
+  mirror, form_metrics finishes at 64,000 points (7.7 s; v0.4.0 took 25 s at 32,000) and is \
+  refused from 128,000 (after 1.8 s; 66 s at 1,000,000); mirror_gaps across that mirror \
+  finishes at 8,000 points and is refused from 32,000 within 0.2 s, where v0.4.0 answered in \
+  1.1 s. A query of the axis search that cannot raise the largest mirror gap found so far \
+  stops at its first point within it, which leaves every result unchanged. v0.4.0 had no cap \
+  (its form_metrics of those 128,000 points runs for minutes), so the oracle side does not \
+  make these calls"""
+expect = { caps = [1000000000000, 268435456, 64, 8], mirror_gaps = { error = "GeometryError", code = "GEOMETRY" }, form_metrics = { error = "GeometryError", code = "GEOMETRY" } }

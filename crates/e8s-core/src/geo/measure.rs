@@ -29,7 +29,7 @@ use crate::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 use super::alloc::{push, vec_for};
 use super::fminbound::{MAX_EVALUATIONS, XATOL, fminbound};
 use super::font_strokes::pairwise_sum_by;
-use super::neighbours::{Frame, NO_SKIP, NearestIndex, squared_distance};
+use super::neighbours::{NO_SKIP, NearestIndex, Searcher, squared_distance};
 use super::numeric::{Point, norm};
 
 /// The piece length under which a piece is dropped from curvature, and the span of x under
@@ -39,6 +39,14 @@ const LENGTHS: &str = "piece lengths";
 const GAPS: &str = "gaps";
 const PIECES: &str = "pieces";
 const EVALUATIONS: &str = "axis evaluations";
+/// The neighbour step cap the measures enforce; Rust tests lower it to reach it cheaply.
+#[cfg(not(test))]
+const MAX_NEIGHBOUR_STEPS_IN_USE: u64 = super::neighbours::MAX_NEIGHBOUR_STEPS;
+#[cfg(test)]
+const MAX_NEIGHBOUR_STEPS_IN_USE: u64 = TEST_NEIGHBOUR_STEPS;
+/// The lowered cap Rust tests use, far above their small inputs' steps.
+#[cfg(test)]
+const TEST_NEIGHBOUR_STEPS: u64 = 2_000_000;
 
 fn piece(points: &[Point], i: usize) -> Point {
     let (p, q) = (points[i], points[i + 1]);
@@ -186,10 +194,10 @@ pub fn gap_stats(gaps: &[f64]) -> GapStats {
 pub fn nearest_gaps(points: &[Point]) -> CoreResult<Vec<f64>> {
     require_finite(points)?;
     let index = NearestIndex::build(points)?;
-    let mut stack = index.searcher()?;
+    let mut searcher = index.searcher(MAX_NEIGHBOUR_STEPS_IN_USE)?;
     let mut gaps = vec_for(points.len(), GAPS)?;
     for (i, &p) in points.iter().enumerate() {
-        gaps.push(index.nearest(p, i, &mut stack).sqrt());
+        gaps.push(index.nearest(p, i, &mut searcher)?.sqrt());
     }
     Ok(gaps)
 }
@@ -226,16 +234,18 @@ fn mirrored(p: Point, axis: f64) -> CoreResult<Point> {
     }
 }
 
-/// Returns the largest squared gap of the points mirrored across x = `axis` from `index`.
+/// Returns the largest squared gap of the points mirrored across x = `axis` from `index`; a
+/// query that cannot raise the largest so far stops at its first point within it.
 fn largest_mirror_gap(
     points: &[Point],
     index: &NearestIndex,
-    stack: &mut Vec<Frame>,
+    searcher: &mut Searcher,
     axis: f64,
 ) -> CoreResult<f64> {
     let mut largest = f64::NEG_INFINITY;
     for &p in points {
-        largest = greatest(largest, index.nearest(mirrored(p, axis)?, NO_SKIP, stack));
+        let gap = index.nearest_beyond(mirrored(p, axis)?, NO_SKIP, largest, searcher)?;
+        largest = greatest(largest, gap);
     }
     Ok(largest)
 }
@@ -253,13 +263,11 @@ pub fn mirror_gaps(points: &[Point], axis: f64) -> CoreResult<Vec<f64>> {
         images.push(mirrored(p, axis)?);
     }
     let index = NearestIndex::build(points)?;
-    let mut stack = index.searcher()?;
+    let mut searcher = index.searcher(MAX_NEIGHBOUR_STEPS_IN_USE)?;
     let mut gaps = vec_for(points.len(), GAPS)?;
-    gaps.extend(
-        images
-            .iter()
-            .map(|&q| index.nearest(q, NO_SKIP, &mut stack).sqrt()),
-    );
+    for &q in &images {
+        gaps.push(index.nearest(q, NO_SKIP, &mut searcher)?.sqrt());
+    }
     Ok(gaps)
 }
 
@@ -326,9 +334,9 @@ pub fn symmetry_search(points: &[Point]) -> CoreResult<AxisSearch> {
     let mean = pairwise_sum_by(count, &|i| points[i][0]) / count as f64;
     let [low, _, high, _] = bounds(points);
     let index = NearestIndex::build(points)?;
-    let mut stack = index.searcher()?;
+    let mut searcher = index.searcher(MAX_NEIGHBOUR_STEPS_IN_USE)?;
     let mut error_at = |axis: f64| -> CoreResult<f64> {
-        Ok(largest_mirror_gap(points, &index, &mut stack, axis)?.sqrt())
+        Ok(largest_mirror_gap(points, &index, &mut searcher, axis)?.sqrt())
     };
     let mut errors = vec![error_at(mean)?, error_at((low + high) / 2.0)?];
     let mut evaluated = Vec::new();
@@ -430,6 +438,20 @@ mod tests {
             symmetry_search(&[[-1e308, 0.0], [1e308, 0.0]]),
             ErrorKind::Geometry,
         );
+    }
+
+    #[test]
+    fn neighbour_measures_refuse_work_past_the_cap() {
+        let mut points: Vec<Point> = (0..2_000)
+            .map(|i| {
+                let angle = f64::from(i) / 2_000.0 * std::f64::consts::TAU;
+                [10.0 + 5.0 * angle.cos(), 5.0 * angle.sin()]
+            })
+            .collect();
+        points.extend([[-10.0, 0.0]; 2_000]);
+        assert_kind(mirror_gaps(&points, 0.0), ErrorKind::Geometry);
+        assert_kind(symmetry_search(&points), ErrorKind::Geometry);
+        assert!(nearest_gaps(&points).is_ok());
     }
 
     #[test]
