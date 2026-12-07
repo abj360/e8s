@@ -13,9 +13,12 @@ Contains:
     test_an_equal_but_distinct_sheet_reads_its_own_outline: an equal copy is its own entry
     test_a_collected_sheet_leaves_the_bounds_cache: the entry goes when the sheet does
     test_bounds_reject_nan_points_with_schema_error: a NaN coordinate is refused, not outside
-    test_bounds_refuse_points_that_are_not_pairs_of_numbers: three numbers, a nested pair,
-        text, None and an int too large for a float raise SchemaError
+    test_bounds_refuse_points_that_are_not_pairs_of_numbers: three numbers, nested pairs,
+        masked entries, arrays that are not 0-d reals, text, None and an int too large for a
+        float raise SchemaError
     test_bounds_keep_infinite_points_outside: an infinite coordinate is off the sheet
+    test_regression_bounds_read_zero_d_arrays_as_float_does: 0-d real arrays are coordinates
+    test_regression_bounds_refuse_mappings: a dict is refused, never read through its keys
     test_similarity_fit_returns_a_fresh_float64_matrix: each fit is a new writable (3, 3) array
 """
 
@@ -115,6 +118,12 @@ def test_bounds_reject_nan_points_with_schema_error(p: object) -> None:
         None,
         (1.0,),
         (10**400, 0.0),
+        [[1.0], [2.0]],
+        np.array([[1.0], [2.0]]),
+        np.ma.array([1.0, 2.0], mask=[False, True]),
+        (np.ma.masked, 1.0),
+        (np.array([1.0]), 2.0),
+        (np.array(1.0 + 2.0j), 2.0),
     ],
 )
 def test_bounds_refuse_points_that_are_not_pairs_of_numbers(p: object) -> None:
@@ -130,6 +139,32 @@ def test_bounds_keep_infinite_points_outside(p: tuple[float, float]) -> None:
     sheet = blank_sheet(10.0, 6.0)
     assert not on_surface(sheet, p)
     assert not walkable(sheet, p)
+
+
+@pytest.mark.parametrize(
+    "p",
+    [
+        (np.array(1.0), np.array(2.0)),
+        (np.array(1), np.array(2, dtype=np.uint8)),
+        (np.array(1, dtype=np.bool_), np.array(2.0, dtype=np.float32)),
+        (np.ma.array(1.0), 2.0),
+    ],
+)
+def test_regression_bounds_read_zero_d_arrays_as_float_does(p: tuple[object, object]) -> None:
+    sheet = blank_sheet(10.0, 6.0)
+    for test in BOUNDS_TESTS:
+        assert test(sheet, p) is True
+        assert test(sheet, (np.array(-6.0), np.array(1.0))) is False
+
+
+@pytest.mark.parametrize("p", [{0: 1.0, 1: 2.0}, {1.0: "a", 2.0: "b"}])
+def test_regression_bounds_refuse_mappings(p: dict[object, object]) -> None:
+    sheet = blank_sheet(10.0, 6.0)
+    for test in BOUNDS_TESTS:
+        with pytest.raises(SchemaError) as info:
+            test(sheet, p)
+        assert info.value.code == "SCHEMA"
+        assert "pair of numbers" in info.value.message
 
 
 def test_similarity_fit_returns_a_fresh_float64_matrix() -> None:

@@ -23,11 +23,14 @@ use e8s_core::geo::numeric::Point;
 use e8s_core::sheet::bounds::SheetArea;
 use e8s_core::sheet::similarity::{self as core_fit, MIN_SHARED_LANDMARKS};
 use e8s_core::sheet::similarity::{RANK_ONE_RATIO, SPREAD_TOL};
-use numpy::{PyArray1, PyArrayDyn, PyArrayMethods, PyUntypedArray, PyUntypedArrayMethods};
+use numpy::{
+    PyArray1, PyArrayDescrMethods, PyArrayDyn, PyArrayMethods, PyUntypedArray,
+    PyUntypedArrayMethods,
+};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyFloat, PyList, PyString, PyTuple};
+use pyo3::types::{PyBytes, PyDict, PyFloat, PyList, PyMapping, PyString, PyTuple};
 
 use crate::base::host::repr_of;
 use crate::cache::{CacheStats, PartCache};
@@ -38,6 +41,8 @@ const POINT_FIELD: &str = "p";
 const NUMPY: &str = "numpy";
 const MASKED_MODULE: &str = "numpy.ma";
 const MATRIX_SIDE: usize = 3;
+/// numpy's dtype kinds for bool, signed and unsigned ints, and floats: what `float()` reads.
+const REAL_KINDS: &[u8] = b"biuf";
 const RING_POINTS: &str = "sheet ring points";
 const HOLES: &str = "sheet holes";
 
@@ -60,8 +65,9 @@ fn type_name(obj: &Bound<'_, PyAny>) -> String {
         .map_or_else(|_| "?".to_owned(), |name| name.to_string())
 }
 
-/// Reads one real number as `float(obj)` reads it; text, arrays and other objects raise
-/// SchemaError naming `field`.
+/// Reads one real number as `float(obj)` reads it, 0-d arrays of bools, ints and floats
+/// included; text, other arrays, masked entries and other objects raise SchemaError naming
+/// `field`.
 fn real(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<f64> {
     if let Ok(float) = obj.cast::<PyFloat>() {
         return Ok(float.value());
@@ -75,9 +81,13 @@ fn real(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<f64> {
             repr_of(obj),
         )
     };
-    if obj.is_instance_of::<PyString>()
-        || obj.is_instance_of::<PyBytes>()
-        || obj.cast::<PyUntypedArray>().is_ok()
+    if obj.is_instance_of::<PyString>() || obj.is_instance_of::<PyBytes>() {
+        return Err(refused());
+    }
+    if let Ok(array) = obj.cast::<PyUntypedArray>()
+        && (array.ndim() != 0
+            || !REAL_KINDS.contains(&array.dtype().kind())
+            || has_masked_entries(obj)?)
     {
         return Err(refused());
     }
@@ -109,7 +119,8 @@ fn has_masked_entries(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
         .is_truthy()
 }
 
-/// Reads a pair of real numbers from a tuple, a list, an array or any iterable of two numbers.
+/// Reads a pair of real numbers from a tuple, a list, an array or any iterable of two numbers;
+/// a mapping is refused, never read through its keys.
 fn pair(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<Point> {
     let not_pair = || {
         schema_error(
@@ -130,6 +141,7 @@ fn pair(obj: &Bound<'_, PyAny>, field: &str) -> PyResult<Point> {
     }
     if obj.is_instance_of::<PyString>()
         || obj.is_instance_of::<PyBytes>()
+        || obj.cast::<PyMapping>().is_ok()
         || has_masked_entries(obj)?
     {
         return Err(not_pair());

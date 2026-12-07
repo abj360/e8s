@@ -17,6 +17,8 @@ Contains:
         walkable
     bounds_point_inputs(): records what the bounds tests give for points of every accepted type
     bounds_point_inputs_v040_mishandled(): records the bounds tests on points v0.4.0 mishandled
+    bounds_container_inputs_v040_mishandled(): records the bounds tests on nested, masked and
+        mapping points
     seeded_landmark_sets(): draws the landmark pairs of the seeded fit case, with their kinds
     similarity_fit_on_seeded_landmarks(): fits seeded landmark sets, mirrored ones included
     similarity_fit_ties(): fits exact ties of the reflection guard and the singular vectors
@@ -233,6 +235,9 @@ def bounds_point_inputs(e8s: ModuleType) -> Mapping[str, Output]:
         (0.0, math.inf),
         (-5.0, 6.0),
         (5.0, float(np.nextafter(6.0, math.inf))),
+        (np.array(1.0), np.array(2.0)),
+        (np.array(5), np.array(6, dtype=np.uint8)),
+        (np.array(1, dtype=np.bool_), np.array(2.5, dtype=np.float32)),
     ]
     return {"records": _bounds_records(e8s, points)}
 
@@ -260,6 +265,29 @@ def bounds_point_inputs_v040_mishandled(e8s: ModuleType) -> Mapping[str, Output]
         None,
         (10**400, 0.0),
         b"ab",
+    ]
+    return {"records": _bounds_records(e8s, points)}
+
+
+def bounds_container_inputs_v040_mishandled(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records the bounds tests on nested, masked and mapping points.
+
+    v0.4.0 unwrapped a nested pair, ignored a mask (a masked element read as NaN, so outside)
+    and leaked TypeError for a dict; the core refuses each with SchemaError.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: One record per point: each test's value, or its error class and text.
+    """
+    points: list[object] = [
+        [[1.0], [2.0]],
+        np.array([[1.0], [2.0]]),
+        np.ma.array([1.0, 2.0], mask=[False, True]),
+        (np.ma.masked, 1.0),
+        {0: 1.0, 1: 2.0},
+        {1.0: "a", 2.0: "b"},
     ]
     return {"records": _bounds_records(e8s, points)}
 
@@ -494,6 +522,11 @@ CASES = (
         area="sheet",
         name="bounds_point_inputs_v040_mishandled",
         run=bounds_point_inputs_v040_mishandled,
+    ),
+    Case(
+        area="sheet",
+        name="bounds_container_inputs_v040_mishandled",
+        run=bounds_container_inputs_v040_mishandled,
     ),
     Case(
         area="sheet",
