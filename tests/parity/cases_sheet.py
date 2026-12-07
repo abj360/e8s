@@ -14,6 +14,7 @@ from tests.parity.sheet_bounds import (
     bounds_on_and_off_every_template,
     bounds_point_inputs,
     bounds_point_inputs_v040_mishandled,
+    bounds_zero_d_inputs_v040_mishandled,
 )
 from tests.parity.sheet_fits import (
     similarity_fit_array_layouts,
@@ -39,6 +40,11 @@ CASES = (
         area="sheet",
         name="bounds_container_inputs_v040_mishandled",
         run=bounds_container_inputs_v040_mishandled,
+    ),
+    Case(
+        area="sheet",
+        name="bounds_zero_d_inputs_v040_mishandled",
+        run=bounds_zero_d_inputs_v040_mishandled,
     ),
     Case(
         area="sheet",

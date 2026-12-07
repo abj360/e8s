@@ -19,6 +19,8 @@ Contains:
     bounds_point_inputs_v040_mishandled(): records the bounds tests on points v0.4.0 mishandled
     bounds_container_inputs_v040_mishandled(): records the bounds tests on nested, masked and
         mapping points
+    bounds_zero_d_inputs_v040_mishandled(): records the bounds tests on 0-d arrays of other
+        kinds and on a masked 0-d entry
 """
 
 import decimal
@@ -262,5 +264,30 @@ def bounds_container_inputs_v040_mishandled(e8s: ModuleType) -> Mapping[str, Out
         (np.ma.masked, 1.0),
         {0: 1.0, 1: 2.0},
         {1.0: "a", 2.0: "b"},
+    ]
+    return {"records": _bounds_records(e8s, points)}
+
+
+def bounds_zero_d_inputs_v040_mishandled(e8s: ModuleType) -> Mapping[str, Output]:
+    """Records the bounds tests on 0-d array coordinates that are not bools, ints or floats.
+
+    v0.4.0 read 0-d object arrays of a Decimal or a float and a 0-d text array as numbers, leaked
+    TypeError for complex and timedelta arrays and read a masked 0-d entry as outside; the core
+    refuses each with SchemaError, as it refuses numeric text.
+
+    Args:
+        e8s: The e8s module under test.
+
+    Returns:
+        outputs: One record per point: each test's value, or its error class and text.
+    """
+    points: list[object] = [
+        (np.array(decimal.Decimal("1.5"), dtype=object), 2.0),
+        (np.array(1.5, dtype=object), 2.0),
+        (np.array("1.5"), 2.0),
+        (np.array(1.0 + 0.0j), 2.0),
+        (np.array(1.0 + 2.0j), 2.0),
+        (np.array(np.timedelta64(1, "s")), 2.0),
+        (np.ma.array(1.0, mask=True), 2.0),
     ]
     return {"records": _bounds_records(e8s, points)}

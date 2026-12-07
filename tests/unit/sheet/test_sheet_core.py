@@ -14,14 +14,15 @@ Contains:
     test_a_collected_sheet_leaves_the_bounds_cache: the entry goes when the sheet does
     test_bounds_reject_nan_points_with_schema_error: a NaN coordinate is refused, not outside
     test_bounds_refuse_points_that_are_not_pairs_of_numbers: three numbers, nested pairs,
-        masked entries, arrays that are not 0-d reals, text, None and an int too large for a
-        float raise SchemaError
+        masked entries, arrays that are not 0-d bools, ints or floats, text, None and an int too
+        large for a float raise SchemaError
     test_bounds_keep_infinite_points_outside: an infinite coordinate is off the sheet
     test_regression_bounds_read_zero_d_arrays_as_float_does: 0-d real arrays are coordinates
     test_regression_bounds_refuse_mappings: a dict is refused, never read through its keys
     test_similarity_fit_returns_a_fresh_float64_matrix: each fit is a new writable (3, 3) array
 """
 
+import decimal
 import gc
 import math
 from collections.abc import Callable
@@ -124,6 +125,11 @@ def test_bounds_reject_nan_points_with_schema_error(p: object) -> None:
         (np.ma.masked, 1.0),
         (np.array([1.0]), 2.0),
         (np.array(1.0 + 2.0j), 2.0),
+        (np.array(decimal.Decimal("1.5"), dtype=object), 2.0),
+        (np.array(1.5, dtype=object), 2.0),
+        (np.array("1.5"), 2.0),
+        (np.array(np.timedelta64(1, "s")), 2.0),
+        (np.ma.array(1.0, mask=True), 2.0),
     ],
 )
 def test_bounds_refuse_points_that_are_not_pairs_of_numbers(p: object) -> None:
