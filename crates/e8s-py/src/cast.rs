@@ -381,7 +381,7 @@ fn near<'py>(
     let picked = match (center, threshold) {
         (Some(center), Some(threshold)) => guard(
             "near",
-            AssertUnwindSafe(|| Ok(picks::near(&placed.points, center, threshold))),
+            AssertUnwindSafe(|| picks::near(&placed.points, center, threshold)),
         )?,
         _ => picked_one_by_one(&placed.points, &dist, point, center, radius)?,
     };

@@ -31,10 +31,10 @@ fn subnormal_distances_scale_to_normals_first() {
 #[test]
 fn near_counts_the_radius_as_inside_and_keeps_order() {
     let points = [[3.0, 4.0], [0.0, 1.0], [5.0, 0.1], [-3.0, -4.0]];
-    assert_eq!(near(&points, [0.0, 0.0], 5.0), vec![0, 1, 3]);
-    assert_eq!(near(&points, [0.0, 0.0], f64::NAN), Vec::<usize>::new());
+    assert_eq!(near(&points, [0.0, 0.0], 5.0), Ok(vec![0, 1, 3]));
+    assert_eq!(near(&points, [0.0, 0.0], f64::NAN), Ok(Vec::new()));
     assert_eq!(
         near(&points, [f64::INFINITY, 0.0], f64::INFINITY),
-        vec![0, 1, 2, 3]
+        Ok(vec![0, 1, 2, 3])
     );
 }
