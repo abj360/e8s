@@ -283,6 +283,21 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_mirror_tied_exactly_with_rank_one_ratio_fits() -> CoreResult<()> {
+        let (u, w): (f64, f64) = (2.042_810_365_310_288, 2.042_810_365_310_288e-9);
+        let src = [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]];
+        let dst = [[u, 0.0], [-u, 0.0], [0.0, -w], [0.0, w]];
+        let [a, d] = [-(u + u) / 4.0, (w + w) / 4.0];
+        let (rotation, reflection) = ((a + d).abs(), (a - d).abs());
+        assert_eq!(
+            (reflection - rotation).to_bits(),
+            (RANK_ONE_RATIO * (rotation + reflection)).to_bits()
+        );
+        similarity_fit(&src, &dst)?;
+        Ok(())
+    }
+
     /// Two landmarks `half_gap` either side of the origin: their spread is `half_gap` squared.
     fn pair_apart(half_gap: f64) -> [Point; 2] {
         [[-half_gap, 0.0], [half_gap, 0.0]]
