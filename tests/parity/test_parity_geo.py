@@ -38,6 +38,11 @@ Contains:
         geo_scatter area), and picks the same spots, as fast or faster
     test_fill_and_space_along_match_v040: fills, spaces, blocks and rings the same spots as
         v0.4.0, as fast or faster
+    test_neighbours_match_v040_including_ties: finds the same nearest-neighbour and mirror gaps
+        among duplicates, grids, lattices and mirror pairs, and the same lengths, extents,
+        distance matrices and curvatures, with the same errors, as fast or faster
+    test_symmetry_minimizer_matches_v040: evaluates the same mirror axes in the same order as
+        scipy's bounded search and finds the same symmetry errors, as fast or faster
 """
 
 from collections.abc import Callable
@@ -304,3 +309,25 @@ def test_fill_and_space_along_match_v040(parity_area: Callable[[str], AreaRun]) 
         "fill_timed",
     ):
         _passed(run, case)
+
+
+def test_neighbours_match_v040_including_ties(parity_area: Callable[[str], AreaRun]) -> None:
+    run = parity_area("geo")
+    for case in (
+        "measure_values",
+        "neighbour_gaps_with_ties",
+        "neighbours_timed",
+        "distance_matrix_timed",
+        "measures_timed",
+    ):
+        _passed(run, case)
+    _matched(run, "measure_input_types")
+
+
+def test_symmetry_minimizer_matches_v040(parity_area: Callable[[str], AreaRun]) -> None:
+    run = parity_area("geo")
+    for case in ("symmetry_minimizer_sequences", "symmetry_timed"):
+        _passed(run, case)
+    counts = run.core[f"{PREFIX}symmetry_minimizer_sequences"]["evaluations"]
+    assert isinstance(counts, list)
+    assert any(count != 0 for count in counts)
