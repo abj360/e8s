@@ -19,6 +19,7 @@ Contains:
         validate_paths with the default registry equal the reference on shows with custom rows
 """
 
+import math
 from collections.abc import Mapping
 
 import pytest
@@ -79,6 +80,16 @@ def _built_bases() -> None:
         base_show(seed)
 
 
+def _has_spec(show: Show, tid: tuple[str, str]) -> bool:
+    """Tells whether the show can give the transition's paths: stored, or built from finite counts.
+
+    A set with non-finite counts is valid input to validation, but straight moves into it cannot
+    be built as paths, so there is no row of that transition to give a motion.
+    """
+    known = show.transition_id(tid)
+    return known in show.lookup.stored or math.isfinite(show.set(known.to_set).counts)
+
+
 def _with_motion(show: Show, step: MotionStep) -> Show:
     """Returns the show with one spot's row in one transition set to a custom motion or dropped.
 
@@ -93,7 +104,10 @@ def _with_motion(show: Show, step: MotionStep) -> Show:
     tids = show.transition_ids()
     if not tids or not show.cast.ids():
         return show
-    spec = show.transition(tids[pick % len(tids)])
+    tid = tids[pick % len(tids)]
+    if not _has_spec(show, tid):
+        return show
+    spec = show.transition(tid)
     spot = SpotId(show.cast.ids()[pick % len(show.cast.ids())])
     rows = {entity: row for entity, row in spec.rows.items() if entity != spot}
     motion = ROW_MOTIONS[kind]
@@ -152,10 +166,12 @@ def test_revalidate_with_motions_equals_validate_show(
 
 
 # In order: a clean seeded show with a user motion; a bad-shape motion beside an unknown name;
-# the built-in weave with valid parameters, which compiles, beside a user motion.
+# the built-in weave with valid parameters, which compiles, beside a user motion; a set with
+# non-finite counts that a transition without stored paths leads into, which takes no row.
 @example(seed=0, later=[(0, 7, 3.0)], rows=[(0, 0)])
 @example(seed=2, later=[(0, 7, 3.0)], rows=[(1, 2), (2, 3)])
 @example(seed=1, later=[(0, 7, 3.0)], rows=[(4, 1), (4, 9), (0, 2)])
+@example(seed=0, later=[(29, 0, 0.0), (4, 1, 1.0)], rows=[(0, 0)])
 @given(seed=seeds, later=edits, rows=motion_steps)
 def test_default_motions_equal_the_reference(
     seed: int, later: list[Step], rows: list[MotionStep]
