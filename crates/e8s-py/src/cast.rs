@@ -360,7 +360,7 @@ fn plain_radius(radius: &Bound<'_, PyAny>) -> PyResult<Option<f64>> {
 ///
 /// >>> from e8s._core.cast import near
 /// >>> from e8s.examples import two_set_show
-/// >>> near(two_set_show().set("1"), (0.0, 0.0), 2.0)
+/// >>> near(two_set_show().set("1"), (3.0, 5.0), 1.0)
 /// ('T2', 'T3')
 #[pyfunction]
 fn near<'py>(
