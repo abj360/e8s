@@ -6,14 +6,18 @@
 //!     normalize: reads selector text without a show: v1 rewriting and label dependence
 //!     universe: what a selector resolves against: spot IDs, cast tables and forms
 //!     evaluate: runs a parsed selector on a universe with one explicit stack
+//!     picks: spatial picks of spots, with the distance Python's `math.dist` gives
 
 pub mod evaluate;
 pub mod expression;
 pub mod grammar;
 pub mod normalize;
+pub mod picks;
 pub mod universe;
 
 #[cfg(test)]
 mod grammar_tests;
+#[cfg(test)]
+mod picks_tests;
 #[cfg(test)]
 mod universe_tests;
