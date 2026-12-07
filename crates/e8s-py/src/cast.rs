@@ -448,5 +448,5 @@ pub fn add_all(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(is_label_dependent, module)?)?;
     module.add_function(wrap_pyfunction!(placed_points, module)?)?;
     module.add_function(wrap_pyfunction!(near, module)?)?;
-    module.add_function(wrap_pyfunction!(cache_stats, module)?)
+    crate::add_hook(module, wrap_pyfunction!(cache_stats, module)?.as_any())
 }
