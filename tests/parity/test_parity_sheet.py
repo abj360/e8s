@@ -19,8 +19,8 @@ import numpy as np
 
 import e8s
 from e8s._core import sheet as core_sheet
-from tests.parity.cases_sheet import INSIDE, ON, OUTSIDE
 from tests.parity.run import AreaRun
+from tests.parity.sheet_bounds import INSIDE, ON, OUTSIDE
 
 PREFIX = "sheet."
 BOUNDS_CASE = "bounds_on_and_off_every_template"
