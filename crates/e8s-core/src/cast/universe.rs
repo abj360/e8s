@@ -8,7 +8,7 @@
 //!     NamedIds: named lists of IDs in their stored order
 //!     CastTable: the groups, spots and named selections of a cast, in their stored order
 //!     Universe: the spot IDs, cast tables and forms one source holds, indexed for lookups
-//!     Universe::new(): indexes a source's IDs, cast and forms
+//!     Universe::new(): indexes a source's IDs, cast and forms, reserving every table fallibly
 //!     Universe::name(): returns the ID a number stands for
 //!     Universe::resolve_word(): resolves one word to spot numbers, in the word's own order
 //!     Universe::check_ids(): checks that every listed ID is in the universe
@@ -17,18 +17,23 @@ use std::collections::{HashMap, HashSet};
 
 use super::grammar::{Expression, Token, bad_token};
 use super::normalize::{ALL_WORD, KIND_SEPARATOR};
+use super::refusals::{position_value, suggestions, unknown};
+use super::reserve::{copied, reserve_rows, row};
 use crate::base::error::{CoreError, CoreResult};
 use crate::base::error_codes::{ErrorCode, ErrorKind};
 use crate::base::ranges::{parse_range, split_id};
-use crate::base::similar::close_matches;
 use crate::base::text::{TextHost, str_repr};
-use crate::base::text_bytes::{code_points, lossy};
+use crate::base::text_bytes::lossy;
+use crate::geo::alloc::{push, vec_for};
 
 const PREFIX_MARK: u8 = b'*';
 const RANGE_DASH: u8 = b'-';
 const SHAPE_KINDS: [&[u8]; 2] = [b"circle", b"rectangle"];
 const SPOT_KINDS: [&[u8]; 4] = [b"group", b"tag", b"shape", b"sel"];
 const FORM_KIND: &[u8] = b"form";
+const SPOT_IDS: &str = "universe spot IDs";
+const CAST_ROWS: &str = "cast table rows";
+const FORM_ROWS: &str = "form table rows";
 
 /// Holds one spot of a cast.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -96,88 +101,116 @@ impl Universe {
     ///
     /// `source` names the source in errors (`cast`, `set` or `show`). A repeated ID keeps the
     /// number of its last place, as a mapping built in order keeps it.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// Returns the out-of-memory error when the tables cannot be held.
     pub fn new(
         source: String,
         ids: Vec<Vec<u8>>,
         cast: Option<&CastTable>,
         forms: Option<NamedIds>,
-    ) -> Self {
+    ) -> CoreResult<Self> {
+        let mut positions = HashMap::new();
+        reserve_rows(&mut positions, ids.len(), SPOT_IDS)?;
+        for (index, id) in ids.iter().enumerate() {
+            positions.insert(copied(id, SPOT_IDS)?, index);
+        }
         let mut universe = Self {
             source,
-            positions: ids
-                .iter()
-                .enumerate()
-                .map(|(index, id)| (id.clone(), index))
-                .collect(),
+            positions,
             ids,
             ..Self::default()
         };
-        universe.all = (universe.ids.iter().enumerate())
-            .map(|(index, id)| universe.positions.get(id).copied().unwrap_or(index))
-            .collect();
-        universe.cast = cast.map(|table| universe.index_cast(table));
-        universe.forms = forms.map(|forms| {
-            let mut named = Named::default();
-            for (name, members) in forms {
-                let numbers = members.iter().map(|id| universe.number(id)).collect();
-                named.lists.insert(name.clone(), numbers);
-                named.names.push(name);
+        universe.all = vec_for(universe.ids.len(), SPOT_IDS)?;
+        for (index, id) in universe.ids.iter().enumerate() {
+            let number = universe.positions.get(id).copied().unwrap_or(index);
+            push(&mut universe.all, number, SPOT_IDS)?;
+        }
+        if let Some(table) = cast {
+            universe.cast = Some(universe.index_cast(table)?);
+        }
+        if let Some(forms) = forms {
+            universe.forms = Some(universe.index_forms(forms)?);
+        }
+        Ok(universe)
+    }
+
+    fn index_forms(&mut self, forms: NamedIds) -> CoreResult<Named> {
+        let mut named = Named::default();
+        reserve_rows(&mut named.lists, forms.len(), FORM_ROWS)?;
+        for (name, members) in forms {
+            let mut numbers = vec_for(members.len(), FORM_ROWS)?;
+            for id in &members {
+                push(&mut numbers, self.number(id)?, FORM_ROWS)?;
             }
-            named
-        });
-        universe
+            named.lists.insert(copied(&name, FORM_ROWS)?, numbers);
+            push(&mut named.names, name, FORM_ROWS)?;
+        }
+        Ok(named)
     }
 
     /// Returns an ID's number, numbering an ID outside the universe after every known one.
-    fn number(&mut self, id: &[u8]) -> usize {
+    fn number(&mut self, id: &[u8]) -> CoreResult<usize> {
         if let Some(&index) = self.positions.get(id) {
-            return index;
+            return Ok(index);
         }
         let index = self.ids.len() + self.extras.len();
-        self.extras.push(id.to_vec());
-        self.positions.insert(id.to_vec(), index);
-        index
+        push(&mut self.extras, copied(id, SPOT_IDS)?, SPOT_IDS)?;
+        reserve_rows(&mut self.positions, 1, SPOT_IDS)?;
+        self.positions.insert(copied(id, SPOT_IDS)?, index);
+        Ok(index)
     }
 
-    fn index_cast(&mut self, table: &CastTable) -> CastIndex {
+    fn index_cast(&mut self, table: &CastTable) -> CoreResult<CastIndex> {
         let mut index = CastIndex::default();
         for key in &table.groups {
-            index.groups.names.push(key.clone());
-            index.groups.lists.entry(key.clone()).or_default();
+            push(&mut index.groups.names, copied(key, CAST_ROWS)?, CAST_ROWS)?;
+            row(&mut index.groups.lists, key, CAST_ROWS)?;
         }
-        let mut numbers = Vec::with_capacity(table.spots.len());
+        let mut numbers = vec_for(table.spots.len(), CAST_ROWS)?;
         for spot in &table.spots {
-            let number = self.number(&spot.id);
-            numbers.push(number);
+            let number = self.number(&spot.id)?;
+            push(&mut numbers, number, CAST_ROWS)?;
             if let Some(list) = index.groups.lists.get_mut(&spot.group) {
-                list.push(number);
+                push(list, number, CAST_ROWS)?;
             }
             for tag in &spot.tags {
-                let list = index.tags.entry(tag.clone()).or_default();
+                let list = row(&mut index.tags, tag, CAST_ROWS)?;
                 if list.last() != Some(&number) {
-                    list.push(number);
+                    push(list, number, CAST_ROWS)?;
                 }
             }
-            index
-                .shapes
-                .entry(spot.shape.clone())
-                .or_default()
-                .push(number);
+            push(
+                row(&mut index.shapes, &spot.shape, CAST_ROWS)?,
+                number,
+                CAST_ROWS,
+            )?;
         }
         for (name, members) in &table.selections {
-            let held: HashSet<&[u8]> = members.iter().map(Vec::as_slice).collect();
-            let picked = table
-                .spots
-                .iter()
-                .zip(&numbers)
-                .filter(|(spot, _)| held.contains(spot.id.as_slice()))
-                .map(|(_, &number)| number)
-                .collect();
-            index.selections.names.push(name.clone());
-            index.selections.lists.insert(name.clone(), picked);
+            let mut held: HashSet<&[u8]> = HashSet::new();
+            held.try_reserve(members.len()).map_err(|err| {
+                CoreError::out_of_memory(format!("cannot allocate {CAST_ROWS}: {err}"))
+            })?;
+            held.extend(members.iter().map(Vec::as_slice));
+            let mut picked = vec_for(held.len().min(numbers.len()), CAST_ROWS)?;
+            for (spot, &number) in table.spots.iter().zip(&numbers) {
+                if held.contains(spot.id.as_slice()) {
+                    push(&mut picked, number, CAST_ROWS)?;
+                }
+            }
+            push(
+                &mut index.selections.names,
+                copied(name, CAST_ROWS)?,
+                CAST_ROWS,
+            )?;
+            reserve_rows(&mut index.selections.lists, 1, CAST_ROWS)?;
+            index
+                .selections
+                .lists
+                .insert(copied(name, CAST_ROWS)?, picked);
         }
-        index
+        Ok(index)
     }
 
     /// Returns how many numbers the universe gives out: its IDs, then the IDs only forms name.
@@ -440,10 +473,6 @@ impl Universe {
     }
 }
 
-fn position_value(token: &Token) -> i64 {
-    i64::try_from(token.start).unwrap_or(i64::MAX)
-}
-
 /// Tells whether a word reads as a range: it ends in an ASCII digit and holds a digit right
 /// before a `-`.
 fn reads_as_range(text: &[u8]) -> bool {
@@ -451,38 +480,4 @@ fn reads_as_range(text: &[u8]) -> bool {
         && text
             .windows(2)
             .any(|pair| pair[0].is_ascii_digit() && pair[1] == RANGE_DASH)
-}
-
-/// Picks the known names close to `name`, best first, as close_matches picks them.
-fn suggestions(name: &[u8], known: &[&[u8]]) -> Vec<String> {
-    let pool: Vec<Vec<u32>> = known.iter().map(|text| code_points(text)).collect();
-    close_matches(&code_points(name), &pool)
-        .into_iter()
-        .map(|index| lossy(known[index]).into_owned())
-        .collect()
-}
-
-/// Builds the UnknownRefError of a word naming nothing: `unknown <kind> '<name>'`, close
-/// matches or a check hint, and the word's position and name.
-fn unknown(
-    host: &dyn TextHost,
-    kind: &'static str,
-    name: &[u8],
-    known: &[&[u8]],
-    token: &Token,
-) -> CoreResult<CoreError> {
-    let close = suggestions(name, known);
-    let hint = if close.is_empty() {
-        format!("check the {kind} name")
-    } else {
-        format!("did you mean {}?", close.join(", "))
-    };
-    Ok(CoreError::new(
-        ErrorKind::UnknownRef,
-        ErrorCode::UnknownRef,
-        format!("unknown {kind} {}", str_repr(host, &lossy(name))?),
-        hint,
-    )
-    .with_context("position", position_value(token))
-    .with_context(kind, lossy(name).into_owned()))
 }

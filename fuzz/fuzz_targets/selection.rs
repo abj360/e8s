@@ -90,11 +90,12 @@ fn pick(data: &[u8]) {
 
 fuzz_target!(|data: &[u8]| {
     let table = cast_table();
-    let universes = [
+    let built = [
         Universe::new("show".to_owned(), spot_ids(), Some(&table), Some(forms())),
         Universe::new("set".to_owned(), spot_ids(), None, Some(forms())),
         Universe::new("cast".to_owned(), spot_ids(), Some(&table), None),
     ];
+    let universes: Vec<Universe> = built.into_iter().flatten().collect();
     let _ = parse_selector(&StdText, data);
     let _ = normalize_v1_selector(&StdText, data);
     let _ = is_label_dependent(&StdText, data);

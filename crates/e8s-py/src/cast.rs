@@ -22,11 +22,14 @@ use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, LazyLock};
 
+use e8s_core::base::CoreError;
 use e8s_core::cast::evaluate::select;
 use e8s_core::cast::grammar::parse_selector;
 use e8s_core::cast::normalize;
 use e8s_core::cast::picks;
+use e8s_core::cast::reserve::copied;
 use e8s_core::cast::universe::{CastTable, NamedIds, SpotRow, Universe};
+use e8s_core::geo::alloc::{push, vec_for};
 use numpy::PyArray1;
 use numpy::PyArrayMethods;
 use pyo3::intern;
@@ -35,9 +38,11 @@ use pyo3::types::{PyFloat, PyInt, PyList, PyString, PyTuple};
 
 use crate::base::host::{run, text_bytes, text_from_bytes};
 use crate::cache::{CacheStats, PartCache};
-use crate::errors::guard;
+use crate::errors::{guard, to_py_err};
 
 const POINT_COLUMNS: usize = 2;
+const TABLE_BYTES: &str = "universe table entries";
+const PLACED_SPOTS: &str = "placed spots";
 /// The largest integer below which every integer converts to a float exactly: 2**53.
 const EXACT_INT_LIMIT: u64 = 1 << 53;
 
@@ -56,22 +61,38 @@ struct Placed {
 static UNIVERSES: LazyLock<PartCache<Converted>> = LazyLock::new(PartCache::new);
 static PLACED: LazyLock<PartCache<Placed>> = LazyLock::new(PartCache::new);
 
-/// Reads a string's text bytes into an owned buffer.
-fn owned_bytes(text: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
-    Ok(text_bytes(text.cast::<PyString>()?)?.into_owned())
+/// Raises a core error, such as running out of memory, as its e8s or Python exception.
+fn raised(py: Python<'_>) -> impl Fn(CoreError) -> PyErr + '_ {
+    move |err| to_py_err(py, &err)
 }
 
+/// Returns an empty vector with room for the items an object says it holds, reserved fallibly.
+fn room_for<T>(items: &Bound<'_, PyAny>, what: &str) -> PyResult<Vec<T>> {
+    vec_for(items.len().unwrap_or_default(), what).map_err(raised(items.py()))
+}
+
+/// Reads a string's text bytes into a buffer reserved for them.
+fn owned_bytes(text: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+    copied(&text_bytes(text.cast::<PyString>()?)?, TABLE_BYTES).map_err(raised(text.py()))
+}
+
+/// Reads every string of an iterable into its own buffer, in order.
 fn all_bytes(items: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<u8>>> {
-    items.try_iter()?.map(|item| owned_bytes(&item?)).collect()
+    let mut read = room_for(items, TABLE_BYTES)?;
+    for item in items.try_iter()? {
+        push(&mut read, owned_bytes(&item?)?, TABLE_BYTES).map_err(raised(items.py()))?;
+    }
+    Ok(read)
 }
 
 /// Reads a mapping of names to ID lists, in its order.
 fn named_ids(mapping: &Bound<'_, PyAny>) -> PyResult<NamedIds> {
     let py = mapping.py();
-    let mut named = Vec::new();
+    let mut named = room_for(mapping, TABLE_BYTES)?;
     for pair in mapping.call_method0(intern!(py, "items"))?.try_iter()? {
         let (name, members): (Bound<'_, PyAny>, Bound<'_, PyAny>) = pair?.extract()?;
-        named.push((owned_bytes(&name)?, all_bytes(&members)?));
+        let row = (owned_bytes(&name)?, all_bytes(&members)?);
+        push(&mut named, row, TABLE_BYTES).map_err(raised(py))?;
     }
     Ok(named)
 }
@@ -79,10 +100,11 @@ fn named_ids(mapping: &Bound<'_, PyAny>) -> PyResult<NamedIds> {
 /// Reads a Cast model's groups, spots and named selections.
 fn cast_table(cast: &Bound<'_, PyAny>) -> PyResult<CastTable> {
     let py = cast.py();
-    let mut spots = Vec::new();
-    for spot in cast.getattr(intern!(py, "spots"))?.try_iter()? {
+    let listed = cast.getattr(intern!(py, "spots"))?;
+    let mut spots = room_for(&listed, TABLE_BYTES)?;
+    for spot in listed.try_iter()? {
         let spot = spot?;
-        spots.push(SpotRow {
+        let row = SpotRow {
             id: owned_bytes(&spot.getattr(intern!(py, "id"))?)?,
             group: owned_bytes(&spot.getattr(intern!(py, "group"))?)?,
             tags: all_bytes(&spot.getattr(intern!(py, "tags"))?)?,
@@ -91,7 +113,8 @@ fn cast_table(cast: &Bound<'_, PyAny>) -> PyResult<CastTable> {
                     .getattr(intern!(py, "shape"))?
                     .getattr(intern!(py, "kind"))?,
             )?,
-        });
+        };
+        push(&mut spots, row, TABLE_BYTES).map_err(raised(py))?;
     }
     Ok(CastTable {
         groups: all_bytes(&cast.getattr(intern!(py, "groups"))?)?,
@@ -109,12 +132,17 @@ fn convert_universe(source: &Bound<'_, PyAny>, build: &Bound<'_, PyAny>) -> PyRe
         Bound<'_, PyAny>,
         Bound<'_, PyAny>,
     ) = build.call1((source,))?.extract()?;
-    let mut names = Vec::new();
-    let mut keys = Vec::new();
+    let mut names = room_for(&ids, TABLE_BYTES)?;
+    let mut keys = room_for(&ids, TABLE_BYTES)?;
     for id in ids.try_iter()? {
-        let id = id?.cast_into::<PyString>()?;
-        keys.push(text_bytes(&id)?.into_owned());
-        names.push(id.unbind());
+        let id = id?;
+        push(&mut keys, owned_bytes(&id)?, TABLE_BYTES).map_err(raised(py))?;
+        push(
+            &mut names,
+            id.cast_into::<PyString>()?.unbind(),
+            TABLE_BYTES,
+        )
+        .map_err(raised(py))?;
     }
     let table = if cast.is_none() {
         None
@@ -129,11 +157,12 @@ fn convert_universe(source: &Bound<'_, PyAny>, build: &Bound<'_, PyAny>) -> PyRe
     let source_name = label.to_string_lossy().into_owned();
     let universe = guard(
         "universe_of",
-        AssertUnwindSafe(|| Ok(Universe::new(source_name, keys, table.as_ref(), forms))),
+        AssertUnwindSafe(|| Universe::new(source_name, keys, table.as_ref(), forms)),
     )?;
     for number in universe.source_len()..universe.len() {
         let extra = universe.name(number).unwrap_or_default();
-        names.push(text_from_bytes(py, extra)?.unbind());
+        let name = text_from_bytes(py, extra)?.unbind();
+        push(&mut names, name, TABLE_BYTES).map_err(raised(py))?;
     }
     Ok(Converted { universe, names })
 }
@@ -285,16 +314,18 @@ fn is_label_dependent(text: &Bound<'_, PyString>) -> PyResult<bool> {
 /// Reads a set's on-field placements: their IDs, in placement order, and their points.
 fn convert_placed(set_: &Bound<'_, PyAny>) -> PyResult<Placed> {
     let py = set_.py();
-    let mut ids = Vec::new();
-    let mut points = Vec::new();
-    for placement in set_.getattr(intern!(py, "placements"))?.try_iter()? {
+    let placements = set_.getattr(intern!(py, "placements"))?;
+    let mut ids = room_for(&placements, PLACED_SPOTS)?;
+    let mut points = room_for(&placements, PLACED_SPOTS)?;
+    for placement in placements.try_iter()? {
         let placement = placement?;
         if !placement.getattr(intern!(py, "on_field"))?.is_truthy()? {
             continue;
         }
         let (x, y): (f64, f64) = placement.getattr(intern!(py, "point"))?.extract()?;
-        ids.push(placement.getattr(intern!(py, "entity"))?);
-        points.push([x, y]);
+        let entity = placement.getattr(intern!(py, "entity"))?;
+        push(&mut ids, entity, PLACED_SPOTS).map_err(raised(py))?;
+        push(&mut points, [x, y], PLACED_SPOTS).map_err(raised(py))?;
     }
     Ok(Placed {
         ids: PyTuple::new(py, ids)?.unbind(),
@@ -315,8 +346,11 @@ fn placed_points<'py>(
 ) -> PyResult<(Bound<'py, PyTuple>, Bound<'py, PyAny>)> {
     let py = set_.py();
     let placed = cached(&PLACED, set_, convert_placed)?;
-    let flat: Vec<f64> = placed.points.iter().flatten().copied().collect();
     let rows = placed.points.len();
+    let mut flat = vec_for(rows.saturating_mul(POINT_COLUMNS), PLACED_SPOTS).map_err(raised(py))?;
+    for &coordinate in placed.points.iter().flatten() {
+        push(&mut flat, coordinate, PLACED_SPOTS).map_err(raised(py))?;
+    }
     let array = PyArray1::from_vec(py, flat).reshape([rows, POINT_COLUMNS])?;
     Ok((placed.ids.bind(py).clone(), array.into_any()))
 }

@@ -6,6 +6,14 @@ use crate::base::error::{ContextValue, CoreError, CoreResult};
 use crate::base::error_codes::{ErrorCode, ErrorKind};
 use crate::base::text::StdText;
 
+/// Returns a built universe; a test universe never runs out of memory.
+fn built(universe: CoreResult<Universe>) -> Universe {
+    match universe {
+        Ok(universe) => universe,
+        Err(err) => unreachable!("a test universe failed to build: {err:?}"),
+    }
+}
+
 fn bytes(texts: &[&str]) -> Vec<Vec<u8>> {
     texts.iter().map(|text| text.as_bytes().to_vec()).collect()
 }
@@ -38,14 +46,19 @@ fn mixed_cast() -> CastTable {
 fn cast_universe() -> Universe {
     let table = mixed_cast();
     let ids = table.spots.iter().map(|row| row.id.clone()).collect();
-    Universe::new("cast".to_owned(), ids, Some(&table), None)
+    built(Universe::new("cast".to_owned(), ids, Some(&table), None))
 }
 
 fn show_universe() -> Universe {
     let table = mixed_cast();
     let ids = table.spots.iter().map(|row| row.id.clone()).collect();
     let forms = vec![(b"arc1".to_vec(), bytes(&["T10", "T2", "T1", "ghost"]))];
-    Universe::new("show".to_owned(), ids, Some(&table), Some(forms))
+    built(Universe::new(
+        "show".to_owned(),
+        ids,
+        Some(&table),
+        Some(forms),
+    ))
 }
 
 fn picked(universe: &Universe, text: &str) -> CoreResult<Vec<String>> {
@@ -148,7 +161,12 @@ fn kinds_a_source_cannot_answer_raise_schema_errors() {
         refusal(&cast_universe(), "form:arc1").message(),
         "form: needs a Show or Set"
     );
-    let set = Universe::new("set".to_owned(), bytes(&["T1"]), None, Some(Vec::new()));
+    let set = built(Universe::new(
+        "set".to_owned(),
+        bytes(&["T1"]),
+        None,
+        Some(Vec::new()),
+    ));
     assert_eq!(
         refusal(&set, "group:flags").hint(),
         "pass the Show or its Cast to select by group, tag, shape or sel"
@@ -202,12 +220,12 @@ fn spots_removed_and_added_back_go_last_as_in_a_python_dict() -> CoreResult<()> 
 }
 
 fn plain_universe() -> Universe {
-    Universe::new(
+    built(Universe::new(
         "cast".to_owned(),
         bytes(&["T1", "T2", "T3", "T4"]),
         None,
         None,
-    )
+    ))
 }
 
 #[test]
@@ -298,4 +316,13 @@ fn ordered_set_operations_match_a_dict_model_through_compactions() -> CoreResult
         "only {removals_after_compaction} later removals"
     );
     Ok(())
+}
+
+#[test]
+fn a_universe_past_the_memory_limit_raises_out_of_memory_not_an_abort() {
+    let ids: Vec<Vec<u8>> = (0..140_000).map(|n| format!("T{n}").into_bytes()).collect();
+    let Err(err) = Universe::new("cast".to_owned(), ids, None, None) else {
+        unreachable!("140,000 numbers fit under the unit-test memory limit");
+    };
+    assert!(err.is_out_of_memory());
 }
