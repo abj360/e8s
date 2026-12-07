@@ -101,6 +101,13 @@ EDGE_FORMS = (
     "(" * 64 + "T1" + ")" * 64,
     "(" * 65 + "T1" + ")" * 65,
     "(" * 64 + "T1",
+    "all - T1 - T2 - T3 + T1 - T4",
+    "all - T1 - T2 - T3 - T4",
+    "all - T1 - T2 - T3 - T4 + T2 + T1 - T2",
+    "all - T1 - T2 - T3 + T1 + T2 - T4 - T1 + T3",
+    "T1 + T2 + T3 + T4 - T4 - T3 - T2 + T3 + T4 - T1",
+    "all - T1 - T2 - T10 - TB1 + T2 - flag-1 + T1 - flag-2",
+    "(all - T1 - T2 - T3 - T4) + T4 + T3",
 )
 SURROGATE_FORMS = ("T\ud800", "T1 + \udfff", "T1+\ud800", "(T1 + T2 & \ud800")
 
@@ -400,6 +407,28 @@ def _areas() -> list[object]:
         shapely.Polygon(),
         [(0, 0), (1, 1)],
         [(0, 0), (1, 0), (1, 1), (0, 1), (1, 0)],
+        *_invalid_polygons(shapely, ring),
+    ]
+
+
+def _invalid_polygons(shapely: Any, ring: list[tuple[float, float]]) -> list[object]:
+    """Builds shapely polygons GEOS calls invalid, passed as they are, never through region()."""
+    return [
+        shapely.Polygon([(-2.0, -2.0), (2.0, 2.0), (2.0, -2.0), (-2.0, 2.0)]),
+        shapely.Polygon(
+            [(-2.0, -2.0), (2.0, -2.0), (2.0, 2.0), (0.0, 2.0), (0.0, 3.5), (0.0, 2.0)]
+        ),
+        shapely.Polygon(
+            [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 0.0), (-2.0, -2.0), (0.0, -2.0)]
+        ),
+        shapely.Polygon(ring, holes=[[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)]]),
+        shapely.Polygon(ring, holes=[[(3.0, 3.0), (3.5, 3.0), (3.5, 3.5)]]),
+        shapely.MultiPolygon(
+            [
+                shapely.Polygon(ring),
+                shapely.Polygon([(0.0, 0.0), (3.0, 0.0), (3.0, 3.0), (0.0, 3.0)]),
+            ]
+        ),
     ]
 
 
