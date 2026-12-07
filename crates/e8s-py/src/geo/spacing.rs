@@ -24,7 +24,6 @@ use std::panic::AssertUnwindSafe;
 
 use e8s_core::base::{CoreError, CoreResult, ErrorCode, ErrorKind};
 use e8s_core::geo::alloc::{push, vec_for};
-use e8s_core::geo::errors::reject_nan;
 use e8s_core::geo::lattice::{self, Fill, HEX_ROW_FACTOR, Pattern};
 use e8s_core::geo::numeric::Point;
 use e8s_core::geo::scatter::{self, BRIDSON_ATTEMPTS, MAX_SCATTER_STEPS};
@@ -36,7 +35,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyInt};
 
-use super::arrays::{pair, points_of, real};
+use super::arrays::{pair, readonly_points, real, slice_of};
 use crate::errors::{guard, to_py_err};
 
 type Bounds = (f64, f64, f64, f64);
@@ -51,19 +50,6 @@ fn points_array(py: Python<'_>, points: Vec<Point>) -> PyResult<Bound<'_, PyArra
 
 fn box_of((min_x, min_y, max_x, max_y): Bounds) -> [f64; 4] {
     [min_x, min_y, max_x, max_y]
-}
-
-/// Reads points as `np.asarray(obj, dtype=float64)` does, refusing a NaN coordinate.
-fn readonly_points<'py>(obj: &Bound<'py, PyAny>) -> PyResult<PyReadonlyArrayDyn<'py, f64>> {
-    let array = points_of(obj)?.array.try_readonly()?;
-    for &value in array.as_slice()? {
-        reject_nan("points", value).map_err(|err| to_py_err(obj.py(), &err))?;
-    }
-    Ok(array)
-}
-
-fn slice_of<'a>(array: &'a PyReadonlyArrayDyn<'_, f64>) -> PyResult<&'a [Point]> {
-    Ok(array.as_slice()?.as_chunks::<2>().0)
 }
 
 fn core_err<T>(py: Python<'_>, result: CoreResult<T>) -> PyResult<T> {
