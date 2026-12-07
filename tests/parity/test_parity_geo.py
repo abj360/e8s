@@ -57,6 +57,7 @@ from e8s.geo import (
     curve_base,
     font_strokes,
     fonts,
+    measure,
     regions,
     snapping,
     spacing,
@@ -132,6 +133,15 @@ SPACING_SERVED = (
     "bridson_samples",
     "farthest_points",
     "random_points",
+)
+MEASURE_SERVED = (
+    "polyline_length",
+    "mean_point",
+    "weighted_centroid",
+    "point_bounds",
+    "interval_gaps",
+    "curvature_range",
+    "symmetry_search",
 )
 CORE_MAPS = {
     transforms: ("push_radially", "respace_points", "blend_points", "linear_det"),
@@ -312,6 +322,10 @@ def test_fill_and_space_along_match_v040(parity_area: Callable[[str], AreaRun]) 
 
 
 def test_neighbours_match_v040_including_ties(parity_area: Callable[[str], AreaRun]) -> None:
+    for name in MEASURE_SERVED:
+        assert vars(measure)[name] is getattr(geo, name)
+    assert vars(measure)["core_mirror_gaps"] is geo.mirror_gaps
+    assert vars(measure)["core_distance_matrix"] is geo.distance_matrix
     run = parity_area("geo")
     for case in (
         "measure_values",
@@ -325,6 +339,8 @@ def test_neighbours_match_v040_including_ties(parity_area: Callable[[str], AreaR
 
 
 def test_symmetry_minimizer_matches_v040(parity_area: Callable[[str], AreaRun]) -> None:
+    assert vars(measure)["symmetry_search"] is geo.symmetry_search
+    assert not hasattr(measure, "minimize_scalar")
     run = parity_area("geo")
     for case in ("symmetry_minimizer_sequences", "symmetry_timed"):
         _passed(run, case)
