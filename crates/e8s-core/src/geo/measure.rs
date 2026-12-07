@@ -428,6 +428,29 @@ mod tests {
         Ok(())
     }
 
+    fn largest_gap(points: &[Point], axis: f64) -> CoreResult<f64> {
+        Ok(mirror_gaps(points, axis)?
+            .into_iter()
+            .fold(f64::NEG_INFINITY, f64::max))
+    }
+
+    #[test]
+    fn symmetry_search_keeps_the_largest_gap_and_the_smallest_candidate() -> CoreResult<()> {
+        let points = [[0.0, 0.0], [1.0, 0.0], [10.0, 0.0], [2.0, 3.0], [9.0, 0.5]];
+        let found = symmetry_search(&points)?;
+        for &[axis, error] in &found.evaluated {
+            assert_eq!(error, largest_gap(&points, axis)?);
+        }
+        let mean = points.iter().map(|p| p[0]).sum::<f64>() / points.len() as f64;
+        let mut candidates = vec![largest_gap(&points, mean)?, largest_gap(&points, 5.0)?];
+        candidates.extend(found.evaluated.iter().map(|&[_, error]| error));
+        let smallest = candidates.iter().copied().fold(f64::INFINITY, f64::min);
+        let largest = candidates.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert!(smallest < largest);
+        assert_eq!(found.error, smallest);
+        Ok(())
+    }
+
     #[test]
     fn measures_refuse_points_they_cannot_search() {
         assert_kind(symmetry_search(&[]), ErrorKind::Geometry);
