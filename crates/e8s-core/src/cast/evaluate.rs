@@ -140,7 +140,7 @@ impl OrderedSet {
     }
 
     /// Keeps, in order, only the numbers `right` holds too.
-    fn intersection(&self, right: &Self) -> CoreResult<Self> {
+    pub(crate) fn intersection(&self, right: &Self) -> CoreResult<Self> {
         let mut kept = vec_for(self.slots.len().min(right.slots.len()), SPOT_NUMBERS)?;
         for number in self.iter().filter(|&number| right.contains(number)) {
             push(&mut kept, number, SPOT_NUMBERS)?;

@@ -200,3 +200,102 @@ fn spots_removed_and_added_back_go_last_as_in_a_python_dict() -> CoreResult<()> 
     assert_eq!(picked, vec![2, 3, 5, 1, 0, 4]);
     Ok(())
 }
+
+fn plain_universe() -> Universe {
+    Universe::new(
+        "cast".to_owned(),
+        bytes(&["T1", "T2", "T3", "T4"]),
+        None,
+        None,
+    )
+}
+
+#[test]
+fn removal_chains_past_a_compaction_keep_every_slot_in_step() -> CoreResult<()> {
+    let universe = plain_universe();
+    let picked = select(&StdText, &universe, b"all - T1 - T2 - T3 + T1 - T4")?;
+    assert_eq!(picked, vec![0]);
+    assert_eq!(
+        select(&StdText, &universe, b"all - T1 - T2 - T3 - T4")?,
+        Vec::<usize>::new()
+    );
+    let picked = select(
+        &StdText,
+        &universe,
+        b"all - T1 - T2 - T3 + T1 + T2 - T4 - T1 + T3",
+    )?;
+    assert_eq!(picked, vec![1, 2]);
+    Ok(())
+}
+
+/// Steps a xorshift generator, so the randomized test is the same on every run.
+fn next(state: &mut u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state
+}
+
+fn drawn_numbers(state: &mut u64, span: u64) -> Vec<usize> {
+    let count = next(state) % 6;
+    (0..count)
+        .filter_map(|_| usize::try_from(next(state) % span).ok())
+        .collect()
+}
+
+/// Applies one operation to the plain model: an ordered list without repeats, as a dict holds.
+fn model_step(model: &mut Vec<usize>, operation: u64, right: &[usize]) {
+    match operation {
+        0 => {
+            for &number in right {
+                if !model.contains(&number) {
+                    model.push(number);
+                }
+            }
+        }
+        1 => model.retain(|number| !right.contains(number)),
+        _ => model.retain(|number| right.contains(number)),
+    }
+}
+
+#[test]
+fn ordered_set_operations_match_a_dict_model_through_compactions() -> CoreResult<()> {
+    let mut state: u64 = 0x2545_F491_4F6C_DD1D;
+    let (mut compactions, mut removals_after_compaction) = (0, 0);
+    for _ in 0..1_000 {
+        let start = drawn_numbers(&mut state, 12);
+        let mut set = OrderedSet::of(&start)?;
+        let mut model = Vec::new();
+        model_step(&mut model, 0, &start);
+        let mut has_compacted = false;
+        for _ in 0..60 {
+            let operation = next(&mut state) % 3;
+            let numbers = drawn_numbers(&mut state, 12);
+            let right = OrderedSet::of(&numbers)?;
+            let (marks_before, held_before) = (set.marks(), set.iter().count());
+            match operation {
+                0 => set.union(&right)?,
+                1 => set.difference(&right),
+                _ => set = set.intersection(&right)?,
+            }
+            if operation == 1 && set.iter().count() < held_before && has_compacted {
+                removals_after_compaction += 1;
+            }
+            if operation == 1 && set.marks() < marks_before + held_before - set.iter().count() {
+                compactions += 1;
+                has_compacted = true;
+            }
+            if operation == 2 {
+                has_compacted = false;
+            }
+            model_step(&mut model, operation, &numbers);
+            assert_eq!(set.iter().collect::<Vec<_>>(), model);
+        }
+    }
+    assert!(compactions > 100, "only {compactions} compactions");
+    assert!(
+        removals_after_compaction > 100,
+        "only {removals_after_compaction} later removals"
+    );
+    Ok(())
+}
