@@ -43,7 +43,7 @@ def _crowded_round_one_image(n: int) -> np.ndarray:
 
 
 def test_neighbour_caps_are_exported() -> None:
-    assert geo.MAX_NEIGHBOUR_STEPS == 1_000_000_000_000
+    assert geo.MAX_NEIGHBOUR_STEPS == 52_000_000_000
     assert geo.NEIGHBOUR_BASE_STEPS == 2**28
     assert geo.NEIGHBOUR_QUERY_FACTOR == 64
     assert geo.NEIGHBOUR_SHARE_DIVISOR == 8

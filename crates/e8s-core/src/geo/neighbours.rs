@@ -48,18 +48,22 @@ const FRAMES: &str = "neighbour search frames";
 /// meets about `sqrt(n)` boxes near a two-dimensional layout and a share of the points along
 /// a curve; one that meets most points every time (many points mirrored onto the center of a
 /// ring) passes the allowance and is refused early. The count, not the time, is the cap: it
-/// is the same on every platform. The cap is 1,000,000,000,000 steps, about 5 minutes on the
-/// M4. Measured there at MAX_POINTS (1,000,000 points), the mirror-axis search of form_metrics
+/// is the same on every platform. The cap is 52,000,000,000 steps, about 13 s of step-heavy
+/// work on the M4 (the scatter cap's ceiling); slower machines take proportionally longer.
+/// Measured there at MAX_POINTS (1,000,000 points), the mirror-axis search of form_metrics
 /// spends, as share of the cap, peak share of the running allowance and time:
 ///
-/// - grid 0.6%, 0.2%, 3.8 s; uniform scatter 0.7%, 0.2%, 9.3 s; 50 clusters 2.0%, 0.7%,
-///   8.3 s; 20-turn spiral 2.9%, 27%, 8.9 s; circle 25%, 29%, 91 s; all finish
+/// - grid 11%, 0.2%, 3.1 s; uniform scatter 13%, 0.2%, 6.4 s; 50 clusters 39%, 0.7%, 8.0 s;
+///   20-turn spiral 55%, 27%, 9.3 s; all finish
+/// - a circle needs 247% and is refused at the cap after about 18 s; curves of that many
+///   points, 200 times MAX_SPOTS, cost a share of all points per query
 /// - nearest gaps of each layout: at most 1.8% of the allowance, under 0.5 s
 /// - half on a ring, half stacked on its center's mirror: form_metrics finishes at 64,000
 ///   points (7.7 s; v0.4.0 took 25 s at 32,000) and is refused at 128,000 (after 1.8 s) and
-///   1,000,000 (after 66 s); mirror_gaps across that mirror finishes at 8,000 points and is
-///   refused from 32,000 within 0.2 s (v0.4.0 took 1.1 s at 32,000)
-pub const MAX_NEIGHBOUR_STEPS: u64 = 1_000_000_000_000;
+///   at the cap at 1,000,000; mirror_gaps across that mirror is refused from about 17,000 to
+///   18,000 points that crowd one mirror image, while 16,000 finish in 0.10 s and 10,000 use
+///   60% of the allowance (v0.4.0 took 1.1 s at 32,000)
+pub const MAX_NEIGHBOUR_STEPS: u64 = 52_000_000_000;
 /// The steps the queries of a call may always spend, about 80 ms on the M4.
 pub const NEIGHBOUR_BASE_STEPS: u64 = 1 << 28;
 /// The allowance per query in units of `isqrt(n) + LEAF_SIZE` steps over a tree of n points.
