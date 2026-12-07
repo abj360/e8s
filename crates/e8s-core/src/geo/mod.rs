@@ -15,10 +15,14 @@
 //!     curve: the eleven curve kinds and their arc-length evaluation
 //!     errors: the GeometryError and ZeroLengthError values the curve core raises
 //!     flatten: approximates a curve by a polyline within a chord tolerance
+//!     fminbound: minimizes a function on an interval by Brent's method, as scipy's bounded
+//!         `minimize_scalar` does
 //!     font_strokes: samples font stroke path data into points for measuring
 //!     fonts: checks the strokes of a stroke font
 //!     locate: locates many points against a polygon through an index of its edges by height
 //!     lattice: fills an area with a grid, offset or hex lattice of spots
+//!     measure: lengths, centroids, bounds, gaps, distances, curvature and mirror symmetry
+//!     neighbours: finds the distance from a point to its nearest neighbour through a k-d tree
 //!     native: the native parameterizations of the sampled curve kinds
 //!     numeric: the array rules the curve port keeps from numpy and CPython
 //!     predicates: exact orientation of three points, and the segment and angle tests on it
@@ -54,11 +58,16 @@ pub mod checks;
 pub mod curve;
 pub mod errors;
 pub mod flatten;
+pub mod fminbound;
+#[cfg(test)]
+mod fminbound_cases;
 pub mod font_strokes;
 pub mod fonts;
 pub mod lattice;
 pub mod locate;
+pub mod measure;
 pub mod native;
+pub mod neighbours;
 pub mod numeric;
 pub mod predicates;
 pub mod project;

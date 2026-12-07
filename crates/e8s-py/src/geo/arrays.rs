@@ -8,6 +8,8 @@
 //! Contains:
 //!     Points: a C-contiguous float64 array whose last axis holds x and y
 //!     points_of(): reads an array-like of points
+//!     readonly_points(): reads an array-like of points read-only, refusing a NaN coordinate
+//!     slice_of(): returns the points of such an array as (x, y) pairs
 //!     empty_like_points(): allocates an output of the same shape as some points
 //!     scratch(): allocates a 1-D scratch buffer through numpy
 //!     matrix_of(): reads the rows a map uses from a 2-D matrix-like
@@ -19,8 +21,12 @@
 
 use e8s_core::base::{ContextValue, CoreError, ErrorCode, ErrorKind};
 use e8s_core::geo::affine::{Matrix, matrix_shape_error};
+use e8s_core::geo::errors::reject_nan;
 use e8s_core::geo::numeric::Point;
-use numpy::{Element, PyArray1, PyArrayDyn, PyArrayMethods, PyUntypedArray, PyUntypedArrayMethods};
+use numpy::{
+    Element, PyArray1, PyArrayDyn, PyArrayMethods, PyReadonlyArrayDyn, PyUntypedArray,
+    PyUntypedArrayMethods,
+};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -138,6 +144,29 @@ pub fn points_of<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Points<'py>> {
     Ok(Points {
         array: copy.cast_into::<PyArrayDyn<f64>>()?,
     })
+}
+
+/// Reads points as `np.asarray(obj, dtype=float64)` does, refusing a NaN coordinate.
+///
+/// # Errors
+///
+/// Returns a SchemaError for a shape whose last axis is not x and y or for a NaN coordinate,
+/// and numpy's error for an object it cannot read.
+pub fn readonly_points<'py>(obj: &Bound<'py, PyAny>) -> PyResult<PyReadonlyArrayDyn<'py, f64>> {
+    let array = points_of(obj)?.array.try_readonly()?;
+    for &value in array.as_slice()? {
+        reject_nan("points", value).map_err(|err| to_py_err(obj.py(), &err))?;
+    }
+    Ok(array)
+}
+
+/// Returns the points of an array read by `readonly_points` as a slice of (x, y) pairs.
+///
+/// # Errors
+///
+/// Returns numpy's error when the array is not contiguous.
+pub fn slice_of<'a>(array: &'a PyReadonlyArrayDyn<'_, f64>) -> PyResult<&'a [Point]> {
+    Ok(array.as_slice()?.as_chunks::<2>().0)
 }
 
 /// Allocates an uninitialized float64 output with `shape` through `np.empty`.

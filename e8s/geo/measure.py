@@ -2,7 +2,10 @@
 measure.py --- static measures of points, curves and sets: extents, spacing, neighbours, symmetry
 
 Nothing here reads motion over time; positions over time come from the PathEngine. Measures
-of a `Set` live in `e8s.choreo.set_measure`.
+of a `Set` live in `e8s.choreo.set_measure`. The arithmetic runs in the compiled core; this
+module reads points, checks their count and builds the models. The nearest-neighbour queries
+of `interval(ordered=False)`, `mirror_gaps` and `form_metrics` raise GeometryError past the
+core's work caps (`e8s._core.geo.MAX_NEIGHBOUR_STEPS` and its running allowance).
 
 Contains:
     SetSelector: names the selections a set measure or transform accepts
@@ -24,10 +27,19 @@ from typing import Literal
 
 import numpy as np
 import shapely
-from scipy.optimize import minimize_scalar
-from scipy.spatial import cKDTree
-from scipy.spatial.distance import cdist
 
+from e8s._core.geo import STRAIGHT_TOL as STRAIGHT_TOL
+from e8s._core.geo import (
+    curvature_range,
+    interval_gaps,
+    mean_point,
+    point_bounds,
+    polyline_length,
+    symmetry_search,
+    weighted_centroid,
+)
+from e8s._core.geo import distance_matrix as core_distance_matrix
+from e8s._core.geo import mirror_gaps as core_mirror_gaps
 from e8s.core.errors import GeometryError
 from e8s.core.selection import Selection
 from e8s.core.types import Box2, Count, Meters, Point, Points, Polygon
@@ -38,7 +50,6 @@ from e8s.geo.models import FormMetrics, IntervalStats
 ALL = "all"
 CURVE_TOL = 0.001
 DISK_SEGMENTS = 64
-STRAIGHT_TOL = 1e-12
 
 type SetSelector = Literal["all"] | Sequence[str] | Selection
 
@@ -58,11 +69,6 @@ def _require_points(pts: Points, needed: int = 1) -> None:
         )
 
 
-def _segment_lengths(pts: Points) -> Points:
-    lengths: Points = np.linalg.norm(np.diff(pts, axis=0), axis=1)
-    return lengths
-
-
 def length(obj: Points | Curve) -> Meters:
     """Returns the length of a curve, or of points read as an open polyline in order.
 
@@ -71,7 +77,7 @@ def length(obj: Points | Curve) -> Meters:
     """
     if not isinstance(obj, np.ndarray):
         return obj.length()
-    return float(_segment_lengths(as_points(obj)).sum())
+    return polyline_length(as_points(obj))
 
 
 def center(obj: Points | Curve) -> Point:
@@ -92,12 +98,8 @@ def centroid(obj: Points | Curve) -> Point:
     pts = _points(obj)
     _require_points(pts)
     if isinstance(obj, np.ndarray) or len(pts) < 2 or obj.length() == 0:
-        mean = pts.mean(axis=0)
-        return float(mean[0]), float(mean[1])
-    weights = _segment_lengths(pts)
-    mids = (pts[:-1] + pts[1:]) / 2
-    weighted = (mids * weights[:, None]).sum(axis=0) / weights.sum()
-    return float(weighted[0]), float(weighted[1])
+        return mean_point(pts)
+    return weighted_centroid(pts)
 
 
 def bounds(obj: Points | Curve) -> Box2:
@@ -108,18 +110,8 @@ def bounds(obj: Points | Curve) -> Box2:
     """
     pts = _points(obj)
     _require_points(pts)
-    lo, hi = pts.min(axis=0), pts.max(axis=0)
-    return Box2(min=(float(lo[0]), float(lo[1])), max=(float(hi[0]), float(hi[1])))
-
-
-def _stats(gaps: Points) -> IntervalStats:
-    return IntervalStats(
-        mean=float(gaps.mean()),
-        min=float(gaps.min()),
-        max=float(gaps.max()),
-        std=float(gaps.std()),
-        gaps=tuple(float(g) for g in gaps),
-    )
+    min_x, min_y, max_x, max_y = point_bounds(pts)
+    return Box2(min=(min_x, min_y), max=(max_x, max_y))
 
 
 def interval(points: Points, *, ordered: bool = True) -> IntervalStats:
@@ -130,10 +122,8 @@ def interval(points: Points, *, ordered: bool = True) -> IntervalStats:
     """
     pts = as_points(points)
     _require_points(pts, 2)
-    if ordered:
-        return _stats(_segment_lengths(pts))
-    gaps, _ = cKDTree(pts).query(pts, k=2)
-    return _stats(np.asarray(gaps[:, 1], dtype=float))
+    gaps, mean, smallest, largest, std = interval_gaps(pts, bool(ordered))
+    return IntervalStats(mean=mean, min=smallest, max=largest, std=std, gaps=tuple(gaps.tolist()))
 
 
 def distance(a: Point, b: Point) -> Meters:
@@ -151,8 +141,7 @@ def distance_matrix(a: Points, b: Points) -> Points:
     >>> distance_matrix(np.array([[0.0, 0.0]]), np.array([[0.0, 2.0]])).tolist()
     [[2.0]]
     """
-    matrix: Points = cdist(as_points(a), as_points(b))
-    return matrix
+    return core_distance_matrix(as_points(a), as_points(b))
 
 
 def reachable_region(start: Point, counts: Count, max_speed: float) -> Polygon:
@@ -180,54 +169,25 @@ def mirror_gaps(points: Points, axis_x: float) -> Points:
     pts = as_points(points)
     if len(pts) == 0:
         return np.zeros(0)
-    mirrored = pts * np.array([-1.0, 1.0]) + np.array([2 * axis_x, 0.0])
-    gaps, _ = cKDTree(pts).query(mirrored, k=1)
-    result: Points = np.asarray(gaps, dtype=float)
-    return result
-
-
-def _best_axis_error(pts: Points) -> Meters:
-    xs = pts[:, 0]
-    candidates = [float(xs.mean()), float((xs.min() + xs.max()) / 2)]
-    errors = [float(mirror_gaps(pts, a).max()) for a in candidates]
-    if xs.max() - xs.min() > STRAIGHT_TOL:
-        found = minimize_scalar(
-            lambda a: float(mirror_gaps(pts, a).max()),
-            bounds=(float(xs.min()), float(xs.max())),
-            method="bounded",
-        )
-        errors.append(float(found.fun))
-    return min(errors)
-
-
-def _curvatures(pts: Points) -> Points:
-    pieces = np.diff(pts, axis=0)
-    lengths = np.linalg.norm(pieces, axis=1)
-    keep = lengths > STRAIGHT_TOL
-    pieces, lengths = pieces[keep], lengths[keep]
-    if len(pieces) < 2:
-        return np.zeros(1)
-    a, b = pieces[:-1], pieces[1:]
-    cross = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
-    turning = np.abs(np.arctan2(cross, (a * b).sum(axis=1)))
-    result: Points = turning / ((lengths[:-1] + lengths[1:]) / 2)
-    return result
+    return core_mirror_gaps(pts, axis_x)
 
 
 def form_metrics(points: Points) -> FormMetrics:
     """Summarizes a form's points read as an ordered polyline.
 
     Curvature at each interior point is the turning angle divided by the mean length of the
-    two pieces meeting there. Symmetry is measured about the best-fitting vertical axis.
+    two pieces meeting there. Symmetry is measured about the best-fitting vertical axis: the
+    better of the axes through the mean x and midway across, and of scipy's bounded search
+    between the smallest and largest x (its tolerance and evaluation cap, the same evaluations).
 
     >>> form_metrics(np.array([[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]])).curvature_range
     (0.0, 0.0)
     """
     pts = as_points(points)
-    curvature = _curvatures(pts)
+    curvature = curvature_range(pts)
     return FormMetrics(
         length=length(pts),
         intervals=interval(pts),
-        curvature_range=(float(curvature.min()), float(curvature.max())),
-        symmetry_error=_best_axis_error(pts),
+        curvature_range=curvature,
+        symmetry_error=symmetry_search(pts)[0],
     )
