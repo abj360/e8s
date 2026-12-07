@@ -1,0 +1,202 @@
+//! universe_tests --- tests of resolving selector words and expressions against a universe
+
+use super::evaluate::{OrderedSet, select};
+use super::universe::{CastTable, SpotRow, Universe};
+use crate::base::error::{ContextValue, CoreError, CoreResult};
+use crate::base::error_codes::{ErrorCode, ErrorKind};
+use crate::base::text::StdText;
+
+fn bytes(texts: &[&str]) -> Vec<Vec<u8>> {
+    texts.iter().map(|text| text.as_bytes().to_vec()).collect()
+}
+
+fn spot(id: &str, group: &str, tags: &[&str], shape: &str) -> SpotRow {
+    SpotRow {
+        id: id.as_bytes().to_vec(),
+        group: group.as_bytes().to_vec(),
+        tags: bytes(tags),
+        shape: shape.as_bytes().to_vec(),
+    }
+}
+
+/// Builds the cast of the Python select tests: trumpets, tubas and flags.
+fn mixed_cast() -> CastTable {
+    CastTable {
+        groups: bytes(&["trumpets", "tubas", "flags"]),
+        spots: vec![
+            spot("T1", "trumpets", &["soloist"], "circle"),
+            spot("T2", "trumpets", &[], "circle"),
+            spot("T10", "trumpets", &[], "circle"),
+            spot("TB1", "tubas", &[], "rectangle"),
+            spot("flag-1", "flags", &[], "rectangle"),
+            spot("flag-2", "flags", &["soloist"], "circle"),
+        ],
+        selections: vec![(b"front".to_vec(), bytes(&["T2", "flag-1"]))],
+    }
+}
+
+fn cast_universe() -> Universe {
+    let table = mixed_cast();
+    let ids = table.spots.iter().map(|row| row.id.clone()).collect();
+    Universe::new("cast".to_owned(), ids, Some(&table), None)
+}
+
+fn show_universe() -> Universe {
+    let table = mixed_cast();
+    let ids = table.spots.iter().map(|row| row.id.clone()).collect();
+    let forms = vec![(b"arc1".to_vec(), bytes(&["T10", "T2", "T1", "ghost"]))];
+    Universe::new("show".to_owned(), ids, Some(&table), Some(forms))
+}
+
+fn picked(universe: &Universe, text: &str) -> CoreResult<Vec<String>> {
+    Ok(select(&StdText, universe, text.as_bytes())?
+        .into_iter()
+        .map(|number| {
+            String::from_utf8_lossy(universe.name(number).unwrap_or_default()).into_owned()
+        })
+        .collect())
+}
+
+fn names(texts: &[&str]) -> CoreResult<Vec<String>> {
+    Ok(texts.iter().map(|&text| text.to_owned()).collect())
+}
+
+fn refusal(universe: &Universe, text: &str) -> CoreError {
+    match picked(universe, text) {
+        Ok(found) => unreachable!("{text:?} picked {found:?}"),
+        Err(err) => err,
+    }
+}
+
+#[test]
+fn words_resolve_in_their_own_order() {
+    let universe = cast_universe();
+    assert_eq!(picked(&universe, "T2"), names(&["T2"]));
+    assert_eq!(picked(&universe, "all").map(|found| found.len()), Ok(6));
+    assert_eq!(picked(&universe, "T1-T10"), names(&["T1", "T2", "T10"]));
+    assert_eq!(picked(&universe, "T*"), names(&["T1", "T2", "T10"]));
+    assert_eq!(picked(&universe, "flag-*"), names(&["flag-1", "flag-2"]));
+    assert_eq!(
+        picked(&universe, "group:flags"),
+        names(&["flag-1", "flag-2"])
+    );
+    assert_eq!(picked(&universe, "tag:soloist"), names(&["T1", "flag-2"]));
+    assert_eq!(
+        picked(&universe, "shape:rectangle"),
+        names(&["TB1", "flag-1"])
+    );
+    assert_eq!(picked(&universe, "sel:front"), names(&["T2", "flag-1"]));
+}
+
+#[test]
+fn operators_keep_the_left_order_then_new_right_ids() {
+    let universe = cast_universe();
+    assert_eq!(
+        picked(&universe, "T* + TB1"),
+        names(&["T1", "T2", "T10", "TB1"])
+    );
+    assert_eq!(
+        picked(&universe, "all - T*"),
+        names(&["TB1", "flag-1", "flag-2"])
+    );
+    assert_eq!(
+        picked(&universe, "T10 + T1-T2 + T10"),
+        names(&["T10", "T1", "T2"])
+    );
+    assert_eq!(
+        picked(&universe, "(T10 + T2 + T1) & T*"),
+        names(&["T10", "T2", "T1"])
+    );
+    assert_eq!(
+        picked(&universe, "(T10 + T2 + T1) - T2"),
+        names(&["T10", "T1"])
+    );
+    assert_eq!(picked(&universe, "T1 - T1 + T1"), names(&["T1"]));
+}
+
+#[test]
+fn forms_keep_member_order_and_number_outside_ids_after_the_source() {
+    let universe = show_universe();
+    assert_eq!(
+        picked(&universe, "form:arc1"),
+        names(&["T10", "T2", "T1", "ghost"])
+    );
+    assert_eq!(picked(&universe, "form:arc1 - T*"), names(&["ghost"]));
+    assert_eq!(universe.source_len(), 6);
+    assert_eq!(universe.len(), 7);
+}
+
+#[test]
+fn unknown_words_suggest_close_matches_at_their_position() {
+    let err = refusal(&cast_universe(), "T1 + T3");
+    assert_eq!(err.kind(), ErrorKind::UnknownRef);
+    assert_eq!(err.message(), "unknown spot 'T3'");
+    assert_eq!(err.hint(), "did you mean T2, T1, TB1?");
+    assert_eq!(err.context()[0].1, ContextValue::Int(5));
+    for text in ["group:drums", "tag:leader", "sel:back", "X*", "T1-T5"] {
+        assert_eq!(
+            refusal(&cast_universe(), text).code(),
+            ErrorCode::UnknownRef,
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn kinds_a_source_cannot_answer_raise_schema_errors() {
+    assert_eq!(
+        refusal(&cast_universe(), "form:arc1").message(),
+        "form: needs a Show or Set"
+    );
+    let set = Universe::new("set".to_owned(), bytes(&["T1"]), None, Some(Vec::new()));
+    assert_eq!(
+        refusal(&set, "group:flags").hint(),
+        "pass the Show or its Cast to select by group, tag, shape or sel"
+    );
+    assert_eq!(
+        refusal(&cast_universe(), "shape:hexagon").message(),
+        "unknown shape 'hexagon'"
+    );
+    assert_eq!(
+        refusal(&cast_universe(), "bogus:x").message(),
+        "unknown selector kind 'bogus'"
+    );
+}
+
+#[test]
+fn listed_ids_resolve_to_the_source_own_numbers() {
+    let universe = show_universe();
+    let listed: Vec<&[u8]> = vec![b"T2", b"T1"];
+    assert_eq!(universe.check_ids(&StdText, &listed), Ok(vec![1, 0]));
+    let Err(err) = universe.check_ids(&StdText, &[b"ghost".as_slice()]) else {
+        unreachable!("an ID only a form names passed");
+    };
+    assert_eq!(err.message(), "unknown spot 'ghost' in the show");
+}
+
+#[test]
+fn removals_compact_the_order_however_often_spots_leave_and_return() -> CoreResult<()> {
+    let numbers: Vec<usize> = (0..50).collect();
+    let mut left = OrderedSet::of(&numbers)?;
+    let right = OrderedSet::of(&numbers[10..])?;
+    for _ in 0..1_000 {
+        left.difference(&right);
+        assert!(left.marks() <= left.iter().count() + right.iter().count());
+        left.union(&right)?;
+    }
+    assert!(left.marks() <= numbers.len());
+    assert_eq!(left.iter().collect::<Vec<_>>(), numbers);
+    Ok(())
+}
+
+#[test]
+fn spots_removed_and_added_back_go_last_as_in_a_python_dict() -> CoreResult<()> {
+    let universe = cast_universe();
+    let picked = select(
+        &StdText,
+        &universe,
+        b"all - T2 - flag-1 + T2 - T1 + T1 + flag-1",
+    )?;
+    assert_eq!(picked, vec![2, 3, 5, 1, 0, 4]);
+    Ok(())
+}
