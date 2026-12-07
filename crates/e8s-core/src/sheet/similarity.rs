@@ -189,6 +189,7 @@ pub fn similarity_fit(src: &[Point], dst: &[Point]) -> CoreResult<Matrix> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::ContextValue;
 
     fn code_of(result: CoreResult<Matrix>) -> Option<ErrorCode> {
         result.err().map(|err| err.code())
@@ -254,6 +255,73 @@ mod tests {
             code_of(similarity_fit(&triangle, &mirrored)),
             Some(ErrorCode::Reflection)
         );
+    }
+
+    /// A cross whose target is mirrored in x and squashed in y to `ratio` of x: its smaller
+    /// singular value is `ratio` of the larger, and its singular values sum to 4.
+    fn squashed_mirror(ratio: f64) -> CoreResult<Matrix> {
+        let src = [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]];
+        let dst = [
+            [4.0, 0.0],
+            [-4.0, 0.0],
+            [0.0, -4.0 * ratio],
+            [0.0, 4.0 * ratio],
+        ];
+        similarity_fit(&src, &dst)
+    }
+
+    #[test]
+    fn the_reflection_guard_turns_at_rank_one_ratio() -> CoreResult<()> {
+        let margin = 1e-5;
+        assert_eq!(
+            code_of(squashed_mirror(RANK_ONE_RATIO * (1.0 + margin))),
+            Some(ErrorCode::Reflection)
+        );
+        let fit = squashed_mirror(RANK_ONE_RATIO * (1.0 - margin))?;
+        assert!((fit[0][0] + 2.0).abs() < 1e-8, "{fit:?}");
+        assert_eq!([fit[0][1], fit[1][0]], [0.0, 0.0]);
+        Ok(())
+    }
+
+    /// Two landmarks `half_gap` either side of the origin: their spread is `half_gap` squared.
+    fn pair_apart(half_gap: f64) -> [Point; 2] {
+        [[-half_gap, 0.0], [half_gap, 0.0]]
+    }
+
+    #[test]
+    fn a_spread_of_exactly_spread_tol_fits_and_one_ulp_less_is_degenerate() -> CoreResult<()> {
+        let at_tol: f64 = 1e-6;
+        assert_eq!((at_tol * at_tol).to_bits(), SPREAD_TOL.to_bits());
+        let wide = pair_apart(1.0);
+        similarity_fit(&pair_apart(at_tol), &wide)?;
+        similarity_fit(&wide, &pair_apart(at_tol))?;
+        let below = pair_apart(9.999_999_999_999_997e-7);
+        assert_eq!(
+            code_of(similarity_fit(&below, &wide)),
+            Some(ErrorCode::Degenerate)
+        );
+        assert_eq!(
+            code_of(similarity_fit(&wide, &below)),
+            Some(ErrorCode::Degenerate)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_degenerate_side_is_named_in_the_message_and_context() {
+        let (wide, same) = (pair_apart(1.0), [[1.0, 1.0], [1.0, 1.0]]);
+        for (src, dst, side) in [(&same, &wide, "src"), (&wide, &same, "dst")] {
+            let refused = similarity_fit(src, dst).err();
+            let message = refused.as_ref().map(CoreError::message);
+            let expected = format!("{side} landmarks sit on top of each other");
+            assert_eq!(message, Some(expected.as_str()));
+            let context = refused.as_ref().map(CoreError::context);
+            assert!(
+                matches!(context, Some([(key, ContextValue::Text(text))])
+                    if key.as_ref() == "side" && text == side),
+                "{context:?}"
+            );
+        }
     }
 
     #[test]
