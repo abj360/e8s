@@ -7,7 +7,7 @@ Contains:
     matrix_legs(): reads the `include` entries of a job's matrix, comments dropped
     test_matrix_legs_reads_each_entry: proves the matrix reader can fail
     test_nightly_core_runs_one_leg_per_fuzz_python_and_rust_shard: fuzz, python and rust-0 to
-        rust-7 in that order, none cancelled by another's failure, each under its own timeout
+        rust-15 in that order, none cancelled by another's failure, each under its own timeout
         below the 180 minutes the single job had
     test_nightly_core_shards_cover_every_index_once: the shards are 0/N to N-1/N, each once,
         and the merge expects the same N
@@ -63,7 +63,7 @@ from tests.unit.tooling.test_noxfile import (
 SUMMARY_JOB = "summary"
 JOB_INDENT = 4
 MATRIX_ITEM = re.compile(r"^ {10}- ", re.MULTILINE)
-SHARDS = 8
+SHARDS = 16
 LEGS = ["fuzz", "python", *(f"rust-{index}" for index in range(SHARDS))]
 OLD_TIMEOUT_MINUTES = 180
 TIMEOUTS = {"fuzz": 120, "python": 90, **{f"rust-{index}": 120 for index in range(SHARDS)}}
