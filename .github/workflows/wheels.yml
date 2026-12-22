@@ -125,7 +125,7 @@ jobs:
           name: wheel-linux-${{ matrix.target }}-${{ matrix.libc }}
           path: dist/*.whl
           if-no-files-found: error
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
@@ -201,7 +201,7 @@ jobs:
           name: wheel-windows-${{ matrix.target }}
           path: dist/*.whl
           if-no-files-found: error
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
@@ -271,7 +271,7 @@ jobs:
           name: wheel-macos-${{ matrix.target }}
           path: dist/*.whl
           if-no-files-found: error
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
@@ -327,7 +327,7 @@ jobs:
           if-no-files-found: error
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
