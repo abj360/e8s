@@ -16,12 +16,14 @@ concurrency:
 jobs:
   # Fuzzes every core parser for 10 minutes and records the Rust and Python mutation scores, in
   # legs that run at once on their own runners: `fuzz` runs the six fuzz targets, `python` runs
-  # mutmut over the kept modules and `rust-0` to `rust-15` each run one cargo-mutants shard, the
+  # mutmut over the kept modules and `rust-0` to `rust-31` each run one cargo-mutants shard, the
   # mutants dealt to the shards in turn. Run 46453025150 took 61 minutes to fuzz, then 118
   # minutes for 3,154 of the 3,639 e8s-core mutants (2.25 s each) before the 180-minute timeout
   # cancelled it. By run 47856735116 the core had about 6,700 mutants and its tests took about
-  # 8.3 s, so each of eight shards of 838 passed the 120-minute timeout; sixteen shards of
-  # about 420 take about 60 minutes. A crash fails the run and
+  # 8.3 s, so each of eight shards of 838 passed the 120-minute timeout. By run 51048999775 the
+  # core had about 7,700 mutants at about 13.6 s each, so sixteen shards of 480 took up to 110
+  # minutes and three nights in four lost a shard to the timeout; thirty-two shards of about
+  # 240 take about 55 minutes. A crash fails the run and
   # its input is uploaded; a mutation score never fails it, but a leg whose tool cannot run does,
   # through the summary job. Every cache is saved only from main, where the schedule runs: a
   # dispatch on another branch must not plant code or tools that main later restores and runs.
@@ -49,83 +51,163 @@ jobs:
           - leg: rust-0
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 0/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 0/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-1
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 1/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 1/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-2
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 2/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 2/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-3
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 3/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 3/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-4
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 4/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 4/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-5
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 5/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 5/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-6
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 6/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 6/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-7
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 7/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 7/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-8
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 8/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 8/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-9
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 9/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 9/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-10
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 10/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 10/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-11
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 11/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 11/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-12
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 12/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 12/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-13
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 13/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 13/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-14
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 14/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 14/32
+            timeout: 120 # about 240 mutants: about 55 minutes
           - leg: rust-15
             cargo-tool: cargo-mutants
             tool: rust
-            shard: 15/16
-            timeout: 120 # about 420 mutants: about 60 minutes
+            shard: 15/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-16
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 16/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-17
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 17/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-18
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 18/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-19
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 19/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-20
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 20/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-21
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 21/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-22
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 22/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-23
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 23/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-24
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 24/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-25
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 25/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-26
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 26/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-27
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 27/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-28
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 28/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-29
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 29/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-30
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 30/32
+            timeout: 120 # about 240 mutants: about 55 minutes
+          - leg: rust-31
+            cargo-tool: cargo-mutants
+            tool: rust
+            shard: 31/32
+            timeout: 120 # about 240 mutants: about 55 minutes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -220,7 +302,7 @@ jobs:
       - name: Merge the mutation scores of every leg
         if: ${{ !cancelled() }}
         run: >-
-          python3 scripts/run_mutants.py --merge mutants-legs --shards 16 --out
+          python3 scripts/run_mutants.py --merge mutants-legs --shards 32 --out
           mutants-summary.json
       - name: Upload the mutation summary
         if: ${{ !cancelled() }}
