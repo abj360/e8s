@@ -273,3 +273,23 @@ clippy, the tests, the wasm32 dist build and a full `cargo deny check` against b
 The notices are unchanged: they cover the crates linked into `e8s._core`, never the wasm build.
 The wheels workflow's sdist job now builds a wheel from the sdist under `--locked`, so CI sees
 this failure before a release does.
+
+## Addendum 2026-12-22: region overlays use i_overlay, and may be slower in Phase 4
+
+Dropping shapely (task X2) needs a replacement for GEOS in region union, intersection and
+difference, and in buffer and offset. The maintainer chose the `i_overlay` crate (MIT OR
+Apache-2.0; 9.2.1 tested by the G4 lane, 9.4.0 the latest checked) with its `i64` engine,
+matching v0.4.0's vertices, over writing an overlay engine of our own for Phase 4.
+
+The rule above that a ported function is never slower than the Python it replaces is waived for
+those five operations only, and only in Phase 4. Measured against v0.4.0's GEOS calls on the
+maintainer's Mac, `i_overlay` takes about 1.2 times as long at 4 vertices, 1.6 times at 128 and 2
+times at 512. Every other ported operation keeps the rule, and the parity harness still times
+these five, so a change that makes them slower still fails. The v0.6.0 release notes state the
+ratios.
+
+`i_overlay`'s notice ships in the third-party notices with the other linked crates.
+
+What would end the waiver: Phase 5 revisits these operations, for example with an overlay engine
+of our own. The waiver also ends if `i_overlay` reaches v0.4.0's speed, or if a real show spends
+a material share of its time in region booleans, buffer or offset.
