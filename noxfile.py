@@ -16,7 +16,8 @@ Contains:
     storagefuzz: fuzzes every storage property test in turn under Atheris and libFuzzer, each in
         its own process, or lists them, or fuzzes or replays one, on the nightly Hypothesis
         profile
-    audit: scans the locked dependencies for known vulnerabilities
+    audit: scans the locked dependencies for known vulnerabilities, except the advisories in
+        AUDIT_WAIVERS while their package stays at the waived version
     wheel: builds the wheel, refuses an rpath or a linked libpython in its extension, installs
         it with every extra in a clean venv and runs the README usage example
     core: installs the wheel without extras and checks imports and extra-gated calls fail closed
@@ -73,6 +74,10 @@ FUZZ_PROFILE = "nightly"
 STORAGE_FUZZ_SCRIPT = "scripts/fuzz_storage.py"
 COVERAGE_FLOOR = "96"
 NO_SYNC_ENV = "NOX_UV_NO_SYNC"
+# Each waiver names the locked pin it covers; a version bump makes the guard test fail.
+# GHSA-rr9w-vmjp-9cg9: ImageMath integer division, no fixed release yet; e8s never uses
+# ImageMath, and pillow is a dev-only dependency of the font build.
+AUDIT_WAIVERS = {"GHSA-rr9w-vmjp-9cg9": "pillow==13.0.0"}
 
 PYTHON_FOR_WHEEL = "3.14"
 # maturin passes these to cargo, so a build fails on a stale Cargo.lock instead of rewriting it.
@@ -354,7 +359,7 @@ def storagefuzz(session: nox.Session) -> None:
 
 @nox.session
 def audit(session: nox.Session) -> None:
-    """Scans the locked dependencies with pip-audit."""
+    """Scans the locked dependencies with pip-audit, skipping the advisories in AUDIT_WAIVERS."""
     requirements = f"{session.create_tmp()}/requirements.txt"
     session.run(
         "uv",
@@ -367,8 +372,16 @@ def audit(session: nox.Session) -> None:
         requirements,
         external=True,
     )
+    ignored = [flag for advisory in AUDIT_WAIVERS for flag in ("--ignore-vuln", advisory)]
     _uv_run(
-        session, "pip-audit", "--strict", "--disable-pip", "--require-hashes", "-r", requirements
+        session,
+        "pip-audit",
+        "--strict",
+        "--disable-pip",
+        "--require-hashes",
+        *ignored,
+        "-r",
+        requirements,
     )
 
 
